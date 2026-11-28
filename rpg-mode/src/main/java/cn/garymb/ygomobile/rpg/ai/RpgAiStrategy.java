@@ -2178,14 +2178,25 @@ public class RpgAiStrategy {
                 }
                 return scoreTrapHoleActivation();
 
-            case RpgAiCardKnowledge.ACID_TRAP_HOLE:
+            case RpgAiCardKnowledge.ACID_TRAP_HOLE: {
                 if (hasActiveUnnegatedMyChain(
                         RpgAiCardKnowledge.TRAP_HOLE,
                         RpgAiCardKnowledge.ACID_TRAP_HOLE,
                         RpgAiCardKnowledge.CRUSH_CARD_VIRUS)) {
                     return 0;
                 }
-                return 850;
+                // Acid Trap Hole targets ANY face-down Defense monster on the field!
+                // NEVER activate unless the OPPONENT controls a face-down Defense monster
+                // (otherwise it is forced to flip and blow up our own Set monster like Magician of Faith!).
+                boolean oppHasFaceDownDef = false;
+                for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+                    if (m.isFaceDown() && m.isDefensePos()) {
+                        oppHasFaceDownDef = true;
+                        break;
+                    }
+                }
+                return oppHasFaceDownDef ? 850 : 0;
+            }
 
             case RpgAiCardKnowledge.SOLEMN_JUDGMENT:
                 // Only negate high-impact opponent cards/summons or lethal threats!

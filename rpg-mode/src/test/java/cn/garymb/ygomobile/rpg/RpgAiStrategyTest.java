@@ -1568,6 +1568,42 @@ public class RpgAiStrategyTest {
                 0, strategy.chooseIdleCmd(m1Prompt));
     }
 
+    @Test
+    public void acidTrapHoleNeverSelfDestroysOwnFaceDownMonster() {
+        // Case 1 (Exact user replay T2): AI has Set Magician of Faith + Set Acid Trap Hole,
+        // opponent has ZERO monsters (or only face-up ATK monster) -> MUST decline Acid Trap Hole (-1)!
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "1999-09-23");
+        state.myProtocolPlayer = 0;
+        state.turnPlayer = 1;
+        state.turnCount = 2;
+        state.phase = RpgAiDuelState.PHASE_DRAW;
+        placeMonster(state, 0, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+
+        RpgAiStrategy strategy = new RpgAiStrategy(state, null, "DARK_VIRUS");
+        ByteBuffer chainBuf = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        chainBuf.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        chainBuf.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.ACID_TRAP_HOLE)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0)
+                .putInt(0);
+        chainBuf.flip();
+
+        assertEquals("Acid Trap Hole MUST NOT fire when only AI controls a face-down monster!",
+                -1, strategy.chooseChain(chainBuf));
+
+        // Even if opponent has a face-up ATK monster (not face-down DEF), still MUST NOT fire!
+        placeMonster(state, 1, 2, 69140098, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        chainBuf.rewind();
+        assertEquals("Acid Trap Hole MUST NOT fire when opponent only has a face-up monster!",
+                -1, strategy.chooseChain(chainBuf));
+
+        // Case 2: Opponent Sets a face-down Defense monster -> NOW Acid Trap Hole SHOULD activate (index 0)!
+        placeMonster(state, 1, 3, RpgAiCardKnowledge.MAN_EATER_BUG, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 450, 600);
+        chainBuf.rewind();
+        assertEquals("Acid Trap Hole SHOULD activate (index 0) when opponent controls a face-down Defense monster!",
+                0, strategy.chooseChain(chainBuf));
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
