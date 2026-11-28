@@ -52,6 +52,10 @@ public class SpecEffectOverlay {
     public static final int EFFECT_TEXT = 101;      // 阶段/胜负文字
     /** 居中动作消息文本（wACMessage/stACMessage）：12sp 小字 + ygopro_base_background + 展开动画 */
     public static final int EFFECT_ACTION_TEXT = 102;
+    /** 抛硬币动画（MSG_TOSS_COIN）：3D 翻转硬币 + 落地光环 + 结果文字 */
+    public static final int EFFECT_COIN = 103;
+    /** 掷骰子动画（MSG_TOSS_DICE）：滚动骰子 + 落地停面 + 结果文字 */
+    public static final int EFFECT_DICE = 104;
 
     // === EFFECT_TEXT 的 showcardcode（对齐 drawing.cpp case 101 与 duelclient.cpp） ===
     public static final int TEXT_YOU_WIN = 1;
@@ -237,6 +241,20 @@ public class SpecEffectOverlay {
         enqueue(new EffectRequest(EFFECT_ACTION_TEXT, 0, 0, 0, text, null, 40));
     }
 
+    /** 抛硬币动画（MSG_TOSS_COIN）：results 每项 1=正面 / 0=反面，caption 为底部结果提示文本 */
+    public void showCoinToss(int[] results, String caption, String headsLabel, String tailsLabel) {
+        if (results == null || results.length == 0) return;
+        String labels = (headsLabel != null ? headsLabel : "正面") + "\n"
+                + (tailsLabel != null ? tailsLabel : "反面");
+        enqueue(new EffectRequest(EFFECT_COIN, 0, 0, 26, caption, labels, 0, results));
+    }
+
+    /** 掷骰子动画（MSG_TOSS_DICE）：results 每项 1~6，caption 为底部结果提示文本 */
+    public void showDiceToss(int[] results, String caption) {
+        if (results == null || results.length == 0) return;
+        enqueue(new EffectRequest(EFFECT_DICE, 0, 0, 24, caption, null, 0, results));
+    }
+
     private void showText(int textCode, String subText, int holdLen) {
         String text = (textCode >= 0 && textCode < TEXT_TABLE.length) ? TEXT_TABLE[textCode] : "";
         enqueue(new EffectRequest(EFFECT_TEXT, textCode, 0, 0, text, subText, holdLen));
@@ -314,7 +332,7 @@ public class SpecEffectOverlay {
             return;
         }
         view.startCard(req.type, req.code, req.param, req.holdFrames,
-                req.text, req.subText, req.difInit);
+                req.text, req.subText, req.difInit, req.extraInts);
         // 卡片/特效动画即将在 layout_game_right 区域绘制：先把窗口高度扩展到覆盖该区域下沿
         updateWindowFootprint();
     }

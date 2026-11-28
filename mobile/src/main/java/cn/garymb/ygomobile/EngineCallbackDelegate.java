@@ -624,6 +624,28 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
     }
 
     @Override
+    public void onTurnCounterAnimation(int code, int turnCount) {
+        if (activity.engine != null && activity.engine.replaySkip) return;
+        if (code <= 0 || turnCount <= 0) return;
+        // case 6：回合计数（duelclient.cpp L4123-4129：showcardp = value - 1，showcard = 6）
+        activity.runOnUiThread(() -> specEffect().showCounter(code, turnCount - 1));
+    }
+
+    @Override
+    public void onTossCoinAnimation(int[] results, String caption, String headsLabel, String tailsLabel) {
+        if (activity.engine != null && activity.engine.replaySkip) return;
+        if (results == null || results.length == 0) return;
+        activity.runOnUiThread(() -> specEffect().showCoinToss(results, caption, headsLabel, tailsLabel));
+    }
+
+    @Override
+    public void onTossDiceAnimation(int[] results, String caption) {
+        if (activity.engine != null && activity.engine.replaySkip) return;
+        if (results == null || results.length == 0) return;
+        activity.runOnUiThread(() -> specEffect().showDiceToss(results, caption));
+    }
+
+    @Override
     public boolean isSpecEffectBusy() {
         // 统一动画屏障的特效侧查询：直接读字段（不用 specEffect() 以免按需创建），覆盖层未创建即视为空闲，供 GameEngine 判断居中特效是否仍在播放
         return specEffectOverlay != null && specEffectOverlay.isBusy();

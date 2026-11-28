@@ -606,6 +606,23 @@ public class CardStatusTipHelper {
                 appendLine(sb, dm.getStringManager()
                         .getSystemString(224, "已用正规方法特殊召唤"));
             }
+            // 对齐 event_handler.cpp L1717-1733：场上卡片的 MSG_CARD_HINT（回合计数/宣言卡/种族/属性/数字）
+            if (card.cHint != 0 && (card.location & 0x0C) != 0) {
+                StringManager sm = dm.getStringManager();
+                if (card.cHint == GameField.CHINT_TURN) {
+                    appendLine(sb, sm.getSystemString(211, "回合计数：") + card.chValue);
+                } else if (card.chValue != 0) {
+                    if (card.cHint == GameField.CHINT_CARD) {
+                        appendLine(sb, sm.getSystemString(212, "已选择卡：") + dm.getName(card.chValue));
+                    } else if (card.cHint == GameField.CHINT_RACE) {
+                        appendLine(sb, sm.getSystemString(213, "已选择种族：") + sm.getRaceString(card.chValue));
+                    } else if (card.cHint == GameField.CHINT_ATTRIBUTE) {
+                        appendLine(sb, sm.getSystemString(214, "已选择属性：") + sm.getAttributeString(card.chValue));
+                    } else if (card.cHint == GameField.CHINT_NUMBER) {
+                        appendLine(sb, sm.getSystemString(215, "已选择数字：") + card.chValue);
+                    }
+                }
+            }
             if (card.descHints != null) {
                 for (Map.Entry<Integer, Integer> e : card.descHints.entrySet()) {
                     appendLine(sb, "*" + dm.getDesc(e.getKey(), ""));

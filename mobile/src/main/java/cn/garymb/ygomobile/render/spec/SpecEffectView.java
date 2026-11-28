@@ -45,6 +45,9 @@ class SpecEffectView extends View {
     private int param = 0;       // 计数器数字 / 猜拳手势打包 / 文字 code
     private String text = null;
     private String subText = null;
+    private int[] extraInts = null;
+    private final Paint fxPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fxStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float dif = 0f;      // showcarddif
     private float p = 0f;        // showcardp
     private float holdFrames = 0f;
@@ -71,6 +74,8 @@ class SpecEffectView extends View {
         shadowPaint.setColor(Color.BLACK);
         shadowPaint.setTextAlign(Paint.Align.CENTER);
         shadowPaint.setFakeBoldText(false);
+        fxStrokePaint.setStyle(Paint.Style.STROKE);
+        fxStrokePaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     void setOnFinishListener(SpecEffectOverlay.OnFinishListener l) {
@@ -103,7 +108,7 @@ class SpecEffectView extends View {
 
     /** 启动一个特效（对齐 duelclient.cpp 各分支的初值设置） */
     void startCard(int type, int code, int param, float holdFrames,
-                   String text, String subText, float difInit) {
+                   String text, String subText, float difInit, int[] extraInts) {
         this.effectType = type;
         this.cardCode = code;
         this.param = param;
@@ -111,6 +116,7 @@ class SpecEffectView extends View {
         this.holdCount = 0f;
         this.text = text;
         this.subText = subText;
+        this.extraInts = extraInts;
         this.dif = difInit;
         this.p = 0f;
         computeGeometry();
@@ -220,6 +226,20 @@ class SpecEffectView extends View {
                 p += fr;
                 if (p >= dif + 10) done = true;
                 break;
+            case SpecEffectOverlay.EFFECT_COIN: {
+                int count = (extraInts != null && extraInts.length > 0) ? extraInts.length : 1;
+                float total = (count - 1) * 4f + 46f;
+                p += fr;
+                if (p >= total) done = true;
+                break;
+            }
+            case SpecEffectOverlay.EFFECT_DICE: {
+                int count = (extraInts != null && extraInts.length > 0) ? extraInts.length : 1;
+                float total = (count - 1) * 4f + 40f;
+                p += fr;
+                if (p >= total) done = true;
+                break;
+            }
         }
         if (done) {
             if (holdFrames > 0) {
@@ -269,6 +289,12 @@ class SpecEffectView extends View {
                 break;
             case SpecEffectOverlay.EFFECT_TEXT:
                 drawPhaseText(canvas);
+                break;
+            case SpecEffectOverlay.EFFECT_COIN:
+                drawCoinToss(canvas);
+                break;
+            case SpecEffectOverlay.EFFECT_DICE:
+                drawDiceToss(canvas);
                 break;
         }
         bmpPaint.setAlpha(255);
@@ -348,19 +374,326 @@ class SpecEffectView extends View {
         bmpPaint.setAlpha(255);
     }
 
-    // --- case 6：计数器数字（number.png 5×5 图集，param 选格） ---
+    // --- case 6：计数器数字（number.png 320x256 为 5列×4行 1~20 图集，param=value-1 选格；>20 走描边文字兜底） ---
     private void drawCounter(Canvas canvas) {
         Bitmap card = card();
         if (card == null) return;
         canvas.drawBitmap(card, null, cardRect(), bmpPaint);
+        RectF dst = shrinkRect();
         Bitmap num = skin("number.png");
-        if (num != null) {
-            int cell = clamp(param, 0, 24);
-            int cw = num.getWidth() / 5, ch = num.getHeight() / 5;
-            int col = cell % 5, row = cell / 5;
-            Rect src = new Rect(col * cw, row * ch, (col + 1) * cw, (row + 1) * ch);
-            canvas.drawBitmap(num, src, shrinkRect(), bmpPaint);
+        if (num != null && num.getWidth() >= 5) {
+            int cw = num.getWidth() / 5;
+            int rows = Math.max(1, Math.round((float) num.getHeight() / cw));
+            int ch = num.getHeight() / rows;
+            int maxCells = 5 * rows;
+            if (param >= 0 && param < maxCells) {
+                int col = param % 5, row = param / 5;
+                Rect src = new Rect(col * cw, row * ch, (col + 1) * cw, (row + 1) * ch);
+                canvas.drawBitmap(num, src, dst, bmpPaint);
+                return;
+            }
         }
+        // 超过图集范围（如终焉之倒计时 >20）或贴图缺失时，以同款红字黄边绘制数字
+        String numStr = String.valueOf(Math.max(1, param + 1));
+        float ts = dst.height() * 0.68f;
+        fxStrokePaint.setTextAlign(Paint.Align.CENTER);
+        fxStrokePaint.setFakeBoldText(true);
+        fxStrokePaint.setTextSize(ts);
+        fxStrokePaint.setStrokeWidth(Math.max(4f, ts * 0.12f));
+        fxStrokePaint.setColor(0xFFFFFF99);
+        fxPaint.setStyle(Paint.Style.FILL);
+        fxPaint.setTextAlign(Paint.Align.CENTER);
+        fxPaint.setFakeBoldText(true);
+        fxPaint.setTextSize(ts);
+        fxPaint.setColor(0xFFEF3B2D);
+        float baseY = dst.centerY() - (fxPaint.ascent() + fxPaint.descent()) / 2f;
+        canvas.drawText(numStr, dst.centerX(), baseY, fxStrokePaint);
+        canvas.drawText(numStr, dst.centerX(), baseY, fxPaint);
+    }
+
+    // --- case 103：抛硬币 3D 翻转动画（MSG_TOSS_COIN） ---
+    private void drawCoinToss(Canvas canvas) {
+        int[] results = (extraInts != null && extraInts.length > 0) ? extraInts : new int[]{1};
+        int n = results.length;
+        String headsLabel = "正面", tailsLabel = "反面";
+        if (subText != null) {
+            int nl = subText.indexOf('\n');
+            if (nl >= 0) {
+                headsLabel = subText.substring(0, nl);
+                tailsLabel = subText.substring(nl + 1);
+            }
+        }
+        int perRow = Math.min(n, 5);
+        int rowCount = (n + perRow - 1) / perRow;
+        float r = (n == 1 ? 58f : Math.min(48f, 210f / perRow)) * s;
+        float gapX = r * 2.45f;
+        float gapY = r * 2.35f;
+        float baseCenterY = vOriginY + 290f * s - (rowCount - 1) * gapY * 0.5f;
+
+        for (int i = 0; i < n; i++) {
+            int row = i / perRow;
+            int col = i % perRow;
+            int colsInRow = (row == rowCount - 1) ? (n - row * perRow) : perRow;
+            float coinX = cx + (col - (colsInRow - 1) * 0.5f) * gapX;
+            float restY = baseCenterY + row * gapY;
+
+            float t = Math.max(0f, p - i * 4f);
+            boolean isHeads = results[i] != 0;
+            float flipDur = 36f;
+
+            float jumpY = 0f;
+            float scaleY = 1f;
+            float scaleAll = 1f;
+            boolean showHeads = isHeads;
+            float ringProgress = -1f;
+
+            if (t < flipDur) {
+                float u = t / flipDur;
+                jumpY = (float) Math.sin(u * Math.PI) * 95f * s;
+                float eased = 1f - (1f - u) * (1f - u);
+                // 3 整圈（6 半圈）：结束时 theta=6π, cos=1，精确停在最终面
+                double theta = eased * 6.0 * Math.PI;
+                scaleY = Math.max(0.06f, (float) Math.abs(Math.cos(theta)));
+                int halfIdx = (int) Math.floor((theta + Math.PI * 0.5) / Math.PI);
+                showHeads = (halfIdx % 2 == 0) ? isHeads : !isHeads;
+            } else {
+                float b = Math.min(1f, (t - flipDur) / 10f);
+                scaleAll = 1f + 0.14f * (float) Math.sin(b * Math.PI);
+                if (b < 1f) ringProgress = b;
+            }
+
+            // 投影阴影
+            float shadowScale = Math.max(0.45f, 1f - jumpY / (160f * s));
+            fxPaint.setStyle(Paint.Style.FILL);
+            fxPaint.setColor(0x66000000);
+            RectF shadowRect = new RectF(
+                    coinX - r * 0.85f * shadowScale,
+                    restY + r * 0.72f - r * 0.20f * shadowScale,
+                    coinX + r * 0.85f * shadowScale,
+                    restY + r * 0.72f + r * 0.20f * shadowScale);
+            canvas.drawOval(shadowRect, fxPaint);
+
+            float drawY = restY - jumpY;
+
+            // 落地光环
+            if (ringProgress >= 0f) {
+                float ringR = r * (1.0f + 0.65f * ringProgress);
+                int ringAlpha = clamp((int) ((1f - ringProgress) * 210f), 0, 255);
+                fxStrokePaint.setColor((isHeads ? 0x00FFD84D : 0x00A8D4FF) | (ringAlpha << 24));
+                fxStrokePaint.setStrokeWidth(Math.max(3f, 5f * s * (1f - ringProgress * 0.6f)));
+                canvas.drawCircle(coinX, drawY, ringR, fxStrokePaint);
+            }
+
+            // 绘制 3D 透视硬币
+            canvas.save();
+            canvas.translate(coinX, drawY);
+            canvas.scale(scaleAll, scaleAll);
+
+            // 翻转到侧边时的金属厚度边缘
+            if (scaleY < 0.85f) {
+                float edgeShift = 7f * s * (1f - scaleY);
+                fxPaint.setStyle(Paint.Style.FILL);
+                fxPaint.setColor(showHeads ? 0xFF8C6200 : 0xFF47566B);
+                canvas.drawOval(new RectF(-r, -r * scaleY + edgeShift, r, r * scaleY + edgeShift), fxPaint);
+            }
+
+            canvas.scale(1f, scaleY);
+
+            // 外圈与币面
+            int outerCol = showHeads ? 0xFFF5C542 : 0xFFC8D6E8;
+            int innerCol = showHeads ? 0xFFD99518 : 0xFF6B809A;
+            int ringCol = showHeads ? 0xFFFFF2A8 : 0xFFEEF5FF;
+            int borderCol = showHeads ? 0xFF8C5E00 : 0xFF3E4E63;
+            int txtCol = showHeads ? 0xFFFFFBE0 : 0xFFFFFFFF;
+
+            fxPaint.setStyle(Paint.Style.FILL);
+            fxPaint.setColor(outerCol);
+            canvas.drawCircle(0f, 0f, r, fxPaint);
+
+            fxStrokePaint.setColor(borderCol);
+            fxStrokePaint.setStrokeWidth(Math.max(2f, 3.2f * s));
+            canvas.drawCircle(0f, 0f, r, fxStrokePaint);
+
+            fxPaint.setColor(innerCol);
+            canvas.drawCircle(0f, 0f, r * 0.82f, fxPaint);
+
+            fxStrokePaint.setColor(ringCol);
+            fxStrokePaint.setStrokeWidth(Math.max(1.5f, 2.2f * s));
+            canvas.drawCircle(0f, 0f, r * 0.76f, fxStrokePaint);
+
+            // 正反面文字
+            String label = showHeads ? headsLabel : tailsLabel;
+            float fontSize = label.length() <= 2 ? r * 0.56f : r * 0.36f;
+            fxPaint.setTextAlign(Paint.Align.CENTER);
+            fxPaint.setFakeBoldText(true);
+            fxPaint.setTextSize(fontSize);
+            float tw = fxPaint.measureText(label);
+            if (tw > r * 1.32f) {
+                fxPaint.setTextSize(fontSize * (r * 1.32f) / tw);
+            }
+            float baseY = -(fxPaint.ascent() + fxPaint.descent()) / 2f;
+            fxPaint.setColor(0x99000000);
+            canvas.drawText(label, 1.5f * s, baseY + 2f * s, fxPaint);
+            fxPaint.setColor(txtCol);
+            canvas.drawText(label, 0f, baseY, fxPaint);
+
+            canvas.restore();
+        }
+
+        // 落地后在下方展示结果横幅（对齐 duelclient.cpp wACMessage 结果提示）
+        float bannerStart = (n - 1) * 4f + 32f;
+        if (text != null && !text.isEmpty() && p >= bannerStart) {
+            float alpha = Math.min(1f, (p - bannerStart) / 6f);
+            float bannerY = Math.min(baseCenterY + (rowCount - 1) * gapY + r + 42f * s,
+                    regionTop + regionH - 28f * s);
+            drawResultBanner(canvas, text, bannerY, alpha, 0xFFF5C542);
+        }
+    }
+
+    // --- case 104：掷骰子滚动动画（MSG_TOSS_DICE） ---
+    private void drawDiceToss(Canvas canvas) {
+        int[] results = (extraInts != null && extraInts.length > 0) ? extraInts : new int[]{1};
+        int n = results.length;
+        int perRow = Math.min(n, 5);
+        int rowCount = (n + perRow - 1) / perRow;
+        float half = (n == 1 ? 46f : Math.min(40f, 185f / perRow)) * s;
+        float gapX = half * 2.6f;
+        float gapY = half * 2.5f;
+        float baseCenterY = vOriginY + 290f * s - (rowCount - 1) * gapY * 0.5f;
+
+        for (int i = 0; i < n; i++) {
+            int row = i / perRow;
+            int col = i % perRow;
+            int colsInRow = (row == rowCount - 1) ? (n - row * perRow) : perRow;
+            float dx = cx + (col - (colsInRow - 1) * 0.5f) * gapX;
+            float restY = baseCenterY + row * gapY;
+
+            float t = Math.max(0f, p - i * 4f);
+            int finalVal = clamp(results[i], 1, 6);
+            float rollDur = 30f;
+
+            float jumpY = 0f;
+            float rotDeg = 0f;
+            float scaleAll = 1f;
+            int faceVal = finalVal;
+
+            if (t < rollDur) {
+                float u = t / rollDur;
+                jumpY = (float) Math.sin(u * Math.PI) * 80f * s;
+                rotDeg = (1f - u) * 540f * ((i % 2 == 0) ? 1f : -1f);
+                faceVal = ((int) (t / 3f) + i * 2) % 6 + 1;
+            } else {
+                float b = Math.min(1f, (t - rollDur) / 10f);
+                scaleAll = 1f + 0.12f * (float) Math.sin(b * Math.PI);
+            }
+
+            // 阴影
+            float shadowScale = Math.max(0.45f, 1f - jumpY / (150f * s));
+            fxPaint.setStyle(Paint.Style.FILL);
+            fxPaint.setColor(0x66000000);
+            canvas.drawOval(new RectF(
+                    dx - half * 0.9f * shadowScale, restY + half * 0.85f - half * 0.22f * shadowScale,
+                    dx + half * 0.9f * shadowScale, restY + half * 0.85f + half * 0.22f * shadowScale), fxPaint);
+
+            canvas.save();
+            canvas.translate(dx, restY - jumpY);
+            canvas.rotate(rotDeg);
+            canvas.scale(scaleAll, scaleAll);
+
+            float corner = half * 0.30f;
+            RectF box = new RectF(-half, -half, half, half);
+            fxPaint.setStyle(Paint.Style.FILL);
+            fxPaint.setColor(0xFFF9F6EE);
+            canvas.drawRoundRect(box, corner, corner, fxPaint);
+
+            fxStrokePaint.setColor(0xFF4A4E59);
+            fxStrokePaint.setStrokeWidth(Math.max(2f, 3f * s));
+            canvas.drawRoundRect(box, corner, corner, fxStrokePaint);
+
+            drawDicePips(canvas, faceVal, half);
+            canvas.restore();
+        }
+
+        float bannerStart = (n - 1) * 4f + 26f;
+        if (text != null && !text.isEmpty() && p >= bannerStart) {
+            float alpha = Math.min(1f, (p - bannerStart) / 6f);
+            float bannerY = Math.min(baseCenterY + (rowCount - 1) * gapY + half + 42f * s,
+                    regionTop + regionH - 28f * s);
+            drawResultBanner(canvas, text, bannerY, alpha, 0xFF7FD4FF);
+        }
+    }
+
+    private void drawDicePips(Canvas canvas, int face, float half) {
+        float off = half * 0.48f;
+        float pr = (face == 1 ? half * 0.24f : half * 0.16f);
+        fxPaint.setStyle(Paint.Style.FILL);
+        fxPaint.setColor((face == 1 || face == 4) ? 0xFFD93025 : 0xFF1F2937);
+        switch (face) {
+            case 1:
+                canvas.drawCircle(0f, 0f, pr, fxPaint);
+                break;
+            case 2:
+                canvas.drawCircle(-off, -off, pr, fxPaint);
+                canvas.drawCircle(off, off, pr, fxPaint);
+                break;
+            case 3:
+                canvas.drawCircle(-off, -off, pr, fxPaint);
+                canvas.drawCircle(0f, 0f, pr, fxPaint);
+                canvas.drawCircle(off, off, pr, fxPaint);
+                break;
+            case 4:
+                canvas.drawCircle(-off, -off, pr, fxPaint);
+                canvas.drawCircle(off, -off, pr, fxPaint);
+                canvas.drawCircle(-off, off, pr, fxPaint);
+                canvas.drawCircle(off, off, pr, fxPaint);
+                break;
+            case 5:
+                canvas.drawCircle(-off, -off, pr, fxPaint);
+                canvas.drawCircle(off, -off, pr, fxPaint);
+                canvas.drawCircle(0f, 0f, pr, fxPaint);
+                canvas.drawCircle(-off, off, pr, fxPaint);
+                canvas.drawCircle(off, off, pr, fxPaint);
+                break;
+            default:
+                canvas.drawCircle(-off, -off, pr, fxPaint);
+                canvas.drawCircle(off, -off, pr, fxPaint);
+                canvas.drawCircle(-off, 0f, pr, fxPaint);
+                canvas.drawCircle(off, 0f, pr, fxPaint);
+                canvas.drawCircle(-off, off, pr, fxPaint);
+                canvas.drawCircle(off, off, pr, fxPaint);
+                break;
+        }
+    }
+
+    private void drawResultBanner(Canvas canvas, String caption, float centerY, float alpha, int accentColor) {
+        int a = clamp((int) (alpha * 255f), 0, 255);
+        if (a <= 0) return;
+        float fontSize = Math.max(14f, 24f * s);
+        fxPaint.setStyle(Paint.Style.FILL);
+        fxPaint.setTextAlign(Paint.Align.CENTER);
+        fxPaint.setFakeBoldText(true);
+        fxPaint.setTextSize(fontSize);
+        float maxW = regionW * 0.86f;
+        float tw = fxPaint.measureText(caption);
+        if (tw > maxW && tw > 0) {
+            fontSize *= maxW / tw;
+            fxPaint.setTextSize(fontSize);
+            tw = fxPaint.measureText(caption);
+        }
+        float padX = 18f * s;
+        float padY = 10f * s;
+        float boxH = fontSize + padY * 2f;
+        RectF bg = new RectF(cx - tw * 0.5f - padX, centerY - boxH * 0.5f,
+                cx + tw * 0.5f + padX, centerY + boxH * 0.5f);
+        float radius = 10f * s;
+        fxPaint.setColor(0x00141B29 | (clamp((int) (alpha * 220f), 0, 255) << 24));
+        canvas.drawRoundRect(bg, radius, radius, fxPaint);
+        fxStrokePaint.setColor((accentColor & 0x00FFFFFF) | (clamp((int) (alpha * 230f), 0, 255) << 24));
+        fxStrokePaint.setStrokeWidth(Math.max(1.5f, 2f * s));
+        canvas.drawRoundRect(bg, radius, radius, fxStrokePaint);
+        float baseY = centerY - (fxPaint.ascent() + fxPaint.descent()) / 2f;
+        fxPaint.setColor(0x00FFFFFF | (a << 24));
+        canvas.drawText(caption, cx, baseY, fxPaint);
     }
 
     // --- case 7：翻面进入（透视四边形，Matrix.setPolyToPoly 复现 Draw2DImageQuad） ---

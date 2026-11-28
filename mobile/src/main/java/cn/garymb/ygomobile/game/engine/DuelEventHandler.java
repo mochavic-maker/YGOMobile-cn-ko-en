@@ -222,29 +222,62 @@ public class DuelEventHandler extends DuelEventHandlerBase {
 
     @Override
     public void onTossCoin(int player, int count, ByteBuffer results) {
-        engine.soundManager.playSoundEffect(SoundManager.SFX.COIN);
-        // 对齐 duelclient.cpp MSG_TOSS_COIN L3926-3946：掷硬币结果记入日志
+        // 对齐 duelclient.cpp MSG_TOSS_COIN L3929-3950：解析结果并记入日志；非回放快进时播音效 + 抛硬币动画
         StringManager sm = DataManager.get().getStringManager();
-        StringBuilder sb = new StringBuilder(sm.getSystemString(1623, "掷硬币："));
-        for (int i = 0; i < count && results.remaining() >= 1; i++) {
+        String headsLabel = sm.getSystemString(60, "正面");
+        String tailsLabel = sm.getSystemString(61, "反面");
+        StringBuilder sb = new StringBuilder(sm.getSystemString(1623, "投掷硬币结果："));
+        int actualCount = Math.min(Math.max(count, 0), results != null ? results.remaining() : 0);
+        int[] coinResults = new int[actualCount];
+        for (int i = 0; i < actualCount; i++) {
             int res = results.get() & 0xFF;
-            sb.append('[')
-                    .append(res != 0 ? sm.getSystemString(60, "正面") : sm.getSystemString(61, "反面"))
-                    .append(']');
+            coinResults[i] = res != 0 ? 1 : 0;
+            sb.append('[').append(res != 0 ? headsLabel : tailsLabel).append(']');
         }
-        DuelLogDialog.addLog(sb.toString());
+        String caption = sb.toString();
+        DuelLogDialog.addLog(caption);
+        if (engine.field.instantPlace || engine.replaySkip) return;
+        engine.soundManager.playSoundEffect(SoundManager.SFX.COIN);
+        if (actualCount > 0) {
+            final int[] finalResults = coinResults;
+            engine.mainHandler.post(() -> {
+                if (engine.listener != null) {
+                    engine.listener.onTossCoinAnimation(finalResults, caption, headsLabel, tailsLabel);
+                }
+            });
+            long holdFrames = (actualCount - 1) * 4L + 50L;
+            engine.animHoldUntilMs = Math.max(engine.animHoldUntilMs,
+                    System.currentTimeMillis() + holdFrames * 17L);
+        }
     }
 
     @Override
     public void onTossDice(int player, int count, ByteBuffer results) {
-        engine.soundManager.playSoundEffect(SoundManager.SFX.DICE);
-        // 对齐 duelclient.cpp MSG_TOSS_DICE L3948-3968：掷骰子结果记入日志
+        // 对齐 duelclient.cpp MSG_TOSS_DICE L3951-3972：解析结果并记入日志；非回放快进时播音效 + 掷骰子动画
         StringBuilder sb = new StringBuilder(
-                DataManager.get().getStringManager().getSystemString(1624, "掷骰子："));
-        for (int i = 0; i < count && results.remaining() >= 1; i++) {
-            sb.append('[').append(results.get() & 0xFF).append(']');
+                DataManager.get().getStringManager().getSystemString(1624, "投掷骰子结果："));
+        int actualCount = Math.min(Math.max(count, 0), results != null ? results.remaining() : 0);
+        int[] diceResults = new int[actualCount];
+        for (int i = 0; i < actualCount; i++) {
+            int res = results.get() & 0xFF;
+            diceResults[i] = res;
+            sb.append('[').append(res).append(']');
         }
-        DuelLogDialog.addLog(sb.toString());
+        String caption = sb.toString();
+        DuelLogDialog.addLog(caption);
+        if (engine.field.instantPlace || engine.replaySkip) return;
+        engine.soundManager.playSoundEffect(SoundManager.SFX.DICE);
+        if (actualCount > 0) {
+            final int[] finalResults = diceResults;
+            engine.mainHandler.post(() -> {
+                if (engine.listener != null) {
+                    engine.listener.onTossDiceAnimation(finalResults, caption);
+                }
+            });
+            long holdFrames = (actualCount - 1) * 4L + 46L;
+            engine.animHoldUntilMs = Math.max(engine.animHoldUntilMs,
+                    System.currentTimeMillis() + holdFrames * 17L);
+        }
     }
 
     @Override
@@ -349,13 +382,45 @@ public class DuelEventHandler extends DuelEventHandlerBase {
 
     @Override
     public void onCardHint(int player, int location, int sequence, int hintType, int value) {
-        // duelclient.cpp MSG_CARD_HINT L4094-4109：CHINT_DESC_ADD/REMOVE 维护卡片 desc_hints
-        engine.field.applyCardHint(engine.localPlayer(player & 1), location, sequence, hintType, value);
+        // duelclient.cpp MSG_CARD_HINT L4097-4133：更新 descHints 或 cHint/chValue（含 CHINT_TURN 回合计数）
+        ClientCard pcard = engine.field.applyCardHint(
+                engine.localPlayer(player & 1), location, sequence, hintType, value);
         // 持续适用中效果的引擎权威来源（用户新规格）：desc_hints 的加/删即代表某段持续效果“开始/停止
         // 在场适用”，与 MSG_CHAINING/新回合/胜负等其它权威触发点同源刷徽标与列表（refreshApplyingEffects
         // 自带 remove+post 合批，多次连投不重复重解）；其余 chtype（CHINT_TURN 等）不影响适用集合，不刷
-        if (hintType == GameField.CHINT_DESC_ADD || hintType == GameField.CHINT_DESC_REMOVE)
+        if (hintType == GameField.CHINT_DESC_ADD || hintType == GameField.CHINT_DESC_REMOVE) {
             GameTopInfoManager.refreshApplyingEffects();
+            return;
+        }
+        if (pcard != null && hintType == GameField.CHINT_TURN) {
+            // 始终刷新场地（即使 value==0，如光之护封剑刚发动 SetTurnCounter(0)，也要立刻更新场上角标）
+            if (value <= 0 || engine.field.instantPlace || engine.replaySkip) {
+                engine.mainHandler.post(() -> {
+                    if (engine.listener != null) engine.listener.onFieldChanged();
+                });
+                return;
+            }
+            // 对齐 duelclient.cpp L4121-4129：场上高亮 + 居中回合数字动画(showcard=6) + WaitFrameSignal(30)
+            if ((pcard.location & 0x0C) != 0) {
+                pcard.is_highlighting = true;
+                final ClientCard lit = pcard;
+                engine.mainHandler.postDelayed(() -> {
+                    lit.is_highlighting = false;
+                    if (engine.listener != null) engine.listener.onFieldChanged();
+                }, 36L * 17L);
+            }
+            final int displayCode = pcard.displayCode();
+            engine.mainHandler.post(() -> {
+                if (engine.listener != null) {
+                    engine.listener.onFieldChanged();
+                    if (displayCode > 0) {
+                        engine.listener.onTurnCounterAnimation(displayCode, value);
+                    }
+                }
+            });
+            engine.animHoldUntilMs = Math.max(engine.animHoldUntilMs,
+                    System.currentTimeMillis() + 30L * 17L);
+        }
     }
 
     @Override

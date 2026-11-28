@@ -127,6 +127,7 @@ public class MoveEventApplier {
                 if (code != 0 && card.code != code)
                     card.code = code;
                 card.clearTarget();
+                card.clearCardHint();
                 card.is_hovered = false;
                 // removeCard 已把 location 置 0，而 getCardLocation 的 case 0 与手卡共用分支（同
                 // client_field.cpp L853-854），淡出期间渲染层必须按离场前的区域走：否则手卡/场上卡
@@ -176,9 +177,13 @@ public class MoveEventApplier {
             // 链接并断开装备关系；无论哪种移动一律关掉卡上的装备/对象/连锁对象图标与悬停态——
             // 旧实现一个都不清，图标与对象链会跨移区残留（点已无关的旧对象链卡仍亮 target 图标）
             boolean locChanged = newLoc != oldLoc;
-            if ((oldLoc & 0x0C) != 0 && locChanged) card.counters.clear();
+            if ((oldLoc & 0x0C) != 0 && locChanged) {
+                card.counters.clear();
+                card.clearCardHint();
+            }
             if (locChanged) {
                 card.clearTarget();
+                card.clearCardHint();
                 if (card.equipTarget != null) {
                     card.equipTarget.equipped.remove(card);
                     card.equipTarget.is_showequip = false;
@@ -309,9 +314,10 @@ public class MoveEventApplier {
         ctrl = engine.localPlayer(ctrl);
         ClientCard card = engine.field.getCard(ctrl, loc, seq);
         if (card != null) {
-            // 对齐 duelclient.cpp MSG_POS_CHANGE L3165-3168：正面→里侧时清除指示物与效果对象链接
+            // 对齐 duelclient.cpp MSG_POS_CHANGE L3165-3168：正面→里侧时清除指示物、卡片提示与效果对象链接
             if ((oldPos & GameField.POS_FACEUP) != 0 && (newPos & GameField.POS_FACEDOWN) != 0) {
                 card.counters.clear();
+                card.clearCardHint();
                 card.clearTarget();
             }
             // 对齐 L3169-3171：卡码变化则更新，再写入新表示形式

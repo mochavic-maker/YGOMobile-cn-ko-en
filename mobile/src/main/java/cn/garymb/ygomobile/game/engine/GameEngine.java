@@ -108,6 +108,15 @@ public class GameEngine {
         /** 效果无效居中动画（MSG_CHAIN_NEGATED/DISABLED，showcard=3）：code 为被无效连锁卡码 */
         void onNegatedAnimation(int code);
 
+        /** 回合计数居中动画（MSG_CARD_HINT CHINT_TURN，showcard=6，如光之护封剑）：code 为卡码，turnCount 为当前经过回合数(>=1) */
+        default void onTurnCounterAnimation(int code, int turnCount) {}
+
+        /** 抛硬币居中动画（MSG_TOSS_COIN）：results 每项 1=正面 / 0=反面，caption 为结果日志文本 */
+        default void onTossCoinAnimation(int[] results, String caption, String headsLabel, String tailsLabel) {}
+
+        /** 掷骰子居中动画（MSG_TOSS_DICE）：results 每项 1~6，caption 为结果日志文本 */
+        default void onTossDiceAnimation(int[] results, String caption) {}
+
         /** SpecEffectOverlay.isBusy()：供统一动画屏障查询 */
         boolean isSpecEffectBusy();
 

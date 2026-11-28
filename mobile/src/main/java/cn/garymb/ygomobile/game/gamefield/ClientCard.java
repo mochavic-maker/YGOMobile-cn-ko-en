@@ -38,6 +38,9 @@ public class ClientCard {
     public List<ClientCard> targetCards = new ArrayList<>();
     public Map<Integer, Integer> counters = new HashMap<>();
     public int turnCounter;
+    /** duelclient.cpp MSG_CARD_HINT：CHINT_TURN / CHINT_CARD / CHINT_RACE / CHINT_ATTRIBUTE / CHINT_NUMBER */
+    public int cHint;
+    public int chValue;
 
     public int cmdFlag;
     public int opParam;
@@ -234,6 +237,14 @@ public class ClientCard {
         lscString = "";
         rscString = "";
         counters.clear();
+        clearCardHint();
+    }
+
+    /** 清除卡片级提示状态（CHINT_TURN / CARD / RACE / ATTRIBUTE / NUMBER），离场或翻面时调用 */
+    public void clearCardHint() {
+        cHint = 0;
+        chValue = 0;
+        turnCounter = 0;
     }
 
     /** duelclient.cpp L4105：desc_hints[value]++ */

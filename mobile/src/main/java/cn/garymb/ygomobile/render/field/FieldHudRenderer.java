@@ -225,11 +225,46 @@ public final class FieldHudRenderer {
                     // drawMonsterStatTexts 的 c.isFaceUp() 门控），且守备表示自然使攻击力缩小一号
                     drawMonsterStatTexts(f, p, seq, c);
                 }
+                if (c.isFaceUp() && c.cHint == GameField.CHINT_TURN) {
+                    drawTurnCounterBadge(p, 0x04, seq, c.chValue);
+                }
+            }
+            List<ClientCard> sz = f.players[p].spellZone;
+            for (int seq = 0; seq < sz.size(); seq++) {
+                ClientCard c;
+                try { c = sz.get(seq); } catch (Throwable e) { continue; }
+                if (c == null || c.is_moving || !c.isFaceUp()) continue;
+                if (c.cHint == GameField.CHINT_TURN) {
+                    drawTurnCounterBadge(p, 0x08, seq, c.chValue);
+                }
             }
             drawPendulumScaleText(f, p, mr4 ? 0 : 6, true);
             drawPendulumScaleText(f, p, mr4 ? 4 : 7, false);
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+    }
+
+    /**
+     * 场上带 CHINT_TURN（如光之护封剑、终焉之倒计时）的表侧卡片回合计数常驻角标：
+     * 魔陷区居中偏下清晰绘制当前经过回合数（0/1/2…），怪兽区落在右上角避开等级与攻守文本。
+     */
+    private void drawTurnCounterBadge(int p, int loc, int seq, int turnCount) {
+        float[] r = GameField.getZoneRect(p, loc, seq);
+        if (r == null) return;
+        float cx = r[0], cy = r[1];
+        float[] hTop = view.projectWorldPoint(FieldGeometry.mirrorX(cx), cy - FieldGeometry.CARD_H * 0.5f, 0.025f);
+        float[] hBot = view.projectWorldPoint(FieldGeometry.mirrorX(cx), cy + FieldGeometry.CARD_H * 0.5f, 0.025f);
+        if (hTop == null || hBot == null) return;
+        float cardHpx = Math.abs(hBot[1] - hTop[1]);
+        float hpx = scaleHudText(Math.max(12f, Math.min(44f, cardHpx * 0.36f)));
+        float[] anchor;
+        if (loc == 0x08) {
+            anchor = view.projectWorldPoint(FieldGeometry.mirrorX(cx), cy, 0.025f);
+        } else {
+            anchor = view.projectWorldPoint(FieldGeometry.mirrorX(cx + FieldGeometry.CARD_W * 0.32f),
+                    cy - FieldGeometry.CARD_H * 0.30f, 0.025f);
+        }
+        drawScreenNumber(anchor, String.valueOf(Math.max(0, turnCount)), HUD_YELLOW, hpx);
     }
 
     private void drawMonsterStatTexts(GameField f, int p, int seq, ClientCard c) {

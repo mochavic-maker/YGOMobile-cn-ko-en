@@ -62,6 +62,12 @@ public class GameField {
     public static final int STATUS_DISABLED = 0x0001;
     /** ocgcore common.h STATUS_FORBIDDEN：表示形式/行动被禁止（技能抽取类） */
     public static final int STATUS_FORBIDDEN = 0x04000000;
+    /** duelclient.cpp MSG_CARD_HINT L4116：CHINT_TURN 等卡片状态提示类型（对齐 ocgcore common.h L371-377） */
+    public static final int CHINT_TURN = 1;
+    public static final int CHINT_CARD = 2;
+    public static final int CHINT_RACE = 3;
+    public static final int CHINT_ATTRIBUTE = 4;
+    public static final int CHINT_NUMBER = 5;
     /** duelclient.cpp MSG_CARD_HINT L4104 CHINT_DESC_ADD：为卡片追加一条效果文字提示 */
     public static final int CHINT_DESC_ADD = 6;
     /** duelclient.cpp MSG_CARD_HINT L4106 CHINT_DESC_REMOVE：移除一条提示，计数归零才真正删除 */
@@ -801,8 +807,8 @@ public class GameField {
 
     // === 卡片增删改 / 超量素材 / 提示（GameFieldCards）===
 
-    public void applyCardHint(int localControler, int location, int sequence, int hintType, int value) {
-        cards.applyCardHint(localControler, location, sequence, hintType, value);
+    public ClientCard applyCardHint(int localControler, int location, int sequence, int hintType, int value) {
+        return cards.applyCardHint(localControler, location, sequence, hintType, value);
     }
 
     /**
