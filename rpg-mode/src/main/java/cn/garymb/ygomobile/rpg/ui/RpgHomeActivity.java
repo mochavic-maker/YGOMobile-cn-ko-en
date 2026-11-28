@@ -3067,8 +3067,9 @@ public class RpgHomeActivity extends AppCompatActivity {
 
     // ==================== TAB 8: CANON DUEL RECREATION ====================
     private void renderCanonDuelsTab() {
-        List<OcgCanonDuel> allCanon = catalog.getCanonDuels();
-        List<OcgCanonDuel> todayDuels = TimelineEngine.getCanonDuelsOnDate(catalog, profile.currentTimelineDate);
+        String curDate = profile.currentTimelineDate;
+        List<OcgCanonDuel> unlockedUpToToday = TimelineEngine.getAvailableCanonDuels(catalog, curDate);
+        List<OcgCanonDuel> todayDuels = TimelineEngine.getCanonDuelsOnDate(catalog, curDate);
 
         // Stack filter bar and summary note vertically inside a single container
         // (layoutTabActions is HORIZONTAL; adding a MATCH_PARENT view + TextView directly would
@@ -3078,10 +3079,10 @@ public class RpgHomeActivity extends AppCompatActivity {
         actionCol.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        int totalAllModes = allCanon.size() * 4;
-        int clearedAllModes = 0;
-        for (OcgCanonDuel d : allCanon) {
-            clearedAllModes += profile.getCanonDuelClearedCount(d.id);
+        int totalUnlockedModes = unlockedUpToToday.size() * 4;
+        int clearedUnlockedModes = 0;
+        for (OcgCanonDuel d : unlockedUpToToday) {
+            clearedUnlockedModes += profile.getCanonDuelClearedCount(d.id);
         }
         int totalTodayModes = todayDuels.size() * 4;
         int clearedTodayModes = 0;
@@ -3117,9 +3118,9 @@ public class RpgHomeActivity extends AppCompatActivity {
             actionCol.addView(filterScroll);
         }
 
-        TextView note = makeSubtleText("🎬 当日（" + profile.currentTimelineDate + "）对决还原：" + todayDuels.size()
+        TextView note = makeSubtleText("🎬 当日（" + curDate + "）对决还原：" + todayDuels.size()
                 + " 场（当日已通关 " + clearedTodayModes + "/" + totalTodayModes
-                + " · 累计 " + clearedAllModes + "/" + totalAllModes + " 模式 · 仅限当日环境卡池挑战）");
+                + " · 截至当日累计 " + clearedUnlockedModes + "/" + totalUnlockedModes + " 模式 · 仅限当日环境卡池挑战）");
         note.setPadding(0, todayDuels.isEmpty() ? 0 : dp(6), 0, 0);
         actionCol.addView(note);
         layoutTabActions.addView(actionCol);
@@ -3136,12 +3137,30 @@ public class RpgHomeActivity extends AppCompatActivity {
         if (filtered.isEmpty()) {
             LinearLayout empty = makeCardContainer();
             empty.addView(makeTitleText(todayDuels.isEmpty()
-                    ? "📅 " + profile.currentTimelineDate + " 当日暂无对决还原"
+                    ? "📅 " + curDate + " 当日暂无对决还原"
                     : "当前筛选条件下暂无符合条件的当日对决还原"));
             if (todayDuels.isEmpty()) {
-                empty.addView(makeSubtleText(
-                        "为保证只能使用当时环境的卡牌公平挑战且避免后期列表过长，对决还原仅在对应解锁日当天开放挑战。\n"
-                                + "点击顶部日历中带有 🎬 特殊粉框标记的日期，或直接点选下方对决还原日期前往："));
+                List<String> unclearedPastDates = new ArrayList<>();
+                for (String d : TimelineEngine.getCanonDuelDates(catalog)) {
+                    if (d.compareTo(curDate) >= 0) continue;
+                    List<OcgCanonDuel> dayDuels = TimelineEngine.getCanonDuelsOnDate(catalog, d);
+                    int dayTotalModes = dayDuels.size() * 4;
+                    int dayClearedModes = 0;
+                    for (OcgCanonDuel cd : dayDuels) {
+                        dayClearedModes += profile.getCanonDuelClearedCount(cd.id);
+                    }
+                    if (dayTotalModes > 0 && dayClearedModes < dayTotalModes) {
+                        unclearedPastDates.add(d);
+                    }
+                }
+
+                if (unclearedPastDates.isEmpty()) {
+                    TextView allDoneTv = makeSubtleText("✓ 当前时间点及之前的对决还原已全部通关，推进时间轴可解锁后续新对决还原。");
+                    allDoneTv.setTextColor(Color.parseColor("#34D399"));
+                    empty.addView(allDoneTv);
+                } else {
+                    empty.addView(makeSubtleText("以下为当前时间点之前尚未全部通关的往期对决还原日期，点击即可快速跳转补打："));
+                }
 
                 Button openCalBtn = makeActionButton("📅 打开日历（查找 🎬 对决还原日期）", "#DB2777");
                 LinearLayout.LayoutParams calLp = new LinearLayout.LayoutParams(
@@ -3151,13 +3170,12 @@ public class RpgHomeActivity extends AppCompatActivity {
                 openCalBtn.setOnClickListener(v -> openDatePicker());
                 empty.addView(openCalBtn);
 
-                // Quick-jump 2-column grid of all dates that host Canon Duels
-                List<String> canonDates = new ArrayList<>(TimelineEngine.getCanonDuelDates(catalog));
-                for (int i = 0; i < canonDates.size(); i += 2) {
-                    String d1 = canonDates.get(i);
+                // Quick-jump 2-column grid: ONLY past dates (< curDate) that still have uncleared modes
+                for (int i = 0; i < unclearedPastDates.size(); i += 2) {
+                    String d1 = unclearedPastDates.get(i);
                     Button b1 = makeCanonDateJumpButton(d1);
-                    if (i + 1 < canonDates.size()) {
-                        String d2 = canonDates.get(i + 1);
+                    if (i + 1 < unclearedPastDates.size()) {
+                        String d2 = unclearedPastDates.get(i + 1);
                         Button b2 = makeCanonDateJumpButton(d2);
                         empty.addView(makeEqualWeightButtonRow(6, b1, b2));
                     } else {
