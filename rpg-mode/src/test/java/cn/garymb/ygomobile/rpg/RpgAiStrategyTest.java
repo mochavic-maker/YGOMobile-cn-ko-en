@@ -1604,6 +1604,85 @@ public class RpgAiStrategyTest {
                 0, strategy.chooseChain(chainBuf));
     }
 
+    @Test
+    public void flipsStolenManEaterBugInMain2ToSelfDestructAndDenyTributeFodder() {
+        final int SUMMONED_SKULL = 70781052;
+        final int GEMINI_ELF = 69140098;
+        // Exact user log scenario (T2): AI stole opponent's Set Man-Eater Bug via Change of Heart,
+        // controls Summoned Skull (2500) + Gemini Elf (1900) + stolen face-down Man-Eater Bug (M3),
+        // opponent's board is empty.
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "1999-10-17");
+        state.myProtocolPlayer = 1;
+        state.turnPlayer = 1;
+        state.turnCount = 2;
+        state.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(state, 0, 1, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(state, 0, 3, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(state, 0, 2, RpgAiCardKnowledge.MAN_EATER_BUG, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 450, 600);
+        state.mzone[0][2].owner = 1;
+        state.mzone[0][2].temporaryControl = true;
+
+        RpgAiStrategy strategy = new RpgAiStrategy(state, null, "GOOD_STUFF");
+
+        // 1) In M1 with Battle Phase available: enter Battle Phase (6) first rather than prematurely flipping
+        RpgAiStrategy.IdleCmdPrompt m1Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        m1Prompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MAN_EATER_BUG, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        m1Prompt.canBattle = true;
+        m1Prompt.canEnd = true;
+        assertEquals("In M1 before Battle Phase, AI should enter Battle Phase (6) first!",
+                6, strategy.chooseIdleCmd(m1Prompt));
+
+        // 2) In M2 after attacking, no Tribute Summon left -> MUST Flip Summon stolen Man-Eater Bug (reposIdle(0) = 2)!
+        state.phase = RpgAiDuelState.PHASE_MAIN2;
+        RpgAiStrategy.IdleCmdPrompt m2Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        m2Prompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MAN_EATER_BUG, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        m2Prompt.canBattle = false;
+        m2Prompt.canEnd = true;
+        assertEquals("In M2 before returning stolen Man-Eater Bug, AI MUST Flip Summon it (2)!",
+                2, strategy.chooseIdleCmd(m2Prompt));
+
+        // 3) When Man-Eater Bug triggers on empty opponent board, AI MUST target stolen Man-Eater Bug itself (index 2),
+        //    NOT Summoned Skull (0) or Gemini Elf (1)!
+        state.mzone[0][2].position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        state.lastActivatingCode = RpgAiCardKnowledge.MAN_EATER_BUG;
+        ByteBuffer selBuf = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        selBuf.put((byte) 1).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        // idx 0: AI's Summoned Skull (protocol ctrl=1 == local 0, M2 seq=1)
+        selBuf.putInt(SUMMONED_SKULL).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 1).put((byte) 0);
+        // idx 1: AI's Gemini Elf (protocol ctrl=1 == local 0, M4 seq=3)
+        selBuf.putInt(GEMINI_ELF).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 3).put((byte) 0);
+        // idx 2: Stolen Man-Eater Bug (protocol ctrl=1 == local 0, M3 seq=2)
+        selBuf.putInt(RpgAiCardKnowledge.MAN_EATER_BUG).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        selBuf.flip();
+        byte[] selResp = strategy.chooseSelectCard(selBuf);
+        assertEquals("Must select 1 target", 1, selResp[0] & 0xFF);
+        assertEquals("Man-Eater Bug MUST self-destruct stolen Man-Eater Bug (index 2)!", 2, selResp[1] & 0xFF);
+
+        // 4) Control: if Man-Eater Bug is AI's OWN monster (not stolen), MUST NOT self-destruct in M2 -> End Phase (7)
+        state.mzone[0][2].position = RpgAiDuelState.POS_FACEDOWN_DEFENSE;
+        state.mzone[0][2].owner = 0;
+        state.mzone[0][2].temporaryControl = false;
+        assertEquals("AI's OWN face-down Man-Eater Bug must NOT flip on empty opponent board in M2 (7)!",
+                7, strategy.chooseIdleCmd(m2Prompt));
+
+        // 5) Control: if AI has stolen Man-Eater Bug AND a Tribute Summon (Summoned Skull) available in M2,
+        //    Tribute Summon (0) takes priority over self-destructing it!
+        state.mzone[0][2].owner = 1;
+        state.mzone[0][2].temporaryControl = true;
+        RpgAiStrategy.IdleCmdPrompt m2WithTribute = new RpgAiStrategy.IdleCmdPrompt();
+        m2WithTribute.summonable.add(new RpgAiStrategy.CmdEntry(
+                SUMMONED_SKULL, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        m2WithTribute.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MAN_EATER_BUG, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        m2WithTribute.canBattle = false;
+        m2WithTribute.canEnd = true;
+        assertEquals("When a Tribute Summon is available in M2, AI must Tribute stolen Man-Eater Bug (0) first!",
+                0, strategy.chooseIdleCmd(m2WithTribute));
+    }
+
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

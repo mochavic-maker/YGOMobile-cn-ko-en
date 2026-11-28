@@ -401,6 +401,13 @@ public class RpgAiStrategy {
         Integer utilResp = tryUtilitySpellsAndEffects(p);
         if (utilResp != null) return utilResp;
 
+        // 9.5. Before ending the turn (Main 2, or Main 1 when Battle Phase is unavailable),
+        //      flip any remaining temporarily-stolen face-down monster (e.g., Change of Heart'd
+        //      Man-Eater Bug / Penguin Soldier / Hane-Hane) so its Flip effect is wasted and
+        //      Man-Eater Bug self-destructs instead of returning to the opponent as live Flip + Tribute fodder!
+        Integer disposeStolenResp = tryDisposeStolenFaceDownMonsters(p);
+        if (disposeStolenResp != null) return disposeStolenResp;
+
         // 10. Set Traps
         Integer setTrapResp = trySetTraps(p);
         if (setTrapResp != null) return setTrapResp;
@@ -791,6 +798,52 @@ public class RpgAiStrategy {
             if (!state.isMain2() && p.canBattle && atk >= state.eraTypicalLowerAtk && canMonsterAttackProfitably(atk)) {
                 return reposIdle(e);
             }
+        }
+        return null;
+    }
+
+    /**
+     * Disposes of temporarily stolen face-down monsters (via Change of Heart / Brain Control)
+     * before End Phase when they were not consumed by a Tribute Summon or Cannon Soldier:
+     * <ul>
+     *   <li>Flipping a stolen Man-Eater Bug on an empty opponent board forces it to self-destruct,
+     *       simultaneously wasting its Flip effect and denying the opponent free Tribute fodder.</li>
+     *   <li>Flipping a stolen Hane-Hane / Penguin Soldier bounces itself back to the opponent's hand
+     *       (denying free board Tribute fodder and wasting the live Flip threat).</li>
+     *   <li>Flipping other stolen face-down Flip/wall monsters (except Morphing Jar or unsafe
+     *       backrow-destroyers when only AI has backrow) wastes their Flip effect before returning.</li>
+     * </ul>
+     * Runs ONLY in Main Phase 2 or in Main Phase 1 when Battle Phase cannot be entered, after all
+     * Tribute Summons and utility sacrifices have already been evaluated.
+     */
+    private Integer tryDisposeStolenFaceDownMonsters(IdleCmdPrompt p) {
+        if (p.reposable.isEmpty()) return null;
+        if (!state.isMain2() && p.canBattle) return null;
+
+        int oppBackrow = state.getSpellTraps(1).size();
+        int myBackrow = state.getSpellTraps(0).size();
+
+        for (CmdEntry e : p.reposable) {
+            RpgAiDuelState.CardSlot slot = state.getCard(0, e.location, e.sequence);
+            if (slot == null || !slot.isFaceDown() || !slot.isStolenFromOpponent()) continue;
+            int code = slot.code != 0 ? slot.code : e.code;
+
+            // Never blindly trigger symmetric hand-resetting Flip effects like Morphing Jar
+            if (code == RpgAiCardKnowledge.MORPHING_JAR) continue;
+
+            // Mandatory S/T destroyers: only flip if opponent has backrow or AI has no backrow to blow up
+            if (code == RpgAiCardKnowledge.ARMED_NINJA
+                    || code == RpgAiCardKnowledge.REAPER_OF_THE_CARDS
+                    || code == RpgAiCardKnowledge.TRAP_MASTER) {
+                if (oppBackrow >= 1 || myBackrow == 0) {
+                    return reposIdle(e);
+                }
+                continue;
+            }
+
+            // Man-Eater Bug (self-destructs!), Hane-Hane / Penguin Soldier (self-bounces!),
+            // Magician of Faith / Mask of Darkness / other stolen face-down monsters: flip before End Phase!
+            return reposIdle(e);
         }
         return null;
     }
@@ -1408,6 +1461,9 @@ public class RpgAiStrategy {
                     return reposIdle(e);
                 }
             } else if (slot.isAttackPos()) {
+                // Never waste a position change putting a temporarily stolen monster into Defense Position
+                // right before returning it to the opponent!
+                if (slot.isStolenFromOpponent()) continue;
                 // Switch weak/flipped monsters (Magician of Faith, Man-Eater Bug, Sangan, low ATK wall)
                 // OR ANY monster suppressed by opponent's stronger face-up attacker (e.g., Celtic Guardian
                 // 1400/1200 facing Blue-Eyes 3000 with no removal or battle trick) to Defense Position
@@ -2382,7 +2438,7 @@ public class RpgAiStrategy {
             case RpgAiCardKnowledge.MAN_EATER_BUG:
             case RpgAiCardKnowledge.HANE_HANE:
             case RpgAiCardKnowledge.PENGUIN_SOLDIER:
-                return !state.getMonsters(1).isEmpty() ? 860 : 0;
+                return (!state.getMonsters(1).isEmpty() || state.hasStolenMonsterOnMyField()) ? 860 : 0;
             case RpgAiCardKnowledge.ARMED_NINJA:
             case RpgAiCardKnowledge.REAPER_OF_THE_CARDS:
             case RpgAiCardKnowledge.TRAP_MASTER:
@@ -2410,7 +2466,7 @@ public class RpgAiStrategy {
         // Sanga/Suijin/Kazejin damage-0 effect, Sangan/Witch/Last Will, Magician of Faith, etc.
         if (code == RpgAiCardKnowledge.MAN_EATER_BUG || code == RpgAiCardKnowledge.HANE_HANE
                 || code == RpgAiCardKnowledge.PENGUIN_SOLDIER) {
-            return !state.getMonsters(1).isEmpty() ? 1 : 0;
+            return (!state.getMonsters(1).isEmpty() || state.hasStolenMonsterOnMyField()) ? 1 : 0;
         }
         if (code == RpgAiCardKnowledge.MORPHING_JAR && isExodiaStyle()
                 && state.getUniqueExodiaPiecesInHand().size() >= 2) {
@@ -2758,14 +2814,14 @@ public class RpgAiStrategy {
     /** Higher score = MORE willing to sacrifice/tribute. */
     private int scoreTributeSacrificePriority(SelectCardItem item) {
         RpgAiDuelState.CardSlot slot = state.getCard(item.localCtrl, item.location, item.sequence);
-        // Always tribute temporarily stolen opponent monsters (Change of Heart / Brain Control) first!
-        if (slot != null && slot.isStolenFromOpponent()) return 100000;
-        // Sangan / Witch trigger search when sent from field to GY!
-        if (RpgAiCardKnowledge.isSearcherMonster(item.code)) return 80000;
-        // Already-flipped Magician of Faith / Man-Eater Bug / weak monsters
         int atk = (slot != null && (slot.atk > 0 || slot.statsQueried))
                 ? slot.atk
                 : state.getCardBaseAtk(item.code);
+        // Always tribute / self-destroy temporarily stolen opponent monsters (Change of Heart / Brain Control) first!
+        if (slot != null && slot.isStolenFromOpponent()) return 100000 + Math.max(0, atk);
+        // Sangan / Witch trigger search when sent from field to GY!
+        if (RpgAiCardKnowledge.isSearcherMonster(item.code)) return 80000;
+        // Already-flipped Magician of Faith / Man-Eater Bug / weak monsters
         return 10000 - atk;
     }
 
