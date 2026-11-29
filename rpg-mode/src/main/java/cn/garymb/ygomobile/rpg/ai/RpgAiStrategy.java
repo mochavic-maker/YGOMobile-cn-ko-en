@@ -560,19 +560,30 @@ public class RpgAiStrategy {
         boolean clearForLethal = canAttackThisTurn
                 && (state.getTotalFaceUpAtk(0) + myBestInHand >= state.lp[1]);
 
-        // 1) Change of Heart / Brain Control: huge tempo play ONLY when we actually have a payoff
-        //    (Tribute fodder, Cannon/Catapult burn fodder, OR we can actually attack this turn — NEVER
-        //    waste it under opponent's Swords of Revealing Light or with 0 attackers vs 0-ATK walls!).
+        // 1) Change of Heart / Brain Control: huge tempo play ONLY when we actually have a meaningful payoff:
+        //    - Tribute fodder or Cannon/Catapult burn fodder, OR
+        //    - We can attack this turn AND (steal secures immediate lethal, OR steals a face-down Flip/blocker,
+        //      OR steals a real combat threat / high-ATK monster we profit from swinging with).
+        //    NEVER waste Change of Heart on a lone weak already-flipped monster (e.g. 300/400 Magician of Faith)
+        //    that our monster can simply destroy in battle, nor under opponent's Swords of Revealing Light!
         CmdEntry coh = findActivatable(p, RpgAiCardKnowledge.CHANGE_OF_HEART);
         if (coh == null && state.lp[0] > 1200) {
             coh = findActivatable(p, RpgAiCardKnowledge.BRAIN_CONTROL);
         }
         if (coh != null && state.getFreeMainMzoneCount(0) > 0) {
             boolean wantForTribute = hasTributeSummonCandidate(p);
-            boolean hasAnyBattlePayoff = myBestOnField > 0 || myBestInHand > 0 || oppStrongestAtk > 0;
-            boolean wantForBattle = canAttackThisTurn && hasAnyBattlePayoff;
             boolean wantForCannon = hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)
                     || hasMonsterOnField(0, RpgAiCardKnowledge.CATAPULT_TURTLE);
+            boolean stealForLethal = canAttackThisTurn
+                    && oppMons.size() == 1
+                    && (state.getTotalFaceUpAtk(0) + myBestInHand + oppStrongestAtk >= state.lp[1]);
+            boolean stealFaceDown = canAttackThisTurn && oppHasFaceDown
+                    && (flipMonstersExist || myBestOnField > 0 || myBestInHand > 0);
+            boolean stealRealThreat = canAttackThisTurn
+                    && (oppStrongestThreat >= myEffectiveBest
+                    || oppStrongestAtk >= state.eraTypicalLowerAtk)
+                    && (myBestOnField > 0 || myBestInHand > 0 || oppStrongestAtk > 0);
+            boolean wantForBattle = stealForLethal || stealFaceDown || stealRealThreat;
             if (wantForTribute || wantForBattle || wantForCannon) {
                 return activateIdle(coh);
             }
@@ -1461,8 +1472,10 @@ public class RpgAiStrategy {
 
             boolean canAttackThisTurn = canAttackInBattlePhase(p);
             if (slot.isDefensePos()) {
-                // Switch DEF -> ATK in Main 1 only if we can actually attack profitably!
-                if (canAttackThisTurn && slot.atk >= attackFloor && canMonsterAttackProfitably(slot.atk)) {
+                // Switch DEF -> ATK in Main 1 if it can profitably attack (for temporarily stolen
+                // monsters, any positive ATK is free damage with zero LP risk since it returns at EP!).
+                int minAtkForSwap = slot.isStolenFromOpponent() ? 1 : attackFloor;
+                if (canAttackThisTurn && slot.atk >= minAtkForSwap && canMonsterAttackProfitably(slot.atk)) {
                     return reposIdle(e);
                 }
             } else if (slot.isAttackPos()) {
@@ -2624,11 +2637,11 @@ public class RpgAiStrategy {
                 int want = Math.min(max, Math.max(min, oppOnly.size()));
                 if (oppOnly.size() >= want) {
                     return pickTopN(oppOnly, want, (a, b) -> Integer.compare(
-                            scoreEnemyRemovalTarget(b), scoreEnemyRemovalTarget(a)));
+                            scoreEnemyRemovalTarget(b, activeCode), scoreEnemyRemovalTarget(a, activeCode)));
                 }
             }
             return pickTopN(items, min, (a, b) -> Integer.compare(
-                    scoreEnemyRemovalTarget(b), scoreEnemyRemovalTarget(a)));
+                    scoreEnemyRemovalTarget(b, activeCode), scoreEnemyRemovalTarget(a, activeCode)));
         }
 
         // 8) Tribute/Cost from our own field (Cannon Soldier, Crush Card Virus, Two-Pronged Attack)
@@ -2813,16 +2826,66 @@ public class RpgAiStrategy {
         return Math.max(atk, def / 2) + ownerBonus + flipPenalty;
     }
 
-    private int scoreEnemyRemovalTarget(SelectCardItem item) {
+    private int scoreEnemyRemovalTarget(SelectCardItem item, int activeCode) {
         if (item.localCtrl == 0) {
             // Avoid targeting our own cards! If forced, pick weakest own card
             return -50000 - getCardCombatValue(item);
         }
-        RpgAiDuelState.CardSlot slot = state.getCard(1, item.location, item.sequence);
-        if (slot != null && slot.isFaceUp()) {
-            return 10000 + Math.max(slot.atk, slot.def);
+        if (activeCode == RpgAiCardKnowledge.CHANGE_OF_HEART
+                || activeCode == RpgAiCardKnowledge.BRAIN_CONTROL) {
+            return scoreChangeOfHeartTarget(item);
         }
-        return 8000; // face-down opponent card
+        RpgAiDuelState.CardSlot slot = state.getCard(1, item.location, item.sequence);
+        boolean flipEra = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
+        if (slot != null && slot.isFaceUp()) {
+            int threat = Math.max(slot.atk, slot.def);
+            int myBest = state.getStrongestAtk(0);
+            // Real combat threats / high-DEF walls always outrank unknown face-downs;
+            // weak already-flipped utility bodies (e.g. 300/400 Magician of Faith) rank BELOW face-downs!
+            if (threat >= state.eraTypicalLowerAtk || (myBest > 0 && threat >= myBest)) {
+                return 10000 + threat;
+            }
+            return 5000 + threat;
+        }
+        return flipEra ? 9500 : 8000; // face-down opponent card (potential Flip monster or 2000+ DEF wall)
+    }
+
+    /**
+     * Dedicated target priority for Change of Heart / Brain Control:
+     * <ol>
+     *   <li>Face-up boss/beater monsters we can't beat or that deal huge damage (14000+).</li>
+     *   <li>Face-down Defense monsters (13000 in Flip era): stealing them hijacks Flip effects
+     *       (Magician of Faith, Skelengel, Man-Eater Bug), avoids crashing into walls/bugs, and
+     *       lets AI self-destruct stolen Man-Eater Bug in M2!</li>
+     *   <li>Face-up high-DEF walls blocking our attackers (12500 + def).</li>
+     *   <li>Weak already-flipped face-up utility bodies (e.g. 300/400 Magician of Faith in DEF):
+     *       lowest priority (3000-4500), NEVER preferred over a face-down monster or real attacker!</li>
+     * </ol>
+     */
+    private int scoreChangeOfHeartTarget(SelectCardItem item) {
+        RpgAiDuelState.CardSlot slot = state.getCard(1, item.location, item.sequence);
+        boolean flipEra = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
+        if (slot == null || slot.isFaceDown()) {
+            return flipEra ? 13000 : 11000;
+        }
+        int myBest = state.getStrongestAtk(0);
+        if (slot.isAttackPos()) {
+            if (slot.atk >= myBest && slot.atk > 0) {
+                return 14000 + slot.atk * 2;
+            }
+            if (slot.atk >= state.eraTypicalLowerAtk) {
+                return 10500 + slot.atk * 2;
+            }
+            return 4000 + slot.atk;
+        }
+        // Face-up Defense Position
+        if (slot.def >= myBest && slot.def >= state.eraTypicalLowerAtk) {
+            return 12500 + slot.def;
+        }
+        if (slot.atk >= state.eraTypicalLowerAtk) {
+            return 10500 + slot.atk * 2;
+        }
+        return 3000 + slot.atk + slot.def / 2;
     }
 
     /** Higher score = MORE willing to sacrifice/tribute. */

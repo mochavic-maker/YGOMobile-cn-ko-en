@@ -1730,9 +1730,20 @@ public class RpgAiStrategyTest {
         assertEquals("Under opponent Swords WITH a Tribute Summon in hand, AI SHOULD activate Change of Heart (5)!",
                 5, strategy.chooseIdleCmd(promptWithTribute));
 
-        // Case 3: Once opponent Swords is gone, AI SHOULD activate Change of Heart (5) to attack!
+        // Case 3: Once opponent Swords is gone:
+        // (a) Against non-lethal weak 900 ATK Skelengel at 8000 LP, AI conserves Change of Heart & destroys it in Battle (6)!
+        // (b) When stealing secures immediate lethal (opp LP 5000 <= 2500+1900+900), AI activates Change of Heart (5)!
+        // (c) Against a real 1900 ATK Gemini Elf at 8000 LP, AI activates Change of Heart (5)!
         state.szone[1][2] = null;
-        assertEquals("Without opponent Swords, AI SHOULD activate Change of Heart (5) for battle!",
+        assertEquals("Against non-lethal weak 900 ATK Skelengel at 8000 LP, AI should conserve Change of Heart and Battle (6)!",
+                6, strategy.chooseIdleCmd(prompt));
+        state.lp[1] = 5000;
+        assertEquals("When stealing Skelengel secures immediate lethal (5300 >= 5000), AI MUST activate Change of Heart (5)!",
+                5, strategy.chooseIdleCmd(prompt));
+        state.lp[1] = 8000;
+        state.mzone[1][2] = null;
+        placeMonster(state, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        assertEquals("Without opponent Swords against a real 1900 ATK threat, AI SHOULD activate Change of Heart (5)!",
                 5, strategy.chooseIdleCmd(prompt));
 
         // Case 4: Empty AI field + no summonable monster in hand + opponent only has 0-ATK Millennium Shield
@@ -1743,6 +1754,37 @@ public class RpgAiStrategyTest {
         placeMonster(state, 1, 2, MILLENNIUM_SHIELD, RpgAiDuelState.POS_FACEUP_DEFENSE, 0, 3000);
         assertEquals("With 0 attackers and only opponent's 0-ATK wall, MUST conserve Change of Heart (7)!",
                 7, strategy.chooseIdleCmd(prompt));
+
+        // Case 5 (Exact user log T4): Opponent has face-up DEF Magician of Faith (300/400) AND face-down Skelengel!
+        // AI controls Mechanicalchaser (1850) + Change of Heart ->
+        // (a) SHOULD activate Change of Heart (5) because of the face-down monster, AND
+        // (b) MUST target the FACE-DOWN monster (index 1), NOT the already-flipped 300/400 Magician of Faith (index 0)!
+        state.mzone[1][2] = null;
+        placeMonster(state, 0, 1, 7359741, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800); // Mechanicalchaser
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_DEFENSE, 300, 400);
+        placeMonster(state, 1, 1, RpgAiCardKnowledge.SKELENGEL, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 900, 400);
+        assertEquals("With opponent face-down monster on board, AI SHOULD activate Change of Heart (5)!",
+                5, strategy.chooseIdleCmd(prompt));
+
+        ByteBuffer cohSel = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        cohSel.put((byte) 1).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        // idx 0: Opponent's face-up DEF Magician of Faith (protocol ctrl=0 == local 1, seq=2)
+        cohSel.putInt(RpgAiCardKnowledge.MAGICIAN_OF_FAITH)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        // idx 1: Opponent's face-down Skelengel (protocol ctrl=0 == local 1, seq=1)
+        cohSel.putInt(0)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 1).put((byte) 0);
+        cohSel.flip();
+        byte[] cohResp = strategy.chooseSelectCard(cohSel);
+        assertEquals("Change of Heart MUST steal face-down monster (index 1), NOT face-up 300/400 Magician of Faith (index 0)!",
+                1, cohResp[1] & 0xFF);
+
+        // Case 6: If opponent ONLY has a weak face-up 300/400 Magician of Faith (no face-down, not lethal)
+        // and AI has 1850 Mechanicalchaser -> CONSERVE Change of Heart and enter Battle Phase (6) to destroy it!
+        state.mzone[1][1] = null;
+        state.lp[1] = 5850;
+        assertEquals("Against lone weak 300/400 Magician of Faith (non-lethal), MUST conserve Change of Heart and Battle (6)!",
+                6, strategy.chooseIdleCmd(prompt));
     }
 
 
