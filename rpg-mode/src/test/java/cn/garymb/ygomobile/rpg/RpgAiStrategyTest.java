@@ -1682,6 +1682,70 @@ public class RpgAiStrategyTest {
                 0, strategy.chooseIdleCmd(m2WithTribute));
     }
 
+    @Test
+    public void changeOfHeartNotWastedUnderOpponentSwordsOrZeroPayoff() {
+        final int SUMMONED_SKULL = 70781052;
+        final int GEMINI_ELF = 69140098;
+        final int MILLENNIUM_SHIELD = 32012841;
+
+        // Case 1 (Exact user log T12): Opponent has face-up Swords of Revealing Light + Skelengel;
+        // AI has attackers on board and Change of Heart in hand, NO Tribute Summon / Cannon Soldier
+        // -> MUST NOT waste Change of Heart (go straight to End Phase = 7)!
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "1999-11-18");
+        state.myProtocolPlayer = 1;
+        state.turnPlayer = 1;
+        state.turnCount = 12;
+        state.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(state, 0, 1, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(state, 0, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.SKELENGEL, RpgAiDuelState.POS_FACEUP_ATTACK, 900, 400);
+        RpgAiDuelState.CardSlot oppSwords = new RpgAiDuelState.CardSlot();
+        oppSwords.code = RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT;
+        oppSwords.controller = 1;
+        oppSwords.location = RpgAiDuelState.LOC_SZONE;
+        oppSwords.sequence = 2;
+        oppSwords.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        oppSwords.type = RpgAiDuelState.TYPE_SPELL;
+        state.szone[1][2] = oppSwords;
+
+        RpgAiStrategy strategy = new RpgAiStrategy(state, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt prompt = new RpgAiStrategy.IdleCmdPrompt();
+        prompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CHANGE_OF_HEART, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        prompt.canBattle = true; // ocgcore still sets canBattle=true under Swords!
+        prompt.canEnd = true;
+
+        assertEquals("Under opponent Swords with no Tribute/Cannon payoff, MUST conserve Change of Heart and End Phase (7)!",
+                7, strategy.chooseIdleCmd(prompt));
+
+        // Case 2: Under opponent Swords, if AI DOES have a Tribute Summon (Summoned Skull) in hand ->
+        // stealing opponent's monster to Tribute IS meaningful -> activate Change of Heart (5)!
+        RpgAiStrategy.IdleCmdPrompt promptWithTribute = new RpgAiStrategy.IdleCmdPrompt();
+        promptWithTribute.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CHANGE_OF_HEART, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        promptWithTribute.summonable.add(new RpgAiStrategy.CmdEntry(
+                SUMMONED_SKULL, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        promptWithTribute.canBattle = true;
+        promptWithTribute.canEnd = true;
+        assertEquals("Under opponent Swords WITH a Tribute Summon in hand, AI SHOULD activate Change of Heart (5)!",
+                5, strategy.chooseIdleCmd(promptWithTribute));
+
+        // Case 3: Once opponent Swords is gone, AI SHOULD activate Change of Heart (5) to attack!
+        state.szone[1][2] = null;
+        assertEquals("Without opponent Swords, AI SHOULD activate Change of Heart (5) for battle!",
+                5, strategy.chooseIdleCmd(prompt));
+
+        // Case 4: Empty AI field + no summonable monster in hand + opponent only has 0-ATK Millennium Shield
+        // -> stealing gives 0 battle damage & no tribute -> MUST conserve Change of Heart (7)!
+        state.mzone[0][1] = null;
+        state.mzone[0][2] = null;
+        state.mzone[1][2] = null;
+        placeMonster(state, 1, 2, MILLENNIUM_SHIELD, RpgAiDuelState.POS_FACEUP_DEFENSE, 0, 3000);
+        assertEquals("With 0 attackers and only opponent's 0-ATK wall, MUST conserve Change of Heart (7)!",
+                7, strategy.chooseIdleCmd(prompt));
+    }
+
+
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;

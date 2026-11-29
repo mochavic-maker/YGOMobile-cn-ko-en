@@ -556,17 +556,21 @@ public class RpgAiStrategy {
         boolean oppHasFaceUp = oppWeakestFaceUp != null;
         // First Flip monsters (Man-Eater Bug / Hane-Hane / Needle Worm) debuted in Vol.3 (1999-05-27)
         boolean flipMonstersExist = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
-        boolean clearForLethal = !state.isMain2() && p.canBattle
+        boolean canAttackThisTurn = canAttackInBattlePhase(p);
+        boolean clearForLethal = canAttackThisTurn
                 && (state.getTotalFaceUpAtk(0) + myBestInHand >= state.lp[1]);
 
-        // 1) Change of Heart / Brain Control: huge tempo play in Main 1 (steal to tribute or beat down!)
+        // 1) Change of Heart / Brain Control: huge tempo play ONLY when we actually have a payoff
+        //    (Tribute fodder, Cannon/Catapult burn fodder, OR we can actually attack this turn — NEVER
+        //    waste it under opponent's Swords of Revealing Light or with 0 attackers vs 0-ATK walls!).
         CmdEntry coh = findActivatable(p, RpgAiCardKnowledge.CHANGE_OF_HEART);
         if (coh == null && state.lp[0] > 1200) {
             coh = findActivatable(p, RpgAiCardKnowledge.BRAIN_CONTROL);
         }
         if (coh != null && state.getFreeMainMzoneCount(0) > 0) {
             boolean wantForTribute = hasTributeSummonCandidate(p);
-            boolean wantForBattle = !state.isMain2() && p.canBattle;
+            boolean hasAnyBattlePayoff = myBestOnField > 0 || myBestInHand > 0 || oppStrongestAtk > 0;
+            boolean wantForBattle = canAttackThisTurn && hasAnyBattlePayoff;
             boolean wantForCannon = hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)
                     || hasMonsterOnField(0, RpgAiCardKnowledge.CATAPULT_TURTLE);
             if (wantForTribute || wantForBattle || wantForCannon) {
@@ -662,9 +666,9 @@ public class RpgAiStrategy {
             }
         }
 
-        // 6) Stop Defense: only in Main 1 when opponent has a DEF monster we can beat in ATK
+        // 6) Stop Defense: only in Main 1 when we can actually attack and opponent has a DEF monster
         CmdEntry stopDef = findActivatable(p, RpgAiCardKnowledge.STOP_DEFENSE);
-        if (stopDef != null && !state.isMain2() && p.canBattle && hasDefenseMonster(1) && myEffectiveBest >= state.eraTypicalLowerAtk) {
+        if (stopDef != null && canAttackThisTurn && hasDefenseMonster(1) && myEffectiveBest >= state.eraTypicalLowerAtk) {
             return activateIdle(stopDef);
         }
 
@@ -793,9 +797,9 @@ public class RpgAiStrategy {
                 }
                 continue;
             }
-            // Normal face-down monster: flip to ATK in Main 1 if it can profitably attack
+            // Normal face-down monster: flip to ATK in Main 1 only if we can actually attack profitably
             int atk = state.getCardBaseAtk(code);
-            if (!state.isMain2() && p.canBattle && atk >= state.eraTypicalLowerAtk && canMonsterAttackProfitably(atk)) {
+            if (canAttackInBattlePhase(p) && atk >= state.eraTypicalLowerAtk && canMonsterAttackProfitably(atk)) {
                 return reposIdle(e);
             }
         }
@@ -813,12 +817,12 @@ public class RpgAiStrategy {
      *   <li>Flipping other stolen face-down Flip/wall monsters (except Morphing Jar or unsafe
      *       backrow-destroyers when only AI has backrow) wastes their Flip effect before returning.</li>
      * </ul>
-     * Runs ONLY in Main Phase 2 or in Main Phase 1 when Battle Phase cannot be entered, after all
-     * Tribute Summons and utility sacrifices have already been evaluated.
+     * Runs ONLY in Main Phase 2 or in Main Phase 1 when Battle Phase cannot be used to attack,
+     * after all Tribute Summons and utility sacrifices have already been evaluated.
      */
     private Integer tryDisposeStolenFaceDownMonsters(IdleCmdPrompt p) {
         if (p.reposable.isEmpty()) return null;
-        if (!state.isMain2() && p.canBattle) return null;
+        if (canAttackInBattlePhase(p)) return null;
 
         int oppBackrow = state.getSpellTraps(1).size();
         int myBackrow = state.getSpellTraps(0).size();
@@ -1377,8 +1381,8 @@ public class RpgAiStrategy {
     }
 
     private Integer tryEquipSpells(IdleCmdPrompt p) {
-        // Anti-2-for-1 discipline: NEVER equip in Main 2, Turn 1, or when deferring a Tribute Summon to M2!
-        if (state.isMain2() || !p.canBattle || state.turnCount == 1
+        // Anti-2-for-1 discipline: NEVER equip in Main 2, Turn 1, under opponent's Swords, or when deferring a Tribute Summon to M2!
+        if (!canAttackInBattlePhase(p) || state.turnCount == 1
                 || deferredTributeToMain2Turn == state.turnCount) {
             return null;
         }
@@ -1455,9 +1459,10 @@ public class RpgAiStrategy {
             RpgAiDuelState.CardSlot slot = state.getCard(0, e.location, e.sequence);
             if (slot == null || slot.isFaceDown()) continue; // face-downs already handled in tryFlipSummon
 
+            boolean canAttackThisTurn = canAttackInBattlePhase(p);
             if (slot.isDefensePos()) {
-                // Switch DEF -> ATK in Main 1 only if it can profitably attack!
-                if (!state.isMain2() && p.canBattle && slot.atk >= attackFloor && canMonsterAttackProfitably(slot.atk)) {
+                // Switch DEF -> ATK in Main 1 only if we can actually attack profitably!
+                if (canAttackThisTurn && slot.atk >= attackFloor && canMonsterAttackProfitably(slot.atk)) {
                     return reposIdle(e);
                 }
             } else if (slot.isAttackPos()) {
@@ -1471,9 +1476,9 @@ public class RpgAiStrategy {
                 boolean isWeakUtility = slot.atk < state.eraTypicalLowerAtk && slot.def > slot.atk;
                 boolean outclassedWall = slot.def > slot.atk && oppStrongest > slot.atk;
                 boolean suppressedByFaceUp = isSuppressedByFaceUpAttacker(
-                        slot.atk, oppStrongestFaceUpAtk, myStrongestOnField, p.canBattle);
+                        slot.atk, oppStrongestFaceUpAtk, myStrongestOnField, canAttackThisTurn);
                 if (suppressedByFaceUp
-                        || ((state.isMain2() || !p.canBattle || !canMonsterAttackProfitably(slot.atk))
+                        || ((!canAttackThisTurn || !canMonsterAttackProfitably(slot.atk))
                         && (isWeakUtility || outclassedWall))) {
                     return reposIdle(e);
                 }
@@ -1788,8 +1793,17 @@ public class RpgAiStrategy {
         return count;
     }
 
+    /**
+     * Returns true when AI is in Main Phase 1, the engine permits entering Battle Phase, AND the
+     * opponent does not control face-up Swords of Revealing Light preventing attack declarations.
+     */
+    private boolean canAttackInBattlePhase(IdleCmdPrompt p) {
+        return !state.isMain2() && p.canBattle
+                && !state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
+    }
+
     private int finishMainPhase(IdleCmdPrompt p) {
-        if (p.canBattle && hasProfitableAttackAvailable()) {
+        if (canAttackInBattlePhase(p) && hasProfitableAttackAvailable()) {
             return 6; // Enter Battle Phase
         }
         return p.canEnd ? 7 : (p.canBattle ? 6 : 7);
