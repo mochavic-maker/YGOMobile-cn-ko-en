@@ -141,6 +141,7 @@ public final class RpgIntegration {
             rpgDeckDir.mkdirs();
         }
         File destFile = new File(rpgDeckDir, "rpg_player_active.ydk");
+        long copiedBytes = -1L;
         if (srcYdkPath != null && !srcYdkPath.isEmpty()) {
             File srcFile = new File(srcYdkPath);
             if (srcFile.exists()) {
@@ -148,17 +149,29 @@ public final class RpgIntegration {
                      java.io.FileOutputStream out = new java.io.FileOutputStream(destFile)) {
                     byte[] buf = new byte[8192];
                     int len;
+                    long total = 0L;
                     while ((len = in.read(buf)) > 0) {
                         out.write(buf, 0, len);
+                        total += len;
                     }
-                } catch (Exception ignored) {
+                    copiedBytes = total;
+                } catch (Exception e) {
+                    RpgDiagLog.log("DeckEdit", "syncYdkToNativeDeckDir FAILED src=" + srcYdkPath
+                            + " err=" + e.getClass().getSimpleName() + ":" + e.getMessage());
                 }
+            } else {
+                RpgDiagLog.log("DeckEdit", "syncYdkToNativeDeckDir MISSING src=" + srcYdkPath);
             }
         }
         String syncedPath = destFile.getAbsolutePath();
+        // 磁盘上的 rpg_player_active.ydk 已更新，必须清掉进程单例 DeckHistory 对该路径的旧快照，
+        // 避免 showDeckEditorView/loadLastDeck 或 openDeckForRpg 用旧卡组覆盖刚写入的新卡组。
+        cn.garymb.ygomobile.ui.cards.deck.DeckHistory.get().invalidatePath(syncedPath);
         AppsSettings.get().setLastDeckPath(syncedPath);
         AppsSettings.get().saveSettings("lastdeckpath", syncedPath);
         AppsSettings.get().saveSettings("lastdeck", "rpg_player_active");
+        RpgDiagLog.log("DeckEdit", "syncYdkToNativeDeckDir bytes=" + copiedBytes
+                + " dest=" + syncedPath + " exists=" + destFile.exists());
         return destFile;
     }
 
@@ -795,7 +808,12 @@ public final class RpgIntegration {
             sRpgDeckCurrentCounts = null;
             sRpgDeckLimitList = null;
             if (editedYdkToSyncBack != null && editedYdkToSyncBack.exists()) {
+                cn.garymb.ygomobile.ui.cards.deck.DeckHistory.get()
+                        .invalidatePath(editedYdkToSyncBack.getAbsolutePath());
                 parseAndPublishEditedDeck(editedYdkToSyncBack);
+            } else if (editedYdkToSyncBack != null) {
+                RpgDiagLog.log("DeckEdit", "returnToRpg editedYdk missing path="
+                        + editedYdkToSyncBack.getAbsolutePath());
             }
             if (editedYdkToSyncBack == null && targetTab == RpgHomeActivity.TAB_AI_DUEL) {
                 File playerRpgDeck = new File(new File(AppsSettings.get().getDeckDir(), "RPG"), "rpg_player_active.ydk");
@@ -806,6 +824,8 @@ public final class RpgIntegration {
                     AppsSettings.get().saveSettings("lastdeck", "rpg_player_active");
                 }
             }
+            RpgDiagLog.log("DeckEdit", "returnToRpg targetTab=" + targetTab
+                    + " hadEditedYdk=" + (editedYdkToSyncBack != null));
             Intent intent = new Intent(activity, RpgHomeActivity.class);
             intent.putExtra(RpgHomeActivity.EXTRA_INITIAL_TAB, targetTab);
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -857,7 +877,12 @@ public final class RpgIntegration {
                 }
             }
             RpgSessionManager.setPendingEditedDeck(main, extra);
-        } catch (Exception ignored) {
+            RpgDiagLog.log("DeckEdit", "parseAndPublishEditedDeck main=" + main.size()
+                    + " extra=" + extra.size() + " hash=" + Integer.toHexString(main.hashCode() * 31 + extra.hashCode())
+                    + " file=" + ydkFile.getAbsolutePath());
+        } catch (Exception e) {
+            RpgDiagLog.log("DeckEdit", "parseAndPublishEditedDeck FAILED file=" + ydkFile.getAbsolutePath()
+                    + " err=" + e.getClass().getSimpleName() + ":" + e.getMessage());
         }
     }
 
@@ -1028,12 +1053,19 @@ public final class RpgIntegration {
                     final java.util.Map<Integer, Integer> countsCopy = countCardsInYdk(syncedFile);
                     final ocgcore.data.LimitList timelineLimit = buildRpgLimitList(activeBanlist);
                     final String banlistLabel = timelineLimit.getName();
+                    RpgDiagLog.log("DeckEdit", "openNativeDeckEditor src=" + playerDeckYdkPath
+                            + " synced=" + syncedFile.getAbsolutePath()
+                            + " uniqueCards=" + countsCopy.size()
+                            + " allowedCaps=" + capsCopy.size()
+                            + " banlist=" + banlistLabel);
                     sTransitionCoordinator.launchDeckEditorScene(
                             asHostSurface(hostAct),
                             () -> {
                                 sRpgDeckAllowedCaps = capsCopy;
                                 sRpgDeckCurrentCounts = countsCopy;
                                 sRpgDeckLimitList = timelineLimit;
+                                cn.garymb.ygomobile.ui.cards.deck.DeckHistory.get()
+                                        .invalidatePath(syncedFile.getAbsolutePath());
                                 hostAct.showDeckEditorView();
                                 Toast.makeText(hostAct,
                                         "RPG 组卡限制已启用（禁限表：" + banlistLabel + "）：保存并退出后自动同步",
@@ -1070,13 +1102,16 @@ public final class RpgIntegration {
                                 while ((len = in.read(buf)) > 0) {
                                     out.write(buf, 0, len);
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                RpgDiagLog.log("DeckEdit", "copyAiPreview FAILED err=" + e.getMessage());
                             }
                         }
                     }
                     final String label = (displayTitle != null && !displayTitle.isEmpty())
                             ? displayTitle : "AI 卡组";
                     final ocgcore.data.LimitList timelineLimit = buildRpgLimitList(activeBanlist);
+                    RpgDiagLog.log("DeckEdit", "openReadonlyAiDeckViewer label=" + label
+                            + " file=" + previewFile.getAbsolutePath());
                     sTransitionCoordinator.launchDeckEditorScene(
                             asHostSurface(hostAct),
                             () -> {
@@ -1108,8 +1143,13 @@ public final class RpgIntegration {
                         cn.garymb.ygomobile.game.deck.CardSearcherManager searcher =
                                 dem.getCardSearcherManager();
                         if (searcher != null) searcher.refreshRpgSearch();
+                    } else {
+                        RpgDiagLog.log("DeckEdit", "openRpgDeckInNativeEditor mgr="
+                                + (mgr == null ? "null" : mgr.getClass().getName()));
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    RpgDiagLog.log("DeckEdit", "openRpgDeckInNativeEditor FAILED path=" + path
+                            + " err=" + t.getClass().getSimpleName() + ":" + t.getMessage());
                 }
             }
 

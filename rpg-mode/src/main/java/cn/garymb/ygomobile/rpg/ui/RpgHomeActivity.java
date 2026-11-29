@@ -222,7 +222,7 @@ public class RpgHomeActivity extends AppCompatActivity {
 
     private void openDiagLogDialog() {
         RpgDiagLog.init(this);
-        final String logText = RpgDiagLog.getRecentLogsText(200);
+        final String logText = RpgDiagLog.getRecentLogsText(400);
         final String filePath = RpgDiagLog.getLogFilePath();
 
         LinearLayout root = new LinearLayout(this);
@@ -231,7 +231,8 @@ public class RpgHomeActivity extends AppCompatActivity {
         root.setPadding(pad, dp(8), pad, dp(4));
 
         TextView pathTv = new TextView(this);
-        pathTv.setText("日志文件：" + filePath);
+        pathTv.setText("内置日志：" + filePath + "\n点击「导出到 Download」可保存为 Download/"
+                + cn.garymb.ygomobile.rpg.util.RpgLogFileExporter.FIXED_DIAG_LOG_FILENAME + " 直接上传");
         pathTv.setTextColor(Color.parseColor("#38BDF8"));
         pathTv.setTextSize(11f);
         pathTv.setPadding(0, 0, 0, dp(8));
@@ -256,15 +257,19 @@ public class RpgHomeActivity extends AppCompatActivity {
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
 
         new AlertDialog.Builder(this)
-                .setTitle("📋 RPG 诊断日志（最近 200 条）")
+                .setTitle("📋 RPG 诊断日志（最近 400 条）")
                 .setView(root)
-                .setPositiveButton("一键复制", (d, w) -> {
-                    android.content.ClipboardManager cm =
-                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        String payload = "=== RPG Diag Log ===\nPath: " + filePath + "\n\n" + logText;
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("rpg_debug_log", payload));
-                        Toast.makeText(this, "已复制最近诊断日志到剪贴板，直接粘贴发送即可", Toast.LENGTH_LONG).show();
+                .setPositiveButton("💾 导出到 Download", (d, w) -> {
+                    String payload = "=== YGOMobile RPG Diagnostic Log ===\n"
+                            + "Timeline: " + (profile != null ? profile.currentTimelineDate : "")
+                            + " | ActiveDeckId: " + (profile != null ? profile.activeDeckId : "")
+                            + "\nInternalLog: " + filePath + "\n\n" + logText;
+                    cn.garymb.ygomobile.rpg.util.RpgLogFileExporter.ExportResult res =
+                            cn.garymb.ygomobile.rpg.util.RpgLogFileExporter.saveDiagLogToDownloads(this, payload);
+                    if (res.success) {
+                        Toast.makeText(this, "已导出诊断日志至 " + res.displayPath, Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, "导出失败：" + res.errorMessage, Toast.LENGTH_LONG).show();
                     }
                 })
                 .setNeutralButton("清空日志", (d, w) -> {
@@ -273,6 +278,21 @@ public class RpgHomeActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("关闭", null)
                 .show();
+    }
+
+    private static String deckSummary(List<Integer> main, List<Integer> extra) {
+        int m = main != null ? main.size() : 0;
+        int e = extra != null ? extra.size() : 0;
+        int h = (main != null ? main.hashCode() : 0) * 31 + (extra != null ? extra.hashCode() : 0);
+        StringBuilder top = new StringBuilder();
+        if (main != null) {
+            int limit = Math.min(4, main.size());
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) top.append(',');
+                top.append(main.get(i));
+            }
+        }
+        return "main=" + m + " extra=" + e + " hash=" + Integer.toHexString(h) + " head=[" + top + "]";
     }
 
     private void setupDraggableNavTabs() {
@@ -490,6 +510,9 @@ public class RpgHomeActivity extends AppCompatActivity {
             selectTabById(TAB_DECK);
 
             DeckValidator.ValidationResult val = DeckValidator.validatePlayerDeck(profile, catalog);
+            RpgDiagLog.log("DeckSync", "consumePendingEditedDeck activeDeckId=" + profile.activeDeckId
+                    + " " + deckSummary(profile.activeDeckMain, profile.activeDeckExtra)
+                    + " valid=" + val.valid);
             if (val.valid) {
                 Toast.makeText(this,
                         "✔ 已同步原版卡组编辑器修改（主 " + profile.activeDeckMain.size()
@@ -728,6 +751,7 @@ public class RpgHomeActivity extends AppCompatActivity {
     private void selectTimelineDate(String targetDate) {
         String prevDate = profile.currentTimelineDate;
         String clamped = TimelineEngine.clampDate(catalog, targetDate);
+        RpgDiagLog.log("Timeline", "selectDate " + prevDate + " -> " + clamped);
         profile.currentTimelineDate = clamped;
         currentTimelineDigest = TimelineEngine.buildDigestForTransition(
                 catalog, AiDeckGenerator.getDemoOpponents(), prevDate, clamped);
@@ -1676,6 +1700,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         deleteDeckBtn.setOnClickListener(v -> showDeleteDeckDialog());
         Button clearBtn = makeActionButton("清空卡组", "#475569");
         clearBtn.setOnClickListener(v -> {
+            RpgDiagLog.log("Deck", "clearActiveDeck prev=" + deckSummary(profile.activeDeckMain, profile.activeDeckExtra));
             profile.activeDeckMain.clear();
             profile.activeDeckExtra.clear();
             saveProfileSafe();
@@ -1730,6 +1755,7 @@ public class RpgHomeActivity extends AppCompatActivity {
     private void launchNativeDeckEditor() {
         RpgDuelHostBridge bridge = RpgSessionManager.getHostBridge();
         if (bridge == null) {
+            RpgDiagLog.log("DeckEdit", "launchNativeDeckEditor aborted: bridge=null");
             Toast.makeText(this, "未连接到 YGOMobile 主程序，请从游戏主菜单进入 RPG 模式", Toast.LENGTH_LONG).show();
             return;
         }
@@ -1746,9 +1772,17 @@ public class RpgHomeActivity extends AppCompatActivity {
                     allowedCaps.put(c.id, cap);
                 }
             }
+            RpgProfile.SavedDeck activeSaved = profile.findSavedDeck(profile.activeDeckId);
+            RpgDiagLog.log("DeckEdit", "launchNativeDeckEditor activeDeck="
+                    + (activeSaved != null ? activeSaved.name : profile.activeDeckId)
+                    + " " + deckSummary(profile.activeDeckMain, profile.activeDeckExtra)
+                    + " ydkBytes=" + playerYdk.length()
+                    + " caps=" + allowedCaps.size()
+                    + " date=" + profile.currentTimelineDate);
             bridge.openNativeDeckEditor(this, playerYdk.getAbsolutePath(), allowedCaps, banlist);
             finish();
         } catch (IOException e) {
+            RpgDiagLog.log("DeckEdit", "launchNativeDeckEditor export FAILED: " + e.getMessage());
             Toast.makeText(this, "导出卡组失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
@@ -1950,6 +1984,8 @@ public class RpgHomeActivity extends AppCompatActivity {
                         String targetName = target != null ? target.name : "已存卡组";
                         if (profile.overwriteSavedDeck(targetId)) {
                             saveProfileSafe();
+                            RpgDiagLog.log("Deck", "overwriteSavedDeck id=" + targetId + " name=" + targetName
+                                    + " " + deckSummary(profile.activeDeckMain, profile.activeDeckExtra));
                             Toast.makeText(this, "已覆盖保存卡组「" + targetName + "」", Toast.LENGTH_SHORT).show();
                             refreshAll();
                         }
@@ -1957,6 +1993,8 @@ public class RpgHomeActivity extends AppCompatActivity {
                         String name = inputNewName.getText().toString().trim();
                         RpgProfile.SavedDeck saved = profile.saveCurrentDeck(name);
                         saveProfileSafe();
+                        RpgDiagLog.log("Deck", "saveNewDeck id=" + saved.id + " name=" + saved.name
+                                + " " + deckSummary(profile.activeDeckMain, profile.activeDeckExtra));
                         Toast.makeText(this, "已保存卡组「" + saved.name + "」", Toast.LENGTH_SHORT).show();
                         refreshAll();
                     }
@@ -1995,6 +2033,8 @@ public class RpgHomeActivity extends AppCompatActivity {
                     RpgProfile.SavedDeck sd = savedList.get(which);
                     if (sd != null && profile.loadSavedDeck(sd.id)) {
                         saveProfileSafe();
+                        RpgDiagLog.log("Deck", "loadSavedDeck id=" + sd.id + " name=" + sd.name
+                                + " " + deckSummary(profile.activeDeckMain, profile.activeDeckExtra));
                         Toast.makeText(this, "已读取卡组「" + sd.name + "」", Toast.LENGTH_SHORT).show();
                         refreshAll();
                     }
@@ -2030,6 +2070,7 @@ public class RpgHomeActivity extends AppCompatActivity {
                             .setPositiveButton("删除", (dlg, w) -> {
                                 if (profile.deleteSavedDeck(sd.id)) {
                                     saveProfileSafe();
+                                    RpgDiagLog.log("Deck", "deleteSavedDeck id=" + sd.id + " name=" + sd.name);
                                     Toast.makeText(this, "已删除卡组「" + sd.name + "」", Toast.LENGTH_SHORT).show();
                                     refreshAll();
                                 }
@@ -2867,6 +2908,10 @@ public class RpgHomeActivity extends AppCompatActivity {
                 refreshAll();
 
                 int totalPlayed = settledOpps.size();
+                RpgDiagLog.log("BatchDuel", "done opponents=" + opponents.size()
+                        + " played=" + totalPlayed + " W=" + totalW + " L=" + totalL + " D=" + totalD
+                        + " earned=" + totalEarned + " stoppedEarly=" + stoppedEarly
+                        + " deck=" + deckSummary(playerMainSnapshot, playerExtraSnapshot));
                 double wr = totalPlayed > 0 ? (100.0 * totalW / totalPlayed) : 0.0;
                 StringBuilder sb = new StringBuilder();
                 sb.append("我方 AI 策略：").append(RpgAiStrategy.getStyleDisplayName(playerStyle)).append("\n");

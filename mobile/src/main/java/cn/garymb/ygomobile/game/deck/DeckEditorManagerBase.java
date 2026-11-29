@@ -254,7 +254,18 @@ abstract class DeckEditorManagerBase {
     }
 
     public void openDeckForRpg(String deckPath, String deckName, String categoryName) {
+        String prevHistKey = DeckHistory.get().getDeckKey();
+        // RPG 固定复用 rpg_player_active.ydk：切换 RPG 卡组槽位后磁盘已被新卡组覆写，
+        // 必须先失效同路径的旧进程内会话快照，防止 endDeckLoad 用旧卡组覆盖刚读盘的新卡组。
+        DeckHistory.get().invalidatePath(deckPath);
         applySelectedDeck(deckPath, deckName, categoryName);
+        int mainCnt = currentDeck != null ? currentDeck.getMainCount() : -1;
+        int extraCnt = currentDeck != null ? currentDeck.getExtraCount() : -1;
+        cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("DeckEditor",
+                "openDeckForRpg name=" + deckName + " path=" + deckPath
+                        + " prevHistKey=" + prevHistKey
+                        + " loadedMain=" + mainCnt + " loadedExtra=" + extraCnt
+                        + " readonly=" + isReadonly + " modified=" + isModified);
     }
 
     protected void updateDeckManagerButtonText() {

@@ -751,6 +751,8 @@ abstract class PlayerWaitingDialogBase {
                 && !isSelfReady && btnPwReady != null && btnPwReady.isEnabled()
                 && !TextUtils.isEmpty(currentDeckPath) && isShowing()) {
             autoReadyTriggered = true;
+            cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("WaitRoom",
+                    "autoReady trigger deck=" + currentDeckPath);
             btnPwReady.post(() -> {
                 if (isShowing() && !isSelfReady && btnPwReady.isEnabled()) {
                     btnPwReady.performClick();
@@ -795,6 +797,8 @@ abstract class PlayerWaitingDialogBase {
         // RPG 手打模式：双方均已准备且脚本就绪后自动点击开始，无需手动再点「准备」「开始」
         if (autoReadyAndStart && !autoStartTriggered && isShowing()) {
             autoStartTriggered = true;
+            cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("WaitRoom",
+                    "autoStart trigger duelistCount=" + duelistCount + " scriptLoadReady=" + scriptLoadReady);
             btnPwStartGame.post(() -> {
                 if (isShowing() && btnPwStartGame.isEnabled()) {
                     btnPwStartGame.performClick();

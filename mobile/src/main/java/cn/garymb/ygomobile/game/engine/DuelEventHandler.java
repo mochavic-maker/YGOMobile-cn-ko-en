@@ -236,7 +236,10 @@ public class DuelEventHandler extends DuelEventHandlerBase {
         }
         String caption = sb.toString();
         DuelLogDialog.addLog(caption);
-        if (engine.field.instantPlace || engine.replaySkip) return;
+        boolean skipped = engine.field.instantPlace || engine.replaySkip;
+        cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("DuelFx",
+                "onTossCoin count=" + actualCount + " skipped=" + skipped + " caption=" + caption);
+        if (skipped) return;
         engine.soundManager.playSoundEffect(SoundManager.SFX.COIN);
         if (actualCount > 0) {
             final int[] finalResults = coinResults;
@@ -265,7 +268,10 @@ public class DuelEventHandler extends DuelEventHandlerBase {
         }
         String caption = sb.toString();
         DuelLogDialog.addLog(caption);
-        if (engine.field.instantPlace || engine.replaySkip) return;
+        boolean skipped = engine.field.instantPlace || engine.replaySkip;
+        cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("DuelFx",
+                "onTossDice count=" + actualCount + " skipped=" + skipped + " caption=" + caption);
+        if (skipped) return;
         engine.soundManager.playSoundEffect(SoundManager.SFX.DICE);
         if (actualCount > 0) {
             final int[] finalResults = diceResults;
@@ -393,8 +399,13 @@ public class DuelEventHandler extends DuelEventHandlerBase {
             return;
         }
         if (pcard != null && hintType == GameField.CHINT_TURN) {
+            boolean skipped = value <= 0 || engine.field.instantPlace || engine.replaySkip;
+            cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("DuelFx",
+                    "onCardHint CHINT_TURN code=" + pcard.displayCode()
+                            + " loc=" + location + " seq=" + sequence
+                            + " turn=" + value + " animSkipped=" + skipped);
             // 始终刷新场地（即使 value==0，如光之护封剑刚发动 SetTurnCounter(0)，也要立刻更新场上角标）
-            if (value <= 0 || engine.field.instantPlace || engine.replaySkip) {
+            if (skipped) {
                 engine.mainHandler.post(() -> {
                     if (engine.listener != null) engine.listener.onFieldChanged();
                 });

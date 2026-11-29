@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 public final class RpgLogFileExporter {
 
     public static final String FIXED_LOG_FILENAME = "ygomobile_duel_log.txt";
+    public static final String FIXED_DIAG_LOG_FILENAME = "ygomobile_rpg_diag.txt";
 
     private RpgLogFileExporter() {}
 
@@ -51,21 +52,40 @@ public final class RpgLogFileExporter {
      * previously exported log file in-place.
      */
     public static ExportResult saveDuelLogToDownloads(Context context, String logContent) {
+        return saveTextToDownloads(context, FIXED_LOG_FILENAME, logContent);
+    }
+
+    /**
+     * Saves RPG diagnostic logs to {@code Download/ygomobile_rpg_diag.txt}, overwriting any
+     * previously exported diagnostic file in-place for easy upload when reporting issues.
+     */
+    public static ExportResult saveDiagLogToDownloads(Context context, String logContent) {
+        return saveTextToDownloads(context, FIXED_DIAG_LOG_FILENAME, logContent);
+    }
+
+    private static ExportResult saveTextToDownloads(Context context, String fileName, String logContent) {
         if (context == null || logContent == null || logContent.isEmpty()) {
             return ExportResult.fail("日志内容为空");
         }
         byte[] bytes = logContent.getBytes(StandardCharsets.UTF_8);
 
+        ExportResult res;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ExportResult ms = writeViaMediaStoreDownloads(context, FIXED_LOG_FILENAME, bytes);
+            ExportResult ms = writeViaMediaStoreDownloads(context, fileName, bytes);
             if (ms.success) {
-                return ms;
+                res = ms;
+            } else {
+                // Fall through to legacy/app-downloads fallback if MediaStore insert fails on custom ROMs
+                ExportResult legacy = writeLegacyDownloadFile(context, fileName, bytes);
+                res = legacy.success ? legacy : ms;
             }
-            // Fall through to legacy/app-downloads fallback if MediaStore insert fails on custom ROMs
-            ExportResult legacy = writeLegacyDownloadFile(context, FIXED_LOG_FILENAME, bytes);
-            return legacy.success ? legacy : ms;
+        } else {
+            res = writeLegacyDownloadFile(context, fileName, bytes);
         }
-        return writeLegacyDownloadFile(context, FIXED_LOG_FILENAME, bytes);
+        RpgDiagLog.log("LogExport", "file=" + fileName + " bytes=" + bytes.length
+                + " ok=" + res.success
+                + (res.success ? (" path=" + res.displayPath) : (" err=" + res.errorMessage)));
+        return res;
     }
 
     private static ExportResult writeViaMediaStoreDownloads(Context context, String fileName, byte[] bytes) {

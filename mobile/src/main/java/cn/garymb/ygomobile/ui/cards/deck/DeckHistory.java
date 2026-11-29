@@ -211,6 +211,19 @@ public final class DeckHistory {
     }
 
     /**
+     * 外部流程（如 RPG 模式读取另一套卡组并覆写 {@code rpg_player_active.ydk}）直接更新磁盘文件后调用：
+     * 清掉单例中绑定到该路径的旧内存快照与归属 key（不向另一侧编辑器广播换户），
+     * 确保下次载入一定从磁盘读取最新内容，而非被旧会话快照覆盖。
+     */
+    public void invalidatePath(String path) {
+        if (path == null || path.isEmpty()) return;
+        if (path.equals(deckKey)) {
+            deckKey = "";
+            clear();
+        }
+    }
+
+    /**
      * 把游标所在位置标为“与磁盘一致”的原点：卡组载入完成或保存成功后调用，
      * 之后的 undo/redo 靠 {@link #isAtOrigin()} 回推 isModified。
      */
