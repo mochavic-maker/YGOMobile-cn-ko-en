@@ -1902,6 +1902,131 @@ public class RpgAiStrategyTest {
                 0, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CANNON_SOLDIER)));
     }
 
+    @Test
+    public void mirrorWallUpkeepAndCannonSoldierPostBattleLethalStrategy() {
+        final int WATER_OMOTICS = 2483611;   // 1400/1200 (or 1600 via equip/test)
+        final int SKY_SCOUT = 74029853;      // 1800/600 (Sky Scout / Harpie's Brother)
+        final int AXE_RAIDER = 48305365;     // 1700/1150
+        final int GIANT_SOLDIER = 13039848;  // 1300/2000
+
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "1999-11-18");
+        state.myProtocolPlayer = 0;
+        state.turnCount = 3;
+        state.turnPlayer = 0;
+        state.phase = RpgAiDuelState.PHASE_STANDBY;
+        state.lp[0] = 8000;
+        state.lp[1] = 7250;
+        RpgAiStrategy strategy = new RpgAiStrategy(state, null, "EQUIP_LIGHT_EARTH");
+
+        // Helper prompt for Mirror Wall Standby Phase 2000 LP maintenance: aux.Stringid(22359980, 0)
+        ByteBuffer mirrorWallUpkeep = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN);
+        mirrorWallUpkeep.put((byte) 0).putInt(RpgAiCardKnowledge.MIRROR_WALL << 4);
+        mirrorWallUpkeep.flip();
+
+        // Case 1 (Exact log T3[SP]): Opponent board is EMPTY -> MUST decline 2000 LP upkeep (0)!
+        placeMonster(state, 0, 2, WATER_OMOTICS, RpgAiDuelState.POS_FACEUP_ATTACK, 1600, 1200);
+        assertEquals("Mirror Wall upkeep MUST be declined (0) when opponent controls 0 monsters!",
+                0, strategy.chooseYesNo(mirrorWallUpkeep));
+
+        // Case 2 (Exact log T5[SP]): Opponent only has face-down Giant Soldier -> MUST decline (0)!
+        placeMonster(state, 1, 2, GIANT_SOLDIER, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1300, 2000);
+        mirrorWallUpkeep.rewind();
+        assertEquals("Mirror Wall upkeep MUST be declined (0) when opponent only has a Set monster!",
+                0, strategy.chooseYesNo(mirrorWallUpkeep));
+
+        // Case 3 (Exact log T7[SP]): Opponent only has face-up DEF Giant Soldier (1300/2000) vs AI's 1850 -> decline (0)!
+        state.mzone[1][2] = null;
+        placeMonster(state, 0, 1, SKY_SCOUT, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 600);
+        placeMonster(state, 1, 2, GIANT_SOLDIER, RpgAiDuelState.POS_FACEUP_DEFENSE, 1300, 2000);
+        mirrorWallUpkeep.rewind();
+        assertEquals("Mirror Wall upkeep MUST be declined (0) when opponent only has a DEF wall weaker than our field!",
+                0, strategy.chooseYesNo(mirrorWallUpkeep));
+
+        // Case 4: Opponent has 3000 ATK Blue-Eyes vs our 1850, LP 6000, NO removal in hand -> SHOULD pay (1)!
+        state.lp[0] = 6000;
+        state.mzone[1][2] = null;
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.BLUE_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 2500);
+        mirrorWallUpkeep.rewind();
+        assertEquals("Mirror Wall upkeep SHOULD be paid (1) at 6000 LP against unbeatable 3000 Blue-Eyes with no removal!",
+                1, strategy.chooseYesNo(mirrorWallUpkeep));
+
+        // Case 5: Same Blue-Eyes, but AI holds Fissure in hand -> decline (0), kill it for free in Main 1!
+        addHandCard(state, RpgAiCardKnowledge.FISSURE);
+        mirrorWallUpkeep.rewind();
+        assertEquals("Mirror Wall upkeep MUST be declined (0) when Fissure in hand answers Blue-Eyes for free!",
+                0, strategy.chooseYesNo(mirrorWallUpkeep));
+
+        // Case 6: No Fissure, but LP is 2500 (< 3500) -> decline (0) instead of dropping to 500 LP!
+        state.hand[0].clear();
+        state.lp[0] = 2500;
+        mirrorWallUpkeep.rewind();
+        assertEquals("Mirror Wall upkeep MUST be declined (0) when LP < 3500!",
+                0, strategy.chooseYesNo(mirrorWallUpkeep));
+
+        // Case 7: Mirror Wall activation on attack — fire when 1700 Axe Raider attacks 1600 Water Omotics,
+        // PASS when weak 1200 attacks our 2500 Summoned Skull!
+        state.turnPlayer = 1;
+        state.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        state.mzone[1][2] = null;
+        placeMonster(state, 1, 2, AXE_RAIDER, RpgAiDuelState.POS_FACEUP_ATTACK, 1700, 1150);
+        state.lastAttackerLocalCtrl = 1;
+        state.lastAttackerSeq = 2;
+        state.lastDefenderLocalCtrl = 0;
+        state.lastDefenderSeq = 2; // Water Omotics (1600)
+        assertEquals("Mirror Wall SHOULD activate (0) when 1700 Axe Raider attacks 1600 Water Omotics!",
+                0, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_WALL)));
+        state.mzone[0][2] = null;
+        placeMonster(state, 0, 2, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        assertEquals("Mirror Wall MUST NOT waste itself (-1) when 1700 Axe Raider attacks our 2500 Summoned Skull!",
+                -1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_WALL)));
+
+        // Case 8 (Exact log T7[BP] end): Mai finished attacks, Joey is at 600 LP, Mai controls
+        // Sky Scout (2250) + Water Omotics (1600) + Cannon Soldier (1400), normalSummonedThisTurn = true, 0 traps.
+        // AI MUST enter Main Phase 2 (2) instead of End Phase (3) to finish lethal with Cannon Soldier!
+        state.reset();
+        state.myProtocolPlayer = 0;
+        state.turnCount = 7;
+        state.turnPlayer = 0;
+        state.phase = RpgAiDuelState.PHASE_BATTLE;
+        state.normalSummonedThisTurn = true;
+        state.lp[0] = 7850;
+        state.lp[1] = 600;
+        placeMonster(state, 0, 0, RpgAiCardKnowledge.CANNON_SOLDIER, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1300);
+        placeMonster(state, 0, 1, SKY_SCOUT, RpgAiDuelState.POS_FACEUP_ATTACK, 2250, 600);
+        placeMonster(state, 0, 2, WATER_OMOTICS, RpgAiDuelState.POS_FACEUP_ATTACK, 1600, 1200);
+        RpgAiStrategy.BattleCmdPrompt endOfBp = new RpgAiStrategy.BattleCmdPrompt();
+        endOfBp.canMain2 = true;
+        endOfBp.canEnd = true;
+        assertEquals("With Cannon Soldier + 3 monsters vs 600 LP, AI MUST enter Main Phase 2 (2) for burn lethal!",
+                2, strategy.chooseBattleCmd(endOfBp));
+
+        // Case 9: In T7[M2], AI fires Cannon Soldier (5) and MUST tribute another monster (Water Omotics, idx 2),
+        // NEVER Cannon Soldier itself (idx 0, despite 1400 being the lowest ATK on board)!
+        state.phase = RpgAiDuelState.PHASE_MAIN2;
+        RpgAiStrategy.IdleCmdPrompt m2Lethal = new RpgAiStrategy.IdleCmdPrompt();
+        m2Lethal.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CANNON_SOLDIER, 0, 0, RpgAiDuelState.LOC_MZONE, 0, 0, 0, 0));
+        m2Lethal.canEnd = true;
+        assertEquals("In Main Phase 2 with 600 LP left, AI MUST activate Cannon Soldier (5) for lethal!",
+                5, strategy.chooseIdleCmd(m2Lethal));
+
+        ByteBuffer releaseSel = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        releaseSel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        // idx 0: Cannon Soldier (1400, lowest ATK!)
+        releaseSel.putInt(RpgAiCardKnowledge.CANNON_SOLDIER)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 0).put((byte) 0);
+        // idx 1: Sky Scout (2250)
+        releaseSel.putInt(SKY_SCOUT)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 1).put((byte) 0);
+        // idx 2: Water Omotics (1600)
+        releaseSel.putInt(WATER_OMOTICS)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        releaseSel.flip();
+        byte[] releaseResp = strategy.chooseSelectCard(releaseSel);
+        assertEquals("Cannon Soldier MUST tribute another monster (Water Omotics idx 2), NEVER itself (idx 0)!",
+                2, releaseResp[1] & 0xFF);
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

@@ -434,13 +434,51 @@ public class RpgAiStrategy {
         int myMonsters = state.getMonsters(0).size();
         CmdEntry cannon = findActivatable(p, RpgAiCardKnowledge.CANNON_SOLDIER);
         int cannonMax = cannon != null ? myMonsters * 500 : 0;
-        if (firstBurn != null && totalBurnInHand + cannonMax >= oppLp) {
+        CmdEntry catapult = findActivatable(p, RpgAiCardKnowledge.CATAPULT_TURTLE);
+        int catapultMax = catapult != null ? getMaxCatapultTurtleBurn() : 0;
+        // If both Cannon Soldier and Catapult Turtle are on field, Catapult consumes 1 monster for max(atk/2)
+        // and Cannon Soldier can still tribute the remaining monsters.
+        int combinedFieldBurn = cannonMax;
+        if (catapult != null) {
+            combinedFieldBurn = Math.max(combinedFieldBurn, catapultMax);
+            if (cannon != null && myMonsters >= 2) {
+                combinedFieldBurn = Math.max(combinedFieldBurn, catapultMax + (myMonsters - 1) * 500);
+            }
+        }
+        if (firstBurn != null && totalBurnInHand + combinedFieldBurn >= oppLp) {
             return activateIdle(firstBurn);
+        }
+        if (catapult != null && catapultMax >= oppLp) {
+            return activateIdle(catapult);
         }
         if (cannon != null && cannonMax >= oppLp) {
             return activateIdle(cannon);
         }
+        if (catapult != null && cannon != null && combinedFieldBurn >= oppLp) {
+            return activateIdle(catapult);
+        }
         return null;
+    }
+
+    private int getTotalHandBurnDamage() {
+        int sum = 0;
+        for (RpgAiDuelState.CardSlot c : state.hand[0]) {
+            if (c != null) {
+                sum += RpgAiCardKnowledge.getBurnDamage(c.code);
+            }
+        }
+        return sum;
+    }
+
+    /** Catapult Turtle is once-per-turn (errata script): returns max single-tribute burn (max face-up ATK / 2). */
+    private int getMaxCatapultTurtleBurn() {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m.isFaceUp() && m.atk > 0) {
+                best = Math.max(best, m.atk / 2);
+            }
+        }
+        return best;
     }
 
     private Integer tryDrawAndSearchSpells(IdleCmdPrompt p) {
@@ -1778,17 +1816,27 @@ public class RpgAiStrategy {
             }
         }
 
-        // Cannon Soldier non-lethal utility: tribute stolen monster in M2, or tribute Sangan/Witch in Exodia/Burn!
+        // Cannon Soldier non-lethal utility: tribute stolen monster before returning (M2 or non-battle M1),
+        // or tribute Sangan/Witch in Exodia/Burn after Battle Phase (or when it cannot attack profitably)!
         CmdEntry cannon = findActivatable(p, RpgAiCardKnowledge.CANNON_SOLDIER);
         if (cannon != null) {
-            if (state.isMain2() && state.hasStolenMonsterOnMyField()) {
+            if (!canAttackInBattlePhase(p) && state.hasStolenMonsterOnMyField()) {
                 return activateIdle(cannon);
             }
             if ((isExodiaStyle() || isBurnStyle())
                     && (hasMonsterOnField(0, RpgAiCardKnowledge.SANGAN)
                     || hasMonsterOnField(0, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST))) {
-                return activateIdle(cannon);
+                boolean searcherCanAttack = canAttackInBattlePhase(p) && hasFaceUpAttackingSearcher();
+                if (!searcherCanAttack) {
+                    return activateIdle(cannon);
+                }
             }
+        }
+
+        // Catapult Turtle non-lethal utility: tribute a temporarily stolen face-up ATK>0 monster in M2!
+        CmdEntry catapult = findActivatable(p, RpgAiCardKnowledge.CATAPULT_TURTLE);
+        if (catapult != null && !canAttackInBattlePhase(p) && hasStolenPositiveAtkMonster()) {
+            return activateIdle(catapult);
         }
 
         // Monster Eye: pay 1000 LP to recover Polymerization if we have LP > 2500
@@ -2128,6 +2176,36 @@ public class RpgAiStrategy {
     }
 
     private boolean shouldEnterMain2() {
+        // 1) Post-battle lethal check: ALWAYS enter Main 2 if Cannon Soldier, Catapult Turtle,
+        //    or burn spells in hand can immediately finish the opponent's remaining LP!
+        int handBurn = getTotalHandBurnDamage();
+        if (handBurn >= state.lp[1]) {
+            return true;
+        }
+        boolean hasCannon = hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER);
+        boolean hasCatapult = hasMonsterOnField(0, RpgAiCardKnowledge.CATAPULT_TURTLE);
+        int myMonsterCount = state.getMonsters(0).size();
+        int fieldBurn = 0;
+        if (hasCannon) {
+            fieldBurn = myMonsterCount * 500;
+        }
+        if (hasCatapult) {
+            int catBurn = getMaxCatapultTurtleBurn();
+            fieldBurn = Math.max(fieldBurn, catBurn);
+            if (hasCannon && myMonsterCount >= 2) {
+                fieldBurn = Math.max(fieldBurn, catBurn + (myMonsterCount - 1) * 500);
+            }
+        }
+        if (fieldBurn + handBurn >= state.lp[1]) {
+            return true;
+        }
+        // In Exodia/Burn decks, enter Main 2 to tribute Sangan/Witch with Cannon Soldier after attacking
+        if (hasCannon && (isExodiaStyle() || isBurnStyle())
+                && (hasMonsterOnField(0, RpgAiCardKnowledge.SANGAN)
+                || hasMonsterOnField(0, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST))) {
+            return true;
+        }
+
         // Check if we have traps in hand that we would actually set (respecting 5th S/T zone reservation)
         int freeSzone = state.getFreeMainSzoneCount(0);
         if (freeSzone > 0) {
@@ -2154,6 +2232,25 @@ public class RpgAiStrategy {
         if (state.hasStolenMonsterOnMyField()) return true;
         // Check if we have a monster we haven't summoned yet
         if (!state.normalSummonedThisTurn) return true;
+        return false;
+    }
+
+    private boolean hasFaceUpAttackingSearcher() {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m.isFaceUp() && m.isAttackPos() && RpgAiCardKnowledge.isSearcherMonster(m.code)
+                    && canMonsterAttackProfitably(Math.max(m.atk, state.getCardBaseAtk(m.code)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasStolenPositiveAtkMonster() {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m.isStolenFromOpponent() && m.isFaceUp() && m.atk > 0) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2386,7 +2483,9 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1
+                        && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MIRROR_WALL)
+                        && shouldActivateMirrorWallOnAttack()) {
                     return 910;
                 }
                 return 0;
@@ -2657,15 +2756,8 @@ public class RpgAiStrategy {
                 return shouldActivateTimeWizardOnField(true) ? 720 : 0;
             case RpgAiCardKnowledge.CANNON_SOLDIER:
                 return (state.getMonsters(0).size() * 500 >= state.lp[1]) ? 950 : 0;
-            case RpgAiCardKnowledge.CATAPULT_TURTLE: {
-                int maxTributeBurn = 0;
-                for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
-                    if (m.isFaceUp() && m.atk > 0) {
-                        maxTributeBurn += m.atk / 2;
-                    }
-                }
-                return maxTributeBurn >= state.lp[1] ? 950 : 0;
-            }
+            case RpgAiCardKnowledge.CATAPULT_TURTLE:
+                return getMaxCatapultTurtleBurn() >= state.lp[1] ? 950 : 0;
             case RpgAiCardKnowledge.CYBER_STEIN:
                 return (state.lp[0] > 5000 && state.getFreeMainMzoneCount(0) > 0
                         && (!state.isMain2() || state.lp[0] >= 6500)) ? 820 : 0;
@@ -2684,6 +2776,75 @@ public class RpgAiStrategy {
                 if (c != null && c.isMonster()) return 400;
                 return 0;
         }
+    }
+
+    /**
+     * Evaluates whether activating Mirror Wall on the current incoming opponent attack earns real value.
+     * Avoids wasting Mirror Wall on weak attacks our monster already beats cleanly or tiny non-lethal pokes.
+     */
+    private boolean shouldActivateMirrorWallOnAttack() {
+        RpgAiDuelState.CardSlot attacker = (state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7)
+                ? state.mzone[1][state.lastAttackerSeq] : null;
+        if (attacker == null) {
+            return true; // synthetic/untracked attack event fallback
+        }
+        int attackerAtk = Math.max(0, attacker.atk > 0 ? attacker.atk : state.getCardBaseAtk(attacker.code));
+        if (attackerAtk <= 0) {
+            return false;
+        }
+        RpgAiDuelState.CardSlot defender = (state.lastDefenderLocalCtrl == 0
+                && state.lastDefenderSeq >= 0 && state.lastDefenderSeq < 7)
+                ? state.mzone[0][state.lastDefenderSeq] : null;
+        if (defender != null) {
+            if (defender.isFaceUp() && defender.isAttackPos()) {
+                int defAtk = Math.max(0, defender.atk > 0 ? defender.atk : state.getCardBaseAtk(defender.code));
+                return attackerAtk >= defAtk;
+            }
+            if (defender.isFaceUp() && defender.isDefensePos()) {
+                int defVal = Math.max(0, defender.def > 0 ? defender.def : state.getCardBaseDef(defender.code));
+                return attackerAtk > defVal;
+            }
+            // Face-down defense monster: fire against real attackers
+            return attackerAtk >= Math.min(state.eraTypicalLowerAtk, state.eraEstimatedFaceDownDef);
+        }
+        // Direct attack: always stop lethal or significant direct damage, skip tiny pokes at healthy LP
+        return attackerAtk >= state.lp[0] || attackerAtk >= state.eraTypicalLowerAtk;
+    }
+
+    /**
+     * Evaluates whether to pay Mirror Wall's 2000 LP Standby Phase maintenance cost.
+     * Mirror Wall already earned its surprise value when activated; paying 2000 LP every turn
+     * when the opponent has no major attacking threat (or when we can remove it for free in Main 1)
+     * simply bleeds AI's LP down into lethal range.
+     */
+    boolean shouldPayMirrorWallMaintenance() {
+        if (state.lp[0] < 3500) {
+            return false;
+        }
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (oppMons.isEmpty()) {
+            return false;
+        }
+        int oppStrongestAtk = state.getStrongestAtk(1);
+        int oppTotalAtk = state.getTotalFaceUpAtk(1);
+        if (oppStrongestAtk <= 0) {
+            return false;
+        }
+        // If we already hold guaranteed removal (Raigeki / Fissure / Dark Hole) for Main 1, don't pay 2000 LP!
+        if (hasGuaranteedRemovalInHand(state.getMonsters(0), oppMons)) {
+            return false;
+        }
+        int myBestOnField = state.getStrongestAtk(0);
+        // Only worth paying 2000 LP against a real >=2000 ATK attacker that outclasses our current field
+        if (oppStrongestAtk > myBestOnField && oppStrongestAtk >= 2000) {
+            return true;
+        }
+        // Stall decks (Exodia/Burn/Mill) may pay 2000 LP at >=4000 LP to survive >=2500 incoming damage
+        if ((isExodiaStyle() || isBurnStyle() || isMillStyle())
+                && state.lp[0] >= 4000 && oppTotalAtk >= 2500 && oppStrongestAtk > myBestOnField) {
+            return true;
+        }
+        return false;
     }
 
     // =========================================================================
@@ -2711,8 +2872,12 @@ public class RpgAiStrategy {
         if (data.remaining() < 5) return 1;
         data.get(); // player
         int desc = data.getInt();
-        // sys 210 ("Continue selecting?" / optional extra action) -> yes if beneficial
+        // sys 210 ("Continue selecting?" / optional extra action) -> no by default
         if (desc == 210) return 0;
+        // Mirror Wall Standby Phase 2000 LP maintenance prompt: aux.Stringid(22359980, 0) == (22359980 << 4)
+        if ((desc >>> 4) == RpgAiCardKnowledge.MIRROR_WALL) {
+            return shouldPayMirrorWallMaintenance() ? 1 : 0;
+        }
         return 1;
     }
 
@@ -2848,10 +3013,10 @@ public class RpgAiStrategy {
                     scoreEnemyRemovalTarget(b, activeCode), scoreEnemyRemovalTarget(a, activeCode)));
         }
 
-        // 8) Tribute/Cost from our own field (Cannon Soldier, Crush Card Virus, Two-Pronged Attack)
+        // 8) Tribute/Cost from our own field (Cannon Soldier, Catapult Turtle, Crush Card Virus, Two-Pronged Attack)
         if (hasMyField) {
             return pickTopN(items, min, (a, b) -> Integer.compare(
-                    scoreTributeSacrificePriority(b), scoreTributeSacrificePriority(a)));
+                    scoreTributeSacrificePriority(b, activeCode), scoreTributeSacrificePriority(a, activeCode)));
         }
 
         // Default: highest base ATK / value
@@ -3093,11 +3258,30 @@ public class RpgAiStrategy {
     }
 
     /** Higher score = MORE willing to sacrifice/tribute. */
-    private int scoreTributeSacrificePriority(SelectCardItem item) {
+    private int scoreTributeSacrificePriority(SelectCardItem item, int activeCode) {
         RpgAiDuelState.CardSlot slot = state.getCard(item.localCtrl, item.location, item.sequence);
         int atk = (slot != null && (slot.atk > 0 || slot.statsQueried))
                 ? slot.atk
                 : state.getCardBaseAtk(item.code);
+
+        // When firing Cannon Soldier, NEVER tribute Cannon Soldier itself while any other monster
+        // remains on field — otherwise a multi-shot lethal chain self-aborts on shot #1!
+        if (activeCode == RpgAiCardKnowledge.CANNON_SOLDIER
+                && item.code == RpgAiCardKnowledge.CANNON_SOLDIER) {
+            return -50000;
+        }
+        // When firing Catapult Turtle (deals half tributed monster's ATK), save Catapult Turtle itself
+        // for last and prefer tributing the highest-ATK other monster (stolen monsters first)!
+        if (activeCode == RpgAiCardKnowledge.CATAPULT_TURTLE) {
+            if (item.code == RpgAiCardKnowledge.CATAPULT_TURTLE) {
+                return -50000;
+            }
+            if (slot != null && slot.isStolenFromOpponent()) {
+                return 100000 + Math.max(0, atk) * 2;
+            }
+            return 20000 + Math.max(0, atk) * 2;
+        }
+
         // Always tribute / self-destroy temporarily stolen opponent monsters (Change of Heart / Brain Control) first!
         if (slot != null && slot.isStolenFromOpponent()) return 100000 + Math.max(0, atk);
         // Sangan / Witch trigger search when sent from field to GY!
@@ -3135,9 +3319,10 @@ public class RpgAiStrategy {
         }
         if (items.isEmpty()) return intBytes(cancelable ? -1 : 0);
 
+        int activeCode = pendingActivatingCode != 0 ? pendingActivatingCode : state.lastActivatingCode;
         List<SelectCardItem> sorted = new ArrayList<>(items);
         Collections.sort(sorted, (a, b) -> Integer.compare(
-                scoreTributeSacrificePriority(b), scoreTributeSacrificePriority(a)));
+                scoreTributeSacrificePriority(b, activeCode), scoreTributeSacrificePriority(a, activeCode)));
 
         List<Integer> chosen = new ArrayList<>();
         int sum = 0;
