@@ -110,6 +110,7 @@ public class RpgAiDuelState {
         public int status;
         public boolean temporaryControl;
         public boolean statsQueried;
+        public int lockedByOppTrapSeq = -1;
 
         public boolean isFaceUp() {
             return (position & POS_FACEUP) != 0;
@@ -716,10 +717,22 @@ public class RpgAiDuelState {
             if (!m.isFaceUp()) continue;
             int attr = m.attribute != 0 ? m.attribute : getCardAttrMask(m.code);
             int race = m.race != 0 ? m.race : getCardRaceMask(m.code);
-            if (RpgAiCardKnowledge.canEquipTarget(equipCode, attr, race)) {
+            if (RpgAiCardKnowledge.canEquipTarget(equipCode, m.code, attr, race)) {
                 return true;
             }
         }
+        return false;
+    }
+
+    public boolean isAttackLockedByOppTrap(CardSlot m) {
+        if (m == null || m.lockedByOppTrapSeq < 0 || m.lockedByOppTrapSeq >= 8) return false;
+        CardSlot trap = szone[1][m.lockedByOppTrapSeq];
+        if (trap != null && trap.isFaceUp()
+                && (trap.code == RpgAiCardKnowledge.SHADOW_SPELL
+                || trap.code == RpgAiCardKnowledge.SPELLBINDING_CIRCLE)) {
+            return true;
+        }
+        m.lockedByOppTrapSeq = -1;
         return false;
     }
 
@@ -914,6 +927,7 @@ public class RpgAiDuelState {
         }
         if (newLoc != LOC_MZONE) {
             moved.statsQueried = false;
+            moved.lockedByOppTrapSeq = -1;
         }
         if (oldLoc == LOC_DECK) deckCount[oldCtrl] = Math.max(0, deckCount[oldCtrl] - 1);
         if (newLoc == LOC_DECK) deckCount[newCtrl]++;
@@ -1044,6 +1058,45 @@ public class RpgAiDuelState {
         lastDefenderSeq = (dLoc != 0) ? (buf.get() & 0xFF) : -1;
         if (dLoc == 0 && buf.remaining() >= 1) buf.get();
         if (buf.remaining() >= 1) buf.get(); // dPos
+    }
+
+    public void onCardTarget(ByteBuffer buf) {
+        if (buf.remaining() < 8) return;
+        int c1 = localPlayer(buf.get() & 0xFF);
+        int l1 = buf.get() & 0xFF;
+        int s1 = buf.get() & 0xFF;
+        buf.get(); // sub1
+        int c2 = localPlayer(buf.get() & 0xFF);
+        int l2 = buf.get() & 0xFF;
+        int s2 = buf.get() & 0xFF;
+        buf.get(); // sub2
+        if (c1 == 1 && l1 == LOC_SZONE && c2 == 0 && l2 == LOC_MZONE) {
+            CardSlot trap = getCard(1, LOC_SZONE, s1);
+            CardSlot mon = getCard(0, LOC_MZONE, s2);
+            if (mon != null && trap != null
+                    && (trap.code == RpgAiCardKnowledge.SHADOW_SPELL
+                    || trap.code == RpgAiCardKnowledge.SPELLBINDING_CIRCLE)) {
+                mon.lockedByOppTrapSeq = s1;
+            }
+        }
+    }
+
+    public void onCancelTarget(ByteBuffer buf) {
+        if (buf.remaining() < 8) return;
+        int c1 = localPlayer(buf.get() & 0xFF);
+        int l1 = buf.get() & 0xFF;
+        int s1 = buf.get() & 0xFF;
+        buf.get(); // sub1
+        int c2 = localPlayer(buf.get() & 0xFF);
+        int l2 = buf.get() & 0xFF;
+        int s2 = buf.get() & 0xFF;
+        buf.get(); // sub2
+        if (c1 == 1 && l1 == LOC_SZONE && c2 == 0 && l2 == LOC_MZONE) {
+            CardSlot mon = getCard(0, LOC_MZONE, s2);
+            if (mon != null && mon.lockedByOppTrapSeq == s1) {
+                mon.lockedByOppTrapSeq = -1;
+            }
+        }
     }
 
     /**

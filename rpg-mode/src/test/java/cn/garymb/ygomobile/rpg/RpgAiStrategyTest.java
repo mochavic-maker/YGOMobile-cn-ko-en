@@ -2225,6 +2225,212 @@ public class RpgAiStrategyTest {
                 6, strat10.chooseIdleCmd(vol1BpPrompt));
     }
 
+    @Test
+    public void canonDuelAuditRegressionGuards() {
+        final int HARPIE_LADY = RpgAiCardKnowledge.HARPIE_LADY;
+        final int BLUE_WINGED_CROWN = 41396436; // Winged Beast 1600/1200 (NOT Harpie Lady)
+        final int SUMMONED_SKULL = RpgAiCardKnowledge.SUMMONED_SKULL;
+        final int GIANT_SOLDIER = 13039848;     // 1300/2000
+
+        // 1) Cyber Shield only equips Harpie Lady / Harpie Lady Sisters; 7 Completed only equips Machine (0x20)
+        assertTrue(RpgAiCardKnowledge.canEquipTarget(RpgAiCardKnowledge.CYBER_SHIELD, HARPIE_LADY, 0x08, 0x200));
+        assertFalse("Cyber Shield MUST NOT treat non-Harpie Winged Beast as valid target!",
+                RpgAiCardKnowledge.canEquipTarget(RpgAiCardKnowledge.CYBER_SHIELD, BLUE_WINGED_CROWN, 0x08, 0x200));
+        assertTrue(RpgAiCardKnowledge.canEquipTarget(RpgAiCardKnowledge.SEVEN_COMPLETED, 7359741, 0x20, 0x20));
+        assertFalse(RpgAiCardKnowledge.canEquipTarget(RpgAiCardKnowledge.SEVEN_COMPLETED, HARPIE_LADY, 0x08, 0x200));
+
+        // 2) Fortress Whale's Oath (Ritual Spell) activates even on Turn 1 / empty opponent board!
+        RpgAiDuelState s2 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s2.myProtocolPlayer = 0;
+        s2.turnPlayer = 0;
+        s2.turnCount = 1;
+        s2.phase = RpgAiDuelState.PHASE_MAIN1;
+        RpgAiStrategy strat2 = new RpgAiStrategy(s2, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt ritualPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        ritualPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.FORTRESS_WHALES_OATH, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        ritualPrompt.canEnd = true;
+        assertEquals("Ritual Spell MUST activate on empty opponent board (5)!",
+                5, strat2.chooseIdleCmd(ritualPrompt));
+
+        // 3) Classic Field Spell (Umi) activates when beneficial and NEVER overwrites own identical active Umi!
+        RpgAiDuelState s3 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s3.myProtocolPlayer = 0;
+        s3.turnPlayer = 0;
+        s3.turnCount = 2;
+        s3.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s3, 0, 2, 62337487, RpgAiDuelState.POS_FACEUP_ATTACK, 2350, 2150); // Fortress Whale (Fish)
+        s3.mzone[0][2].race = 0x20000;
+        RpgAiStrategy strat3 = new RpgAiStrategy(s3, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt umiPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        umiPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.UMI, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        umiPrompt.canBattle = true;
+        umiPrompt.canEnd = true;
+        assertEquals("Umi SHOULD activate when boosting our Fish monster (5)!",
+                5, strat3.chooseIdleCmd(umiPrompt));
+        // Once Umi is already active in szone[0][5], do NOT overwrite it with a 2nd Umi -> go Battle Phase (6)!
+        RpgAiDuelState.CardSlot activeUmi = new RpgAiDuelState.CardSlot();
+        activeUmi.code = RpgAiCardKnowledge.UMI;
+        activeUmi.controller = 0;
+        activeUmi.location = RpgAiDuelState.LOC_SZONE;
+        activeUmi.sequence = 5;
+        activeUmi.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        activeUmi.type = RpgAiDuelState.TYPE_SPELL | RpgAiDuelState.TYPE_FIELD;
+        s3.szone[0][5] = activeUmi;
+        assertEquals("Already-active Umi MUST NOT be overwritten by a 2nd Umi (go BP = 6)!",
+                6, strat3.chooseIdleCmd(umiPrompt));
+
+        // 4) Shield & Sword activates in Main 1 when swapping ATK/DEF lets Giant Soldier (1300/2000 -> 2000/1300)
+        //    beat Summoned Skull (2500/1200 -> 1200/2500), and NEVER activates in Main 2!
+        RpgAiDuelState s4 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s4.myProtocolPlayer = 0;
+        s4.turnPlayer = 0;
+        s4.turnCount = 4;
+        s4.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s4, 0, 2, GIANT_SOLDIER, RpgAiDuelState.POS_FACEUP_ATTACK, 1300, 2000);
+        placeMonster(s4, 1, 2, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        RpgAiStrategy strat4 = new RpgAiStrategy(s4, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt ssPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        ssPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SHIELD_AND_SWORD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        ssPrompt.canBattle = true;
+        ssPrompt.canEnd = true;
+        assertEquals("Shield & Sword MUST activate in M1 when swapping lets 1300/2000 kill 2500/1200 (5)!",
+                5, strat4.chooseIdleCmd(ssPrompt));
+        s4.phase = RpgAiDuelState.PHASE_MAIN2;
+        ssPrompt.canBattle = false;
+        assertEquals("Shield & Sword MUST NOT activate in Main 2 (7)!",
+                7, strat4.chooseIdleCmd(ssPrompt));
+
+        // 5) Kuriboh chain discipline: decline against 300 ATK poke at 8000 LP, activate against 2500 ATK direct attack!
+        RpgAiDuelState s5 = new RpgAiDuelState(catalog, tributeRule, "1999-12-18");
+        s5.myProtocolPlayer = 0;
+        s5.turnPlayer = 1;
+        s5.turnCount = 4;
+        s5.phase = RpgAiDuelState.PHASE_DAMAGE_CAL;
+        s5.lp[0] = 8000;
+        placeMonster(s5, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_ATTACK, 300, 400);
+        s5.lastAttackerLocalCtrl = 1;
+        s5.lastAttackerSeq = 2;
+        s5.lastDefenderLocalCtrl = -1;
+        s5.lastDefenderSeq = -1;
+        RpgAiStrategy strat5 = new RpgAiStrategy(s5, null, "GOOD_STUFF");
+        ByteBuffer kuriChain = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        kuriChain.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        kuriChain.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.KURIBOH)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) 0).put((byte) 0)
+                .putInt(0);
+        kuriChain.flip();
+        assertEquals("Kuriboh MUST NOT be wasted against a 300 ATK poke at 8000 LP (-1)!",
+                -1, strat5.chooseChain(kuriChain));
+        s5.mzone[1][2].atk = 2500;
+        kuriChain.rewind();
+        assertEquals("Kuriboh MUST discard against a 2500 ATK direct attack (0)!",
+                0, strat5.chooseChain(kuriChain));
+
+        // 6) MSG_CARD_TARGET tracks opponent's Spellbinding Circle so AI never equips the locked monster!
+        RpgAiDuelState s6 = new RpgAiDuelState(catalog, tributeRule, "1999-12-18");
+        s6.myProtocolPlayer = 0;
+        s6.turnPlayer = 0;
+        s6.turnCount = 3;
+        s6.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s6, 0, 2, HARPIE_LADY, RpgAiDuelState.POS_FACEUP_ATTACK, 1300, 1400);
+        placeMonster(s6, 0, 1, RpgAiCardKnowledge.HARPIE_LADY_SISTERS, RpgAiDuelState.POS_FACEUP_DEFENSE, 1950, 2100);
+        placeMonster(s6, 1, 2, 1600, RpgAiDuelState.POS_FACEUP_ATTACK, 1600, 1000);
+        RpgAiDuelState.CardSlot oppCircle = new RpgAiDuelState.CardSlot();
+        oppCircle.code = RpgAiCardKnowledge.SPELLBINDING_CIRCLE;
+        oppCircle.controller = 1;
+        oppCircle.location = RpgAiDuelState.LOC_SZONE;
+        oppCircle.sequence = 2;
+        oppCircle.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        oppCircle.type = RpgAiDuelState.TYPE_TRAP;
+        s6.szone[1][2] = oppCircle;
+        ByteBuffer ctBuf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        ctBuf.put((byte) 1).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        ctBuf.flip();
+        s6.onCardTarget(ctBuf);
+        assertTrue("onCardTarget MUST mark targeted monster as attack-locked!",
+                s6.isAttackLockedByOppTrap(s6.mzone[0][2]));
+        RpgAiStrategy strat6 = new RpgAiStrategy(s6, null, "EQUIP_LIGHT_EARTH");
+        RpgAiStrategy.IdleCmdPrompt eqLockedPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        eqLockedPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.FOLLOW_WIND, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        eqLockedPrompt.canBattle = true;
+        eqLockedPrompt.canEnd = true;
+        assertEquals("AI MUST NOT equip a Spellbinding-Circle-locked monster (End Phase = 7)!",
+                7, strat6.chooseIdleCmd(eqLockedPrompt));
+
+        // 7) Brain Control respects face-up-only targeting: never fires trying to steal a face-down
+        //    when opponent's only face-up monster is a 300 ATK Magician of Faith!
+        RpgAiDuelState s7 = new RpgAiDuelState(catalog, tributeRule, "1999-12-18");
+        s7.myProtocolPlayer = 0;
+        s7.turnPlayer = 0;
+        s7.turnCount = 4;
+        s7.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s7, 0, 2, 5405694, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 2500); // Black Luster Soldier
+        placeMonster(s7, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_ATTACK, 300, 400);
+        placeMonster(s7, 1, 1, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        RpgAiStrategy strat7 = new RpgAiStrategy(s7, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt bcPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        bcPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.BRAIN_CONTROL, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        bcPrompt.canBattle = true;
+        bcPrompt.canEnd = true;
+        assertEquals("Brain Control MUST NOT fire for face-down-only steal when only face-up is 300 ATK (go BP = 6)!",
+                6, strat7.chooseIdleCmd(bcPrompt));
+
+        // 8) Magical Hats MUST NOT activate when our face-up ATK defender (1800) already beats attacker (1200)!
+        RpgAiDuelState s8 = new RpgAiDuelState(catalog, tributeRule, "1999-12-18");
+        s8.myProtocolPlayer = 0;
+        s8.turnPlayer = 1;
+        s8.turnCount = 4;
+        s8.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(s8, 0, 2, 7359741, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+        placeMonster(s8, 1, 2, 1200, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        s8.lastAttackerLocalCtrl = 1;
+        s8.lastAttackerSeq = 2;
+        s8.lastDefenderLocalCtrl = 0;
+        s8.lastDefenderSeq = 2;
+        RpgAiStrategy strat8 = new RpgAiStrategy(s8, null, "GOOD_STUFF");
+        ByteBuffer hatsChain = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        hatsChain.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        hatsChain.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.MAGICAL_HATS)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0)
+                .putInt(0);
+        hatsChain.flip();
+        assertEquals("Magical Hats MUST NOT activate when defender (1850) already beats attacker (1200)!",
+                -1, strat8.chooseChain(hatsChain));
+
+        // 9) Hannibal Necromancer ignition in MSG_SELECT_CHAIN MUST NOT destroy own face-up Trap!
+        RpgAiDuelState s9 = new RpgAiDuelState(catalog, tributeRule, "1999-12-18");
+        s9.myProtocolPlayer = 0;
+        s9.turnPlayer = 0;
+        s9.turnCount = 4;
+        s9.phase = RpgAiDuelState.PHASE_MAIN1;
+        RpgAiDuelState.CardSlot myTrap = new RpgAiDuelState.CardSlot();
+        myTrap.code = RpgAiCardKnowledge.MIRROR_WALL;
+        myTrap.controller = 0;
+        myTrap.location = RpgAiDuelState.LOC_SZONE;
+        myTrap.sequence = 2;
+        myTrap.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        myTrap.type = RpgAiDuelState.TYPE_TRAP;
+        s9.szone[0][2] = myTrap;
+        RpgAiStrategy strat9 = new RpgAiStrategy(s9, null, "GOOD_STUFF");
+        ByteBuffer hanniChain = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        hanniChain.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        hanniChain.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.HANNIBAL_NECROMANCER)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0)
+                .putInt(0);
+        hanniChain.flip();
+        assertEquals("Hannibal Necromancer MUST NOT fire in chain when only AI controls a face-up Trap (-1)!",
+                -1, strat9.chooseChain(hanniChain));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

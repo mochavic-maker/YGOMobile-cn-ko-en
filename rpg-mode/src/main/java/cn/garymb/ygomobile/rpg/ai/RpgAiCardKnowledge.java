@@ -85,9 +85,25 @@ public final class RpgAiCardKnowledge {
     public static final int ELEGANT_EGOTIST = 90219263;        // 万华镜-华丽的分身-
     public static final int MULTIPLY = 40703222;               // 增殖
     public static final int SHIELD_AND_SWORD = 52097679;       // 右持盾左持剑
+    public static final int MAKIU = 27827272;                  // 魔雾雨
+    public static final int BURNING_LAND = 24294108;           // 燃烧的大地
+    public static final int SPELL_SHATTERING_ARROW = 93260132; // 魔法效果之矢
+    public static final int DE_FUSION = 95286165;              // 融合解除
+    public static final int MONSTER_RECOVERY = 93108433;       // 怪兽回收
+    public static final int MAGICAL_LABYRINTH = 64389297;      // 迷宫变化
     public static final int BLACK_LUSTER_RITUAL = 55761792;    // 混沌的仪式
     public static final int BLACK_MAGIC_RITUAL = 76792184;     // 混沌-黑魔术的仪式
     public static final int BLACK_ILLUSION_RITUAL = 41426869;  // 幻想的仪式
+    public static final int FORTRESS_WHALES_OATH = 77454922;   // 要塞鲸的誓言
+    public static final int MESMERIC_CONTROL = 48642904;       // 催眠术
+
+    // ===== Classic 1999 Field Spells =====
+    public static final int UMI = 22702055;                    // 海 (Fish/Sea Serpent/Thunder/Aqua +200, Machine/Pyro -200)
+    public static final int FOREST = 87430998;                 // 森 (Insect/Beast/Plant/Beast-Warrior +200)
+    public static final int MOUNTAIN = 50913601;               // 山 (Dragon/Winged Beast/Thunder +200)
+    public static final int YAMI = 59197169;                   // 暗 (Fiend/Spellcaster +200, Fairy -200)
+    public static final int WASTELAND = 23424603;              // 荒野 (Dinosaur/Zombie/Rock +200)
+    public static final int SOGEN = 86318356;                  // 草原 (Warrior/Beast-Warrior +200)
 
     // ===== Traps =====
     public static final int TRAP_HOLE = 4206964;               // 落穴
@@ -113,6 +129,9 @@ public final class RpgAiCardKnowledge {
     public static final int SPELLBINDING_CIRCLE = 18807108;    // 六芒星的咒缚
     public static final int GRAVEROBBER = 61705417;            // 盗墓者
     public static final int MAGICAL_HATS = 81210420;           // 魔术礼帽
+    public static final int TORNADO_WALL = 18605135;           // 龙卷海流壁
+    public static final int SHADOW_OF_EYES = 58621589;         // 诱惑之影
+    public static final int GIFT_OF_THE_MYSTICAL_ELF = 98299011; // 圣精灵的祝福
 
     // ===== Key Monsters =====
     public static final int EXODIA_HEAD = 33396948;            // 被封印的艾克佐迪亚
@@ -145,6 +164,14 @@ public final class RpgAiCardKnowledge {
     public static final int THOUSAND_EYES_RESTRICT = 63519819; // 千眼纳祭神
     public static final int MONSTER_EYE = 84133008;            // 眼球怪
     public static final int WICKED_WORM_BEAST = 6285791;       // 邪恶蠕虫兽
+    public static final int KURIBOH = 40640057;                // 栗子球
+    public static final int PANTHER_WARRIOR = 42035044;        // 漆黑之豹战士
+    public static final int HANNIBAL_NECROMANCER = 5640330;    // 汉尼拔死灵师
+    public static final int LABYRINTH_WALL = 67284908;         // 迷宫壁
+    public static final int WALL_SHADOW = 63162310;            // 墙壁之影
+    public static final int MILLENNIUM_SHIELD = 32012841;      // 千年盾
+    public static final int HARPIE_LADY = 76812113;            // 鹰身女郎
+    public static final int HARPIE_LADY_SISTERS = 12206212;    // 鹰身女郎三姐妹
 
     public static final int BLUE_EYES_ULTIMATE = 23995346;     // 青眼究极龙
     public static final int METEOR_BLACK_DRAGON = 90660762;    // 陨石黑龙
@@ -161,7 +188,7 @@ public final class RpgAiCardKnowledge {
     )));
 
     public static final Set<Integer> RITUAL_SPELLS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            BLACK_LUSTER_RITUAL, BLACK_MAGIC_RITUAL, BLACK_ILLUSION_RITUAL
+            BLACK_LUSTER_RITUAL, BLACK_MAGIC_RITUAL, BLACK_ILLUSION_RITUAL, FORTRESS_WHALES_OATH
     )));
 
     public static final Set<Integer> FLIP_MONSTERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
@@ -308,11 +335,19 @@ public final class RpgAiCardKnowledge {
 
     /** Returns true if the given 1999 equip spell can legally equip a face-up monster with the given attribute/race. */
     public static boolean canEquipTarget(int equipCode, int attribute, int race) {
+        return canEquipTarget(equipCode, 0, attribute, race);
+    }
+
+    /** Returns true if the given 1999 equip spell can legally equip the specific face-up monster. */
+    public static boolean canEquipTarget(int equipCode, int monsterCode, int attribute, int race) {
         // YGOPro attribute bitmasks: EARTH=0x1, WATER=0x2, FIRE=0x4, WIND=0x8, LIGHT=0x10, DARK=0x20
         // YGOPro race bitmasks: Warrior=0x1, Spellcaster=0x2, Fairy=0x4, Fiend=0x8, Zombie=0x10,
         // Machine=0x20, Aqua=0x40, Pyro=0x80, Rock=0x100, WingedBeast=0x200, Plant=0x400,
         // Insect=0x800, Thunder=0x1000, Dragon=0x2000, Beast=0x4000, BeastWarrior=0x8000, Dinosaur=0x10000
         switch (equipCode) {
+            case CYBER_SHIELD:
+                return monsterCode == HARPIE_LADY || monsterCode == HARPIE_LADY_SISTERS;
+            case SEVEN_COMPLETED:                return (race & 0x20) != 0;
             case SWORD_OF_DARK_DESTRUCTION:      return (attribute & 0x20) != 0;
             case ELFS_LIGHT:
             case 82878489:                       return (attribute & 0x10) != 0; // 光之城
@@ -346,9 +381,11 @@ public final class RpgAiCardKnowledge {
         switch (equipCode) {
             case SALAMANDRA:
             case 82878489:
+            case SEVEN_COMPLETED:
+            case HORN_OF_THE_UNICORN:
             case INSECT_ARMOR_WITH_LASER_CANNON: return 700;
             case BLACK_PENDANT:
-            case 63224564: return 500;
+            case CYBER_SHIELD: return 500;
             case SWORD_OF_DARK_DESTRUCTION:
             case ELFS_LIGHT:
             case INVIGORATION:
@@ -386,5 +423,38 @@ public final class RpgAiCardKnowledge {
                 || code == REMOVE_TRAP
                 || isHealSpell(code)
                 || code == SPARKS;
+    }
+
+    public static boolean isClassicFieldSpell(int code) {
+        return code == UMI
+                || code == FOREST
+                || code == MOUNTAIN
+                || code == YAMI
+                || code == WASTELAND
+                || code == SOGEN;
+    }
+
+    /** Returns the ATK/DEF modifier (+200 / -200 / 0) applied by a classic 1999 Field Spell to {@code raceMask}. */
+    public static int getFieldSpellAtkDelta(int fieldCode, int raceMask) {
+        switch (fieldCode) {
+            case UMI:
+                if ((raceMask & (0x20000 | 0x40000 | 0x1000 | 0x40)) != 0) return 200; // Fish/Sea Serpent/Thunder/Aqua
+                if ((raceMask & (0x20 | 0x80)) != 0) return -200; // Machine/Pyro
+                return 0;
+            case FOREST:
+                return (raceMask & (0x800 | 0x4000 | 0x400 | 0x8000)) != 0 ? 200 : 0; // Insect/Beast/Plant/Beast-Warrior
+            case MOUNTAIN:
+                return (raceMask & (0x2000 | 0x200 | 0x1000)) != 0 ? 200 : 0; // Dragon/Winged Beast/Thunder
+            case YAMI:
+                if ((raceMask & (0x08 | 0x02)) != 0) return 200; // Fiend/Spellcaster
+                if ((raceMask & 0x04) != 0) return -200; // Fairy
+                return 0;
+            case WASTELAND:
+                return (raceMask & (0x10000 | 0x10 | 0x100)) != 0 ? 200 : 0; // Dinosaur/Zombie/Rock
+            case SOGEN:
+                return (raceMask & (0x01 | 0x8000)) != 0 ? 200 : 0; // Warrior/Beast-Warrior
+            default:
+                return 0;
+        }
     }
 }
