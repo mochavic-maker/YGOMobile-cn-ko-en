@@ -1052,6 +1052,34 @@ public class RpgEnginesTest {
     }
 
     @Test
+    public void canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks() {
+        List<cn.garymb.ygomobile.rpg.model.OcgCanonDuel> duels = catalog.getCanonDuels();
+        assertEquals(14, duels.size());
+        java.util.Set<String> validTiers = new java.util.HashSet<>(java.util.Arrays.asList("S", "A", "B", "C", "D"));
+        for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : duels) {
+            assertTrue("Side A must have benchmark stats: " + duel.id, duel.sideA.hasBenchmarkStats());
+            assertTrue("Side B must have benchmark stats: " + duel.id, duel.sideB.hasBenchmarkStats());
+            double wrA = duel.sideA.headToHeadWinRate;
+            double wrB = duel.sideB.headToHeadWinRate;
+            assertTrue("Win rates must be in [0,100]: " + duel.id, wrA >= 0.0 && wrA <= 100.0 && wrB >= 0.0 && wrB <= 100.0);
+            assertEquals("Side A + Side B H2H win rates must sum to 100%: " + duel.id, 100.0, wrA + wrB, 0.2);
+            assertTrue("Side A Elo must be reasonable (500..2500): " + duel.id,
+                    duel.sideA.eraBenchmarkElo >= 500 && duel.sideA.eraBenchmarkElo <= 2500);
+            assertTrue("Side B Elo must be reasonable (500..2500): " + duel.id,
+                    duel.sideB.eraBenchmarkElo >= 500 && duel.sideB.eraBenchmarkElo <= 2500);
+            assertTrue("Side A tier must be S/A/B/C/D: " + duel.sideA.eraBenchmarkTier,
+                    validTiers.contains(duel.sideA.eraBenchmarkTier));
+            assertTrue("Side B tier must be S/A/B/C/D: " + duel.sideB.eraBenchmarkTier,
+                    validTiers.contains(duel.sideB.eraBenchmarkTier));
+        }
+        assertEquals("#F43F5E", cn.garymb.ygomobile.rpg.model.OcgCanonDuel.getTierColorHex("S"));
+        assertEquals("#F59E0B", cn.garymb.ygomobile.rpg.model.OcgCanonDuel.getTierColorHex("A"));
+        assertEquals("#38BDF8", cn.garymb.ygomobile.rpg.model.OcgCanonDuel.getTierColorHex("B"));
+        assertEquals("#34D399", cn.garymb.ygomobile.rpg.model.OcgCanonDuel.getTierColorHex("C"));
+        assertEquals("#94A3B8", cn.garymb.ygomobile.rpg.model.OcgCanonDuel.getTierColorHex("D"));
+    }
+
+    @Test
     public void profileCanonDuelClearTrackingWorks() {
         RpgProfile p = new RpgProfile();
         String duelId = "canon_1996_11_19_manga_yugi_kaiba_school";

@@ -792,7 +792,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Classic Yugi (1999蓝本)",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 35.0,
+        "eraBenchmarkElo": 1521,
+        "eraBenchmarkTier": "A"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -817,7 +820,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Classic Kaiba (1999蓝本)",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 65.0,
+        "eraBenchmarkElo": 1608,
+        "eraBenchmarkTier": "A"
       },
       "coreCardIds": [
         89631139,
@@ -999,7 +1005,10 @@
           66788016,
           66788016,
           4206964
-        ]
+        ],
+        "headToHeadWinRate": 60.0,
+        "eraBenchmarkElo": 1604,
+        "eraBenchmarkTier": "A"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -1061,7 +1070,10 @@
           4206964,
           17814387,
           17814387
-        ]
+        ],
+        "headToHeadWinRate": 40.0,
+        "eraBenchmarkElo": 1460,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         89631139,
@@ -1233,7 +1245,10 @@
           66889139
         ],
         "lotdDeckName": "The Wasteland（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 89.0,
+        "eraBenchmarkElo": 1356,
+        "eraBenchmarkTier": "B"
       },
       "sideB": {
         "characterId": "weevil",
@@ -1281,7 +1296,10 @@
           79571449,
           72302403,
           72302403
-        ]
+        ],
+        "headToHeadWinRate": 11.0,
+        "eraBenchmarkElo": 1117,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         66889139,
@@ -1425,7 +1443,10 @@
           45231177
         ],
         "lotdDeckName": "Thousand Years（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 49.0,
+        "eraBenchmarkElo": 1277,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "mai",
@@ -1452,7 +1473,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Harpie Lady（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 51.0,
+        "eraBenchmarkElo": 1248,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         76812113,
@@ -1592,7 +1616,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Attack the Moon（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 72.0,
+        "eraBenchmarkElo": 1360,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "mako",
@@ -1621,7 +1648,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Legendary Ocean（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 28.0,
+        "eraBenchmarkElo": 1348,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         13039848,
@@ -1757,7 +1787,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Toei Classic Yugi（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 35.0,
+        "eraBenchmarkElo": 1482,
+        "eraBenchmarkTier": "B"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -1784,7 +1817,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Toei Classic Kaiba（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 65.0,
+        "eraBenchmarkElo": 1560,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         46986414,
@@ -1901,7 +1937,10 @@
           45231177
         ],
         "lotdDeckName": "Twin Battleguards（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 27.0,
+        "eraBenchmarkElo": 1286,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "rex",
@@ -1930,7 +1969,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Red-Eyed Dinosaurs（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 73.0,
+        "eraBenchmarkElo": 1258,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         74677422,
@@ -2067,7 +2109,10 @@
           94905343
         ],
         "lotdDeckName": "Duel Disk Kaiba（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 72.0,
+        "eraBenchmarkElo": 1439,
+        "eraBenchmarkTier": "B"
       },
       "sideB": {
         "characterId": "joey",
@@ -2097,7 +2142,10 @@
           45231177
         ],
         "lotdDeckName": "Duelist Kingdom Joey（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 28.0,
+        "eraBenchmarkElo": 1204,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         89631139,
@@ -2268,7 +2316,10 @@
           66788016,
           66788016,
           4206964
-        ]
+        ],
+        "headToHeadWinRate": 75.0,
+        "eraBenchmarkElo": 1812,
+        "eraBenchmarkTier": "S"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -2327,7 +2378,10 @@
           4206964,
           17814387,
           17814387
-        ]
+        ],
+        "headToHeadWinRate": 25.0,
+        "eraBenchmarkElo": 1469,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         89631139,
@@ -2454,7 +2508,10 @@
           45231177
         ],
         "lotdDeckName": "Yugi & Joey Tag Fusion（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 87.0,
+        "eraBenchmarkElo": 1414,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "paradox",
@@ -2490,7 +2547,10 @@
           99551425
         ],
         "lotdDeckName": "Gate Guardian Labyrinth（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 13.0,
+        "eraBenchmarkElo": 1070,
+        "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
         25833572,
@@ -2638,7 +2698,10 @@
           66889139
         ],
         "lotdDeckName": "Kuriboh Power（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 50.0,
+        "eraBenchmarkElo": 1325,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -2675,7 +2738,10 @@
           23995346
         ],
         "lotdDeckName": "The Ultimate Dragon（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 50.0,
+        "eraBenchmarkElo": 1402,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         23995346,
@@ -2827,7 +2893,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Black Luster Soldier（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 80.0,
+        "eraBenchmarkElo": 1448,
+        "eraBenchmarkTier": "B"
       },
       "sideB": {
         "characterId": "mai",
@@ -2858,7 +2927,10 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Harpie Lady 1（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 20.0,
+        "eraBenchmarkElo": 1316,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         12206212,
@@ -2989,7 +3061,10 @@
           66889139
         ],
         "lotdDeckName": "1999 Movie Meteor B. Dragon（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 38.0,
+        "eraBenchmarkElo": 1236,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -3020,7 +3095,10 @@
           23995346
         ],
         "lotdDeckName": "1999 Movie Blue-Eyes Fusion（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 62.0,
+        "eraBenchmarkElo": 1445,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         74677422,
@@ -3157,7 +3235,10 @@
           45231177
         ],
         "lotdDeckName": "Battle City Joey（1999适配）",
-        "lotdEraPaddingIds": []
+        "lotdEraPaddingIds": [],
+        "headToHeadWinRate": 4.0,
+        "eraBenchmarkElo": 1149,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "rare_hunter",
@@ -3217,7 +3298,10 @@
           41420027,
           4206964,
           66788016
-        ]
+        ],
+        "headToHeadWinRate": 96.0,
+        "eraBenchmarkElo": 1659,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         74677422,

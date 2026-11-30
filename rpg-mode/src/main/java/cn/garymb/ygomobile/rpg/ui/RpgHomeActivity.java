@@ -3356,6 +3356,11 @@ public class RpgHomeActivity extends AppCompatActivity {
 
             card.addView(vsRow);
 
+            // Empirical AI Benchmark Strip: 100-game H2H win rates + Era Round-Robin S/A/B/C/D Tier & Bradley-Terry Elo
+            if (duel.sideA.hasBenchmarkStats() && duel.sideB.hasBenchmarkStats()) {
+                card.addView(buildCanonBenchmarkPanel(duel.sideA, duel.sideB));
+            }
+
             if (duel.summary != null && !duel.summary.isEmpty()) {
                 TextView sumTv = makeSubtleText(duel.summary);
                 sumTv.setTextColor(Color.parseColor("#E2E8F0"));
@@ -3402,6 +3407,155 @@ public class RpgHomeActivity extends AppCompatActivity {
 
             layoutContent.addView(card);
         }
+        RpgDiagLog.log("CanonDuel", "renderCanonDuelsTab date=" + curDate
+                + " filter=" + canonFilterMode + " shown=" + filtered.size());
+    }
+
+    private LinearLayout buildCanonBenchmarkPanel(OcgCanonDuel.DuelSide sideA, OcgCanonDuel.DuelSide sideB) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lpPanel = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpPanel.topMargin = dp(2);
+        lpPanel.bottomMargin = dp(6);
+        panel.setLayoutParams(lpPanel);
+        panel.setPadding(dp(8), dp(6), dp(8), dp(6));
+
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(Color.parseColor("#0F172A"));
+        panelBg.setCornerRadius(dp(8));
+        panelBg.setStroke(dp(1), Color.parseColor("#334155"));
+        panel.setBackground(panelBg);
+
+        double wrA = sideA.headToHeadWinRate != null ? sideA.headToHeadWinRate : 50.0;
+        double wrB = sideB.headToHeadWinRate != null ? sideB.headToHeadWinRate : 50.0;
+        int eloA = sideA.eraBenchmarkElo != null ? sideA.eraBenchmarkElo : 1500;
+        int eloB = sideB.eraBenchmarkElo != null ? sideB.eraBenchmarkElo : 1500;
+        String tierA = sideA.eraBenchmarkTier != null ? sideA.eraBenchmarkTier : "B";
+        String tierB = sideB.eraBenchmarkTier != null ? sideB.eraBenchmarkTier : "B";
+
+        // Top row: Side A ([Tier] Elo + WinRate) | Side B (Elo [Tier] + WinRate)
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        // Side A column (left-aligned)
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        leftCol.setGravity(Gravity.START);
+        leftCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout leftTop = new LinearLayout(this);
+        leftTop.setOrientation(LinearLayout.HORIZONTAL);
+        leftTop.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        leftTop.addView(makeCanonTierBadge(tierA));
+        TextView tvEloA = new TextView(this);
+        tvEloA.setText(String.format(Locale.US, "  Elo %d", eloA));
+        tvEloA.setTextColor(Color.parseColor("#E2E8F0"));
+        tvEloA.setTextSize(12f);
+        tvEloA.setTypeface(null, android.graphics.Typeface.BOLD);
+        leftTop.addView(tvEloA);
+        leftCol.addView(leftTop);
+
+        TextView tvWrA = new TextView(this);
+        tvWrA.setText(String.format(Locale.US, "对决胜率 %.1f%%", wrA));
+        tvWrA.setTextColor(Color.parseColor("#FDE68A"));
+        tvWrA.setTextSize(11.5f);
+        tvWrA.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvWrA.setPadding(0, dp(2), 0, 0);
+        leftCol.addView(tvWrA);
+        topRow.addView(leftCol);
+
+        // Side B column (right-aligned)
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        rightCol.setGravity(Gravity.END);
+        rightCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout rightTop = new LinearLayout(this);
+        rightTop.setOrientation(LinearLayout.HORIZONTAL);
+        rightTop.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        TextView tvEloB = new TextView(this);
+        tvEloB.setText(String.format(Locale.US, "Elo %d  ", eloB));
+        tvEloB.setTextColor(Color.parseColor("#E2E8F0"));
+        tvEloB.setTextSize(12f);
+        tvEloB.setTypeface(null, android.graphics.Typeface.BOLD);
+        rightTop.addView(tvEloB);
+        rightTop.addView(makeCanonTierBadge(tierB));
+        rightCol.addView(rightTop);
+
+        TextView tvWrB = new TextView(this);
+        tvWrB.setText(String.format(Locale.US, "对决胜率 %.1f%%", wrB));
+        tvWrB.setTextColor(Color.parseColor("#A5F3FC"));
+        tvWrB.setTextSize(11.5f);
+        tvWrB.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvWrB.setPadding(0, dp(2), 0, 0);
+        rightCol.addView(tvWrB);
+        topRow.addView(rightCol);
+
+        panel.addView(topRow);
+
+        // Middle proportional head-to-head win rate split bar
+        LinearLayout barRow = new LinearLayout(this);
+        barRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lpBar = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(5));
+        lpBar.topMargin = dp(5);
+        lpBar.bottomMargin = dp(4);
+        barRow.setLayoutParams(lpBar);
+
+        float weightA = (float) Math.max(2.0, wrA);
+        float weightB = (float) Math.max(2.0, wrB);
+
+        View barA = new View(this);
+        barA.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weightA));
+        GradientDrawable bgBarA = new GradientDrawable();
+        bgBarA.setColor(Color.parseColor("#F59E0B"));
+        bgBarA.setCornerRadii(new float[]{dp(3), dp(3), 0, 0, 0, 0, dp(3), dp(3)});
+        barA.setBackground(bgBarA);
+        barRow.addView(barA);
+
+        View divider = new View(this);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT));
+        divider.setBackgroundColor(Color.parseColor("#0F172A"));
+        barRow.addView(divider);
+
+        View barB = new View(this);
+        barB.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weightB));
+        GradientDrawable bgBarB = new GradientDrawable();
+        bgBarB.setColor(Color.parseColor("#38BDF8"));
+        bgBarB.setCornerRadii(new float[]{0, 0, dp(3), dp(3), dp(3), dp(3), 0, 0});
+        barB.setBackground(bgBarB);
+        barRow.addView(barB);
+
+        panel.addView(barRow);
+
+        // Bottom caption explaining the benchmark source
+        TextView tvNote = new TextView(this);
+        tvNote.setText("实测基准：双方AI 100局快战胜率 · 当日全AI循环赛 Bradley-Terry Elo & S~D评级");
+        tvNote.setTextColor(Color.parseColor("#94A3B8"));
+        tvNote.setTextSize(10f);
+        tvNote.setGravity(Gravity.CENTER);
+        panel.addView(tvNote);
+
+        return panel;
+    }
+
+    private TextView makeCanonTierBadge(String tier) {
+        String safeTier = (tier != null && !tier.isEmpty()) ? tier.toUpperCase(Locale.US) : "B";
+        int tierColor = Color.parseColor(OcgCanonDuel.getTierColorHex(safeTier));
+        TextView badge = new TextView(this);
+        badge.setText(safeTier + "级");
+        badge.setTextColor(tierColor);
+        badge.setTextSize(11f);
+        badge.setTypeface(null, android.graphics.Typeface.BOLD);
+        badge.setPadding(dp(5), dp(1), dp(5), dp(1));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(36, Color.red(tierColor), Color.green(tierColor), Color.blue(tierColor)));
+        bg.setCornerRadius(dp(4));
+        bg.setStroke(dp(1), tierColor);
+        badge.setBackground(bg);
+        return badge;
     }
 
     private Button makeCanonDateJumpButton(final String dateStr) {

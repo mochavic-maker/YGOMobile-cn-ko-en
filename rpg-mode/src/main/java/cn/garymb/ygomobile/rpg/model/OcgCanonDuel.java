@@ -71,6 +71,17 @@ public class OcgCanonDuel {
         public List<Integer> canonExtraIds = new ArrayList<>();
         /** Optional ordered event-date OCG padding card passcodes adapted from LotD Story Deck blueprint. */
         public List<Integer> lotdEraPaddingIds = new ArrayList<>();
+        /** Empirical head-to-head win rate (%) from 100 real ocgcore AI fast duels vs the opposing canon side. */
+        public Double headToHeadWinRate;
+        /** Empirical Bradley-Terry Elo rating from full round-robin vs opposing side + all era AIs on timelineDate. */
+        public Integer eraBenchmarkElo;
+        /** Empirical Fisher-Jenks S/A/B/C/D deck tier from the timelineDate round-robin. */
+        public String eraBenchmarkTier;
+
+        public boolean hasBenchmarkStats() {
+            return headToHeadWinRate != null && eraBenchmarkElo != null
+                    && eraBenchmarkTier != null && !eraBenchmarkTier.isEmpty();
+        }
     }
 
     /** Wrapper root JSON object for rpg/ocg_canon_duels.json. */
@@ -90,5 +101,13 @@ public class OcgCanonDuel {
 
     public boolean isPreOcgOrigin() {
         return originalDate != null && timelineDate != null && originalDate.compareTo(timelineDate) < 0;
+    }
+
+    public static String getTierColorHex(String tier) {
+        if ("S".equalsIgnoreCase(tier)) return "#F43F5E";
+        if ("A".equalsIgnoreCase(tier)) return "#F59E0B";
+        if ("B".equalsIgnoreCase(tier)) return "#38BDF8";
+        if ("C".equalsIgnoreCase(tier)) return "#34D399";
+        return "#94A3B8";
     }
 }
