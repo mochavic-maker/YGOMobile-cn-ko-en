@@ -1787,6 +1787,121 @@ public class RpgAiStrategyTest {
                 6, strategy.chooseIdleCmd(prompt));
     }
 
+    @Test
+    public void timeWizardStrategyAndMasterRule1IgnitionPriorityGuards() {
+        final int RED_EYES = 74677422;       // 2400/2000 Lv7
+        final int ARMORED_LIZARD = 15480588; // 1500/1200 Lv4
+        final int GEMINI_ELF = 69140098;     // 1900/900 Lv4
+
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "1999-11-18");
+        state.myProtocolPlayer = 0;
+        state.turnCount = 3;
+        state.turnPlayer = 0;
+        state.phase = RpgAiDuelState.PHASE_MAIN1;
+        state.lp[0] = 5500;
+        state.lp[1] = 8000;
+        RpgAiStrategy strategy = new RpgAiStrategy(state, null, "FUSION_COMBO");
+
+        // Case 1 (Exact user log T3 after Fissure clears Summoned Skull):
+        // Opponent's board is EMPTY, Joey has 5500 LP and hand {Time Wizard, Red-Eyes, Legendary Sword, Fissure}.
+        // AI MUST NOT Attack-Summon 500-ATK Time Wizard (hold in hand!) and should bluff-set Legendary Sword (4)!
+        addHandCard(state, RpgAiCardKnowledge.TIME_WIZARD);
+        addHandCard(state, RED_EYES);
+        addHandCard(state, RpgAiCardKnowledge.LEGENDARY_SWORD);
+        addHandCard(state, RpgAiCardKnowledge.FISSURE);
+        RpgAiStrategy.IdleCmdPrompt emptyBoardPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        emptyBoardPrompt.summonable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.TIME_WIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        emptyBoardPrompt.msetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.TIME_WIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        emptyBoardPrompt.ssetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.LEGENDARY_SWORD, 0, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 0));
+        emptyBoardPrompt.canBattle = true;
+        emptyBoardPrompt.canEnd = true;
+        assertEquals("On empty opponent board at healthy LP, AI MUST hold Time Wizard in hand and bluff-set Legendary Sword (4)!",
+                4, strategy.chooseIdleCmd(emptyBoardPrompt));
+
+        // Case 2 (Exact MR1 Ignition Priority bug from log):
+        // Even if Time Wizard IS on AI's field and ocgcore sends MSG_SELECT_CHAIN right after MSG_SUMMONED,
+        // on an EMPTY opponent board AI MUST PASS (-1) and NEVER blow itself up!
+        placeMonster(state, 0, 2, RpgAiCardKnowledge.TIME_WIZARD, RpgAiDuelState.POS_FACEUP_ATTACK, 500, 400);
+        assertEquals("MR1 summon-priority MSG_SELECT_CHAIN MUST PASS (-1) for Time Wizard when opponent board is empty!",
+                -1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.TIME_WIZARD)));
+
+        // Case 3: Opponent has Summoned Skull (2500), Time Wizard is on field, AND AI holds Fissure in hand ->
+        // MR1 summon-priority MSG_SELECT_CHAIN MUST defer (-1) so Main Phase uses guaranteed Fissure first!
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        assertEquals("MR1 summon-priority MUST defer (-1) for Time Wizard when guaranteed Fissure is in hand!",
+                -1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.TIME_WIZARD)));
+
+        // Case 4: Remove Fissure from hand -> NO clean removal available against Summoned Skull (2500) ->
+        // NOW Time Wizard SHOULD fire in MR1 summon-priority (0) AND in IDLECMD (5)!
+        state.hand[0].clear();
+        assertEquals("Against unbeatable Summoned Skull with no clean removal, Time Wizard SHOULD activate in priority (0)!",
+                0, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.TIME_WIZARD)));
+        RpgAiStrategy.IdleCmdPrompt wizIdle = new RpgAiStrategy.IdleCmdPrompt();
+        wizIdle.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.TIME_WIZARD, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        wizIdle.canBattle = true;
+        wizIdle.canEnd = true;
+        assertEquals("Against unbeatable Summoned Skull with no clean removal, Time Wizard SHOULD activate in IDLECMD (5)!",
+                5, strategy.chooseIdleCmd(wizIdle));
+
+        // Case 5: AI controls Red-Eyes (2400) + Time Wizard (500) vs opponent's Gemini Elf (1900) ->
+        // AI already dominates the board -> MUST NOT risk blowing up Red-Eyes!
+        state.mzone[1][2] = null;
+        placeMonster(state, 0, 1, RED_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 2400, 2000);
+        placeMonster(state, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        assertEquals("When Red-Eyes (2400) already beats Gemini Elf (1900), Time Wizard MUST NOT gamble in chain (-1)!",
+                -1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.TIME_WIZARD)));
+        assertEquals("When Red-Eyes (2400) already beats Gemini Elf (1900), AI enters Battle (6) instead of gambling Time Wizard!",
+                6, strategy.chooseIdleCmd(wizIdle));
+
+        // Case 6: Suicidal backfire guard — AI has Red-Eyes (2400) + Time Wizard (500) at 1200 LP
+        // vs lone Summoned Skull (2500): backfire = 1450 >= 1200, while opponent's attack only deals 100 dmg ->
+        // MUST NOT suicide-roll!
+        state.lp[0] = 1200;
+        state.mzone[1][2] = null;
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        assertEquals("When backfire (1450) is self-lethal at 1200 LP and opponent is NOT threatening lethal, MUST NOT gamble (-1)!",
+                -1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.TIME_WIZARD)));
+
+        // Case 7: Summon decision from hand vs unbeatable Boss (Summoned Skull 2500) when AI has
+        // Time Wizard + Armored Lizard (1500/1200) at 5500 LP -> SHOULD Normal Summon Time Wizard (index 0 -> 0) to gamble!
+        state.lp[0] = 5500;
+        state.mzone[0][1] = null;
+        state.mzone[0][2] = null;
+        RpgAiStrategy.IdleCmdPrompt gambleSummon = new RpgAiStrategy.IdleCmdPrompt();
+        gambleSummon.summonable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.TIME_WIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        gambleSummon.summonable.add(new RpgAiStrategy.CmdEntry(
+                ARMORED_LIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        gambleSummon.msetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.TIME_WIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        gambleSummon.msetable.add(new RpgAiStrategy.CmdEntry(
+                ARMORED_LIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        gambleSummon.canBattle = true;
+        gambleSummon.canEnd = true;
+        assertEquals("Against unbeatable Summoned Skull with only Armored Lizard & Time Wizard, SHOULD Normal Summon Time Wizard (0)!",
+                0, strategy.chooseIdleCmd(gambleSummon));
+
+        // Case 8: Exact lethal on empty opponent board (opp LP 400 <= 500) -> SHOULD Normal Summon Time Wizard (0)!
+        state.mzone[1][2] = null;
+        state.lp[1] = 400;
+        assertEquals("On empty opponent board with 400 LP, SHOULD Normal Summon Time Wizard (0) for exact lethal!",
+                0, strategy.chooseIdleCmd(emptyBoardPrompt));
+
+        // Case 9: Cannon Soldier MR1 Ignition Priority guard — MUST NOT blindly tribute itself on summon
+        // when non-lethal (8000 LP), SHOULD fire immediately for lethal (500 LP)!
+        state.lp[1] = 8000;
+        placeMonster(state, 0, 2, RpgAiCardKnowledge.CANNON_SOLDIER, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1300);
+        assertEquals("Cannon Soldier MR1 priority MUST NOT blindly tribute itself when non-lethal (-1)!",
+                -1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CANNON_SOLDIER)));
+        state.lp[1] = 500;
+        assertEquals("Cannon Soldier MR1 priority SHOULD fire immediately (0) when lethal!",
+                0, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CANNON_SOLDIER)));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

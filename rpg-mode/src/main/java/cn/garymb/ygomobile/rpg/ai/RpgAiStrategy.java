@@ -683,12 +683,10 @@ public class RpgAiStrategy {
             return activateIdle(stopDef);
         }
 
-        // 7) Time Wizard: only gamble when we are behind on board!
+        // 7) Time Wizard: only gamble when genuinely behind on board and backfire risk is acceptable!
         CmdEntry timeWiz = findActivatable(p, RpgAiCardKnowledge.TIME_WIZARD);
-        if (timeWiz != null) {
-            if (oppStrongestThreat > myBestOnField || oppMons.size() >= myMons.size() + 1) {
-                return activateIdle(timeWiz);
-            }
+        if (timeWiz != null && shouldActivateTimeWizardOnField(false)) {
+            return activateIdle(timeWiz);
         }
 
         return null;
@@ -758,6 +756,138 @@ public class RpgAiStrategy {
         return false;
     }
 
+    /**
+     * Evaluates whether an on-field Time Wizard should activate its coin-toss board wipe.
+     * Enforces:
+     * <ul>
+     *   <li>NEVER activate when the opponent controls 0 monsters (0% upside, 50% self-wipe + burn!).</li>
+     *   <li>In Master Rule 1 summon-response priority ({@code MSG_SELECT_CHAIN}), defer to Main Phase
+     *       when a guaranteed non-gamble removal spell (Raigeki / Fissure / Dark Hole) is already playable.</li>
+     *   <li>NEVER risk blowing up our own stronger monster(s) when our board already beats the opponent's threat.</li>
+     *   <li>Avoid suicidal backfire ({@code sum(myFaceUpAtk)/2 >= lp[0]}) unless opponent already threatens lethal.</li>
+     * </ul>
+     */
+    boolean shouldActivateTimeWizardOnField(boolean deferToCleanHandRemoval) {
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (oppMons.isEmpty()) {
+            return false;
+        }
+        List<RpgAiDuelState.CardSlot> myMons = state.getMonsters(0);
+        if (deferToCleanHandRemoval && hasGuaranteedRemovalInHand(myMons, oppMons)) {
+            return false;
+        }
+
+        int myBestOnField = state.getStrongestAtk(0);
+        int oppStrongestThreat = state.getStrongestThreatValue(1);
+        int oppTotalAtk = state.getTotalFaceUpAtk(1);
+
+        int backfireSum = 0;
+        int otherStrongMyMons = 0;
+        boolean skippedOneTimeWizard = false;
+        for (RpgAiDuelState.CardSlot m : myMons) {
+            if (m.isFaceUp() && m.atk > 0) {
+                backfireSum += m.atk;
+            }
+            if (!skippedOneTimeWizard && m.code == RpgAiCardKnowledge.TIME_WIZARD) {
+                skippedOneTimeWizard = true;
+                continue;
+            }
+            if (!RpgAiCardKnowledge.isSearcherMonster(m.code)
+                    && m.effectiveCombatValue(state.eraEstimatedFaceDownDef) >= state.eraTypicalLowerAtk) {
+                otherStrongMyMons++;
+            }
+        }
+        int backfireDamage = backfireSum / 2;
+
+        int estNextTurnDamage = Math.max(0, oppTotalAtk - myBestOnField);
+        boolean facingLethalNextTurn = oppTotalAtk >= state.lp[0]
+                && (myMons.size() < oppMons.size() || estNextTurnDamage >= state.lp[0]);
+        if (backfireDamage >= state.lp[0] && !facingLethalNextTurn) {
+            return false;
+        }
+
+        // Never risk blowing up our own dominating board when we already beat opponent's threats!
+        if (myBestOnField >= oppStrongestThreat && otherStrongMyMons > 0) {
+            if (oppMons.size() < myMons.size() + 2 || oppStrongestThreat < state.eraTypicalLowerAtk) {
+                return false;
+            }
+        }
+
+        boolean outclassed = oppStrongestThreat > myBestOnField;
+        boolean outnumberedWithOnlyWeakBoard = oppMons.size() >= myMons.size() + 1
+                && otherStrongMyMons == 0
+                && oppStrongestThreat >= state.eraTypicalLowerAtk;
+        boolean heavilyOutnumbered = oppMons.size() >= myMons.size() + 2
+                && oppTotalAtk >= state.getTotalFaceUpAtk(0);
+        return outclassed || outnumberedWithOnlyWeakBoard || heavilyOutnumbered;
+    }
+
+    private boolean hasGuaranteedRemovalInHand(List<RpgAiDuelState.CardSlot> myMons,
+                                               List<RpgAiDuelState.CardSlot> oppMons) {
+        if (state.getFreeMainSzoneCount(0) <= 0) return false;
+        if (state.hasCardInHand(RpgAiCardKnowledge.RAIGEKI)) return true;
+        if (state.hasCardInHand(RpgAiCardKnowledge.FISSURE) && getWeakestFaceUpMonster(1) != null) {
+            return true;
+        }
+        if (state.hasCardInHand(RpgAiCardKnowledge.DARK_HOLE)) {
+            int myStrong = 0;
+            for (RpgAiDuelState.CardSlot m : myMons) {
+                if (m.code != RpgAiCardKnowledge.TIME_WIZARD
+                        && !RpgAiCardKnowledge.isSearcherMonster(m.code)
+                        && m.effectiveCombatValue(state.eraEstimatedFaceDownDef) >= state.eraTypicalLowerAtk) {
+                    myStrong++;
+                }
+            }
+            if (myStrong == 0 && !oppMons.isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Evaluates whether committing Time Wizard (500/400) face-up via Normal Summon or Flip Summon
+     * to gamble on its board-wipe effect is tactically justified right now.
+     */
+    private boolean shouldCommitTimeWizardForGamble(int bestOtherSummonAtk) {
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (oppMons.isEmpty()) return false;
+
+        List<RpgAiDuelState.CardSlot> myMons = state.getMonsters(0);
+        int myBestOnField = state.getStrongestAtk(0);
+        int myBestCombat = Math.max(myBestOnField, bestOtherSummonAtk);
+        int oppStrongestFaceUpAtk = state.getStrongestAtk(1);
+        int oppStrongestFaceUpDef = state.getStrongestFaceUpDef(1);
+        int oppStrongestKnown = Math.max(oppStrongestFaceUpAtk, oppStrongestFaceUpDef);
+        int oppTotalAtk = state.getTotalFaceUpAtk(1);
+
+        // Compute backfire damage once Time Wizard (500 ATK) is face-up on field
+        int backfireSum = 500;
+        int strongMyMons = 0;
+        for (RpgAiDuelState.CardSlot m : myMons) {
+            if (m.isFaceUp() && m.atk > 0) {
+                backfireSum += m.atk;
+            }
+            if (!RpgAiCardKnowledge.isSearcherMonster(m.code)
+                    && m.effectiveCombatValue(state.eraEstimatedFaceDownDef) >= state.eraTypicalLowerAtk) {
+                strongMyMons++;
+            }
+        }
+        int backfireDamage = backfireSum / 2;
+        int estNextTurnDamage = Math.max(0, oppTotalAtk - myBestOnField);
+        boolean facingLethalNextTurn = oppTotalAtk >= state.lp[0]
+                && (myMons.size() < oppMons.size() || estNextTurnDamage >= state.lp[0]);
+        if (backfireDamage >= state.lp[0] && !facingLethalNextTurn) {
+            return false;
+        }
+
+        // Only commit Time Wizard from hand/face-down against a real unbeatable face-up threat
+        // or a multi-monster opponent swarm when we have no strong board/beater answer.
+        boolean oppHasUnbeatableFaceUp = oppStrongestKnown > 0 && oppStrongestKnown > myBestCombat;
+        boolean oppSwarm = oppMons.size() >= myMons.size() + 2
+                && strongMyMons == 0
+                && oppMons.size() >= 2;
+        return oppHasUnbeatableFaceUp || oppSwarm;
+    }
+
     private Integer tryFlipSummon(IdleCmdPrompt p) {
         if (p.reposable.isEmpty()) return null;
         int oppMons = state.getMonsters(1).size();
@@ -791,6 +921,10 @@ public class RpgAiStrategy {
             }
             if (code == RpgAiCardKnowledge.SKELENGEL || code == RpgAiCardKnowledge.NEEDLE_WORM) {
                 return reposIdle(e);
+            }
+            if (code == RpgAiCardKnowledge.TIME_WIZARD) {
+                if (shouldCommitTimeWizardForGamble(0)) return reposIdle(e);
+                continue;
             }
             if (code == RpgAiCardKnowledge.MORPHING_JAR) {
                 int myHand = state.hand[0].size();
@@ -1001,11 +1135,12 @@ public class RpgAiStrategy {
         }
 
         // Evaluate best Normal Summon candidate
+        int bestOtherSummonAtk = getBestNonTimeWizardSummonAtk(p);
         CmdEntry bestSummon = null;
         int bestSummonScore = Integer.MIN_VALUE;
         for (CmdEntry e : p.summonable) {
             int score = scoreNormalSummon(e, oppStrongest, oppStrongestFaceUpAtk, myStrongestOnField,
-                    oppBoardEmpty, hasBoardAdvantage, hasStolen, p.canBattle);
+                    oppBoardEmpty, hasBoardAdvantage, hasStolen, p.canBattle, bestOtherSummonAtk);
             if (preferTrapHoleBait && score > 0) {
                 int atk = state.getCardBaseAtk(e.code);
                 int def = state.getCardBaseDef(e.code);
@@ -1204,9 +1339,27 @@ public class RpgAiStrategy {
         return new int[]{totalDmg, remainingOpp};
     }
 
+    private int getBestNonTimeWizardSummonAtk(IdleCmdPrompt p) {
+        int best = 0;
+        for (CmdEntry e : p.summonable) {
+            if (e.code == RpgAiCardKnowledge.TIME_WIZARD
+                    || RpgAiCardKnowledge.isFlipMonster(e.code)
+                    || RpgAiCardKnowledge.isExodiaPiece(e.code)) {
+                continue;
+            }
+            int atk = state.getCardBaseAtk(e.code);
+            int tributes = state.tributesNeededForLevel(state.getCardLevel(e.code));
+            if (tributes > 0 && estimateMaxNonStolenTributeAtk(tributes) >= atk) {
+                continue;
+            }
+            best = Math.max(best, atk + getBestHandEquipBonusFor(e.code));
+        }
+        return best;
+    }
+
     private int scoreNormalSummon(CmdEntry e, int oppStrongest, int oppStrongestFaceUpAtk, int myStrongestOnField,
                                   boolean oppBoardEmpty, boolean hasBoardAdvantage, boolean hasStolen,
-                                  boolean canBattle) {
+                                  boolean canBattle, int bestOtherSummonAtk) {
         int code = e.code;
         int atk = state.getCardBaseAtk(code);
         int def = state.getCardBaseDef(code);
@@ -1224,6 +1377,20 @@ public class RpgAiStrategy {
                 return 5000; // exact lethal!
             }
             return -500;
+        }
+
+        // Time Wizard (500/400): hold in hand as a comeback board-wipe / Thousand Dragon Fusion piece
+        // on empty or winning boards! Only Attack-Summon for exact lethal or a justified board-wipe gamble!
+        if (code == RpgAiCardKnowledge.TIME_WIZARD) {
+            if (oppBoardEmpty && !state.isMain2() && canBattle
+                    && !state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                    && state.getTotalFaceUpAtk(0) + atk >= state.lp[1]) {
+                return 5000; // exact lethal!
+            }
+            if (shouldCommitTimeWizardForGamble(bestOtherSummonAtk)) {
+                return oppStrongestFaceUpAtk >= state.eraBossAtk ? 2020 : 1960;
+            }
+            return -400;
         }
 
         // Check if tribute summon is actually profitable!
@@ -1321,6 +1488,15 @@ public class RpgAiStrategy {
         if (RpgAiCardKnowledge.isExodiaPiece(code)) {
             boolean facingLethal = myBoardEmpty && state.getTotalFaceUpAtk(1) >= state.lp[0];
             return facingLethal ? 50 : -10000;
+        }
+
+        // Time Wizard (500/400): hold in hand instead of throwing away as a 400 DEF set unless
+        // our board is empty and we urgently need a chump-blocker to survive lethal / low LP!
+        if (code == RpgAiCardKnowledge.TIME_WIZARD) {
+            if (myBoardEmpty && (state.getTotalFaceUpAtk(1) >= state.lp[0] || state.lp[0] <= 1800)) {
+                return 350;
+            }
+            return -400;
         }
 
         // Flip monsters LOVE being Set!
@@ -2473,6 +2649,34 @@ public class RpgAiStrategy {
             case RpgAiCardKnowledge.MORPHING_JAR:
                 if (isExodiaStyle() && state.getUniqueExodiaPiecesInHand().size() >= 2) return 0;
                 return state.hand[0].size() <= 3 ? 750 : 0;
+
+            // Master Rule 1 (1999 OCG) Ignition Effect Summon Priority:
+            // ocgcore offers turn-player Ignition Effects inside MSG_SELECT_CHAIN right after
+            // MSG_SUMMONED. Never let them fall into the generic monster default (400) and fire blindly!
+            case RpgAiCardKnowledge.TIME_WIZARD:
+                return shouldActivateTimeWizardOnField(true) ? 720 : 0;
+            case RpgAiCardKnowledge.CANNON_SOLDIER:
+                return (state.getMonsters(0).size() * 500 >= state.lp[1]) ? 950 : 0;
+            case RpgAiCardKnowledge.CATAPULT_TURTLE: {
+                int maxTributeBurn = 0;
+                for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+                    if (m.isFaceUp() && m.atk > 0) {
+                        maxTributeBurn += m.atk / 2;
+                    }
+                }
+                return maxTributeBurn >= state.lp[1] ? 950 : 0;
+            }
+            case RpgAiCardKnowledge.CYBER_STEIN:
+                return (state.lp[0] > 5000 && state.getFreeMainMzoneCount(0) > 0
+                        && (!state.isMain2() || state.lp[0] >= 6500)) ? 820 : 0;
+            case RpgAiCardKnowledge.RELINQUISHED:
+            case RpgAiCardKnowledge.THOUSAND_EYES_RESTRICT:
+                return !state.getMonsters(1).isEmpty() ? 820 : 0;
+            case RpgAiCardKnowledge.BARREL_DRAGON:
+                return !state.getMonsters(1).isEmpty() ? 780 : 0;
+            case RpgAiCardKnowledge.MONSTER_EYE:
+                return 0;
+
             default:
                 // Unknown trigger/quick effect: activate on opponent's turn only if chaining to something,
                 // or if it's a monster trigger effect
