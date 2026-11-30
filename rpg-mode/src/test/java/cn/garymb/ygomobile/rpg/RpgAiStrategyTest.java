@@ -2027,6 +2027,204 @@ public class RpgAiStrategyTest {
                 2, releaseResp[1] & 0xFF);
     }
 
+    @Test
+    public void roundRobinAuditRegressionGuards() {
+        final int SUMMONED_SKULL = 70781052;
+        final int GEMINI_ELF = 69140098;
+        final int MYSTICAL_ELF = 15025844;
+        final int HITOTSU_ME_GIANT = 76184692;
+        final int SILVER_FANG = 90357090;
+
+        // 1) Metalmorph / Reinforcements MUST NEVER activate when AI only controls a face-down monster
+        //    (otherwise ocgcore forces equipping the opponent's face-up monster!).
+        RpgAiDuelState s1 = new RpgAiDuelState(catalog, tributeRule, "1999-12-09");
+        s1.myProtocolPlayer = 0;
+        s1.turnPlayer = 1;
+        s1.turnCount = 6;
+        s1.phase = RpgAiDuelState.PHASE_BATTLE;
+        s1.lastAttackerLocalCtrl = 1;
+        s1.lastAttackerSeq = 2;
+        s1.lastDefenderLocalCtrl = 0;
+        s1.lastDefenderSeq = 2;
+        placeMonster(s1, 0, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1900, 900);
+        placeMonster(s1, 1, 2, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        RpgAiStrategy strat1 = new RpgAiStrategy(s1, null, "EQUIP_LIGHT_EARTH");
+
+        ByteBuffer metalChain = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        metalChain.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        metalChain.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.METALMORPH)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0)
+                .putInt(0);
+        metalChain.flip();
+        assertEquals("Metalmorph MUST NOT activate when AI only has a face-down monster!",
+                -1, strat1.chooseChain(metalChain));
+
+        // 2) Kunai with Chain chooseOption MUST select index 2 (BOTH DEF-switch and +500 ATK equip) when 3 modes exist.
+        ByteBuffer optBuf = ByteBuffer.allocate(2 + 12).order(ByteOrder.LITTLE_ENDIAN);
+        optBuf.put((byte) 0).put((byte) 3);
+        optBuf.putInt((RpgAiCardKnowledge.KUNAI_WITH_CHAIN << 4));
+        optBuf.putInt((RpgAiCardKnowledge.KUNAI_WITH_CHAIN << 4) + 1);
+        optBuf.putInt((RpgAiCardKnowledge.KUNAI_WITH_CHAIN << 4) + 2);
+        optBuf.flip();
+        assertEquals("Kunai with Chain should choose index 2 (both effects) when 3 options are offered!",
+                2, strat1.chooseOption(optBuf));
+
+        // 3) Dark Hole MUST NOT destroy AI's own impenetrable 2000-DEF wall (Mystical Elf) vs 1200 ATK attacker,
+        //    nor destroy AI's own face-up DEF-switched Summoned Skull (2500/1200) vs 1500 ATK attacker!
+        RpgAiDuelState s3 = new RpgAiDuelState(catalog, noTributeRule, "1999-03-27");
+        s3.myProtocolPlayer = 0;
+        s3.turnPlayer = 0;
+        s3.turnCount = 5;
+        s3.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s3, 0, 2, MYSTICAL_ELF, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 800, 2000);
+        placeMonster(s3, 1, 2, HITOTSU_ME_GIANT, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        RpgAiStrategy strat3 = new RpgAiStrategy(s3, null, "BURN_WALL");
+        RpgAiStrategy.IdleCmdPrompt dhWallPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        dhWallPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.DARK_HOLE, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        dhWallPrompt.canBattle = true;
+        dhWallPrompt.canEnd = true;
+        assertEquals("Dark Hole MUST NOT blow up own 2000-DEF Mystical Elf vs 1200 ATK attacker (end=7)!",
+                7, strat3.chooseIdleCmd(dhWallPrompt));
+
+        // Face-up DEF-switched Summoned Skull (2500/1200) vs 1500 ATK
+        s3.mzone[0][2] = null;
+        placeMonster(s3, 0, 2, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_DEFENSE, 2500, 1200);
+        s3.mzone[1][2].atk = 1500;
+        assertEquals("Dark Hole MUST NOT blow up own face-up DEF-switched Summoned Skull (2500) vs 1500 ATK!",
+                7, strat3.chooseIdleCmd(dhWallPrompt));
+
+        // 4) Bluff-set Sparks in LOC_SZONE MUST NOT be flipped immediately for non-lethal 200 burn!
+        RpgAiDuelState s4 = new RpgAiDuelState(catalog, noTributeRule, "1999-03-01");
+        s4.myProtocolPlayer = 0;
+        s4.turnPlayer = 0;
+        s4.turnCount = 3;
+        s4.phase = RpgAiDuelState.PHASE_MAIN1;
+        s4.lp[0] = 8000;
+        s4.lp[1] = 8000;
+        RpgAiDuelState.CardSlot setSparks = new RpgAiDuelState.CardSlot();
+        setSparks.code = RpgAiCardKnowledge.SPARKS;
+        setSparks.controller = 0;
+        setSparks.location = RpgAiDuelState.LOC_SZONE;
+        setSparks.sequence = 2;
+        setSparks.position = RpgAiDuelState.POS_FACEDOWN_DEFENSE;
+        s4.szone[0][2] = setSparks;
+        RpgAiStrategy strat4 = new RpgAiStrategy(s4, null, "NOVICE_NR");
+        RpgAiStrategy.IdleCmdPrompt sparksPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        sparksPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SPARKS, 0, 0, RpgAiDuelState.LOC_SZONE, 2, 0, 0, 0));
+        sparksPrompt.canEnd = true;
+        assertEquals("Bluff-set Sparks in S/T zone MUST NOT be flipped for non-lethal 200 burn (7)!",
+                7, strat4.chooseIdleCmd(sparksPrompt));
+
+        // 5) Swords of Revealing Light MUST NOT be wasted when AI already strictly dominates board at healthy LP!
+        RpgAiDuelState s5 = new RpgAiDuelState(catalog, noTributeRule, "1999-03-27");
+        s5.myProtocolPlayer = 0;
+        s5.turnPlayer = 0;
+        s5.turnCount = 7;
+        s5.phase = RpgAiDuelState.PHASE_MAIN1;
+        s5.lp[0] = 7500;
+        placeMonster(s5, 0, 2, RpgAiCardKnowledge.BLUE_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 2500);
+        placeMonster(s5, 1, 2, SILVER_FANG, RpgAiDuelState.POS_FACEUP_DEFENSE, 1200, 800);
+        RpgAiStrategy strat5 = new RpgAiStrategy(s5, null, "BURN_WALL");
+        RpgAiStrategy.IdleCmdPrompt swordsDomPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        swordsDomPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        swordsDomPrompt.canBattle = true;
+        swordsDomPrompt.canEnd = true;
+        assertEquals("Dominating board (3000 vs 1200/800 at 7500 LP) MUST enter BP (6), NOT waste Swords!",
+                6, strat5.chooseIdleCmd(swordsDomPrompt));
+
+        // 6) Stop Defense in post-Vol.3 Flip era MUST NOT blind-flip a face-down monster,
+        //    but SHOULD flip a known face-up 2000-DEF Mystical Elf when AI controls Gemini Elf (1900)!
+        RpgAiDuelState s6 = new RpgAiDuelState(catalog, tributeRule, "1999-06-21");
+        s6.myProtocolPlayer = 0;
+        s6.turnPlayer = 0;
+        s6.turnCount = 4;
+        s6.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s6, 0, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(s6, 1, 2, RpgAiCardKnowledge.MAN_EATER_BUG, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 450, 600);
+        RpgAiStrategy strat6 = new RpgAiStrategy(s6, null, "LOWER_BEAT");
+        RpgAiStrategy.IdleCmdPrompt stopDefPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        stopDefPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.STOP_DEFENSE, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        stopDefPrompt.canBattle = true;
+        stopDefPrompt.canEnd = true;
+        assertEquals("In Flip era, Stop Defense MUST NOT blind-flip unknown face-down monster -> enter BP (6)!",
+                6, strat6.chooseIdleCmd(stopDefPrompt));
+
+        s6.mzone[1][2] = null;
+        placeMonster(s6, 1, 2, MYSTICAL_ELF, RpgAiDuelState.POS_FACEUP_DEFENSE, 800, 2000);
+        assertEquals("Against face-up 800/2000 Mystical Elf with 1900 ATK on field, MUST activate Stop Defense (5)!",
+                5, strat6.chooseIdleCmd(stopDefPrompt));
+
+        // 7) RpgAiDuelState.onSet MUST mark normalSummonedThisTurn = true when AI Normal Sets a monster!
+        RpgAiDuelState s7 = new RpgAiDuelState(catalog, tributeRule, "1999-12-18");
+        s7.myProtocolPlayer = 0;
+        s7.turnPlayer = 0;
+        s7.turnCount = 3;
+        s7.normalSummonedThisTurn = false;
+        ByteBuffer setBuf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        setBuf.putInt(RpgAiCardKnowledge.WALL_OF_ILLUSION)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2)
+                .put((byte) RpgAiDuelState.POS_FACEDOWN_DEFENSE);
+        setBuf.flip();
+        s7.onSet(setBuf);
+        assertTrue("Setting a monster on AI's own turn MUST set normalSummonedThisTurn = true!",
+                s7.normalSummonedThisTurn);
+
+        // 8) Change of Heart target priority MUST prefer opponent's face-down monster (idx 1) over
+        //    weak already-flipped 300-ATK Magician of Faith (idx 0) even before AI has Normal Summoned!
+        RpgAiDuelState s8 = new RpgAiDuelState(catalog, tributeRule, "1999-12-09");
+        s8.myProtocolPlayer = 0;
+        s8.turnPlayer = 0;
+        s8.turnCount = 4;
+        s8.phase = RpgAiDuelState.PHASE_MAIN1;
+        s8.lastActivatingCode = RpgAiCardKnowledge.CHANGE_OF_HEART;
+        placeMonster(s8, 1, 1, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_ATTACK, 300, 400);
+        placeMonster(s8, 1, 2, MYSTICAL_ELF, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 800, 2000);
+        RpgAiStrategy strat8 = new RpgAiStrategy(s8, null, "EQUIP_LIGHT_EARTH");
+        ByteBuffer cohSel = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        cohSel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        cohSel.putInt(RpgAiCardKnowledge.MAGICIAN_OF_FAITH).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 1).put((byte) 0);
+        cohSel.putInt(0).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        cohSel.flip();
+        byte[] cohResp = strat8.chooseSelectCard(cohSel);
+        assertEquals("Change of Heart MUST target face-down blocker (idx 1) over 300-ATK Magician of Faith (idx 0)!",
+                1, cohResp[1] & 0xFF);
+
+        // 9) Vol.1 era (eraEstimatedFaceDownDef = 900 -> threshold 1000): a 1200 ATK beater MUST enter BP (6)
+        //    to attack opponent's face-down instead of refusing due to a hardcoded 1450 threshold!
+        RpgAiDuelState s9 = new RpgAiDuelState(catalog, noTributeRule, "1999-02-04");
+        s9.myProtocolPlayer = 0;
+        s9.turnPlayer = 0;
+        s9.turnCount = 3;
+        s9.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s9, 0, 2, SILVER_FANG, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 800);
+        placeMonster(s9, 1, 2, HITOTSU_ME_GIANT, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1200, 1000);
+        RpgAiStrategy strat9 = new RpgAiStrategy(s9, null, "NOVICE_NR");
+        RpgAiStrategy.IdleCmdPrompt vol1BpPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        vol1BpPrompt.canBattle = true;
+        vol1BpPrompt.canEnd = true;
+        assertEquals("In Vol.1 era, 1200 ATK monster MUST enter Battle Phase (6) against face-down monster!",
+                6, strat9.chooseIdleCmd(vol1BpPrompt));
+
+        // 10) Stolen equal-ATK monster (1500 vs 1500) MUST enter Battle Phase (6) to crash-trade!
+        RpgAiDuelState s10 = new RpgAiDuelState(catalog, tributeRule, "1999-08-26");
+        s10.myProtocolPlayer = 0;
+        s10.turnPlayer = 0;
+        s10.turnCount = 4;
+        s10.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s10, 0, 2, 1500, RpgAiDuelState.POS_FACEUP_ATTACK, 1500, 1000);
+        s10.mzone[0][2].owner = 1;
+        s10.mzone[0][2].temporaryControl = true;
+        placeMonster(s10, 1, 2, 1501, RpgAiDuelState.POS_FACEUP_ATTACK, 1500, 1000);
+        RpgAiStrategy strat10 = new RpgAiStrategy(s10, null, "GOOD_STUFF");
+        assertEquals("Stolen 1500 ATK monster MUST enter Battle Phase (6) to crash-trade into opponent's 1500 ATK!",
+                6, strat10.chooseIdleCmd(vol1BpPrompt));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

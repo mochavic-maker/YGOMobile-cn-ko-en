@@ -949,6 +949,9 @@ public class RpgAiDuelState {
             if (code != 0) c.code = code;
             c.position = pos;
         }
+        if (ctrl == 0 && loc == LOC_MZONE && isMyTurn()) {
+            normalSummonedThisTurn = true;
+        }
     }
 
     public void onSwap(ByteBuffer buf) {

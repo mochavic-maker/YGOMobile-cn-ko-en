@@ -393,6 +393,10 @@ public class RpgAiStrategy {
         Integer equipResp = tryEquipSpells(p);
         if (equipResp != null) return equipResp;
 
+        // 7.5. Stop Defense AFTER summoning & equipping so we only switch a DEF wall when an on-field attacker will beat it
+        Integer stopDefResp = tryStopDefense(p);
+        if (stopDefResp != null) return stopDefResp;
+
         // 8. Position Changes (DEF -> ATK for attack in M1, or ATK -> DEF for defense in M2/behind)
         Integer reposResp = tryReposition(p);
         if (reposResp != null) return reposResp;
@@ -609,20 +613,39 @@ public class RpgAiStrategy {
             coh = findActivatable(p, RpgAiCardKnowledge.BRAIN_CONTROL);
         }
         if (coh != null && state.getFreeMainMzoneCount(0) > 0) {
-            boolean wantForTribute = hasTributeSummonCandidate(p);
+            boolean wantForTribute = hasUsableTributeSummonCandidate(p);
             boolean wantForCannon = hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)
                     || hasMonsterOnField(0, RpgAiCardKnowledge.CATAPULT_TURTLE);
+            boolean virusFodderTurn = isDarkVirusStyle()
+                    && !state.hasDarkVirusTributeOnMyField()
+                    && hasCrushCardVirusReady()
+                    && hasVirusFodderInSettable(p);
+            int cohHandAtk = virusFodderTurn ? 0 : myBestInHand;
             boolean stealForLethal = canAttackThisTurn
                     && oppMons.size() == 1
-                    && (state.getTotalFaceUpAtk(0) + myBestInHand + oppStrongestAtk >= state.lp[1]);
+                    && (state.getTotalFaceUpAtk(0) + cohHandAtk + oppStrongestAtk >= state.lp[1]);
+            // Stealing a face-down only pays off when we actually have an attacker/follow-up to capitalize
             boolean stealFaceDown = canAttackThisTurn && oppHasFaceDown
-                    && (flipMonstersExist || myBestOnField > 0 || myBestInHand > 0);
+                    && (myBestOnField > 0 || cohHandAtk > 0);
+            boolean stolenCanActSolo = oppMons.size() == 1
+                    ? oppStrongestAtk > 0
+                    : canBestStealableMonsterActAgainstRemainingOpp(oppMons);
+            int myAttackerAfterSteal = Math.max(myBestOnField, cohHandAtk);
+            boolean hasAttackAfterSteal = canAttackAfterStealingLegalTarget(oppMons, myAttackerAfterSteal);
             boolean stealRealThreat = canAttackThisTurn
+                    && hasAttackAfterSteal
                     && (oppStrongestThreat >= myEffectiveBest
                     || oppStrongestAtk >= state.eraTypicalLowerAtk)
-                    && (myBestOnField > 0 || myBestInHand > 0 || oppStrongestAtk > 0);
-            boolean wantForBattle = stealForLethal || stealFaceDown || stealRealThreat;
-            if (wantForTribute || wantForBattle || wantForCannon) {
+                    && (myBestOnField > 0 || cohHandAtk > 0 || stolenCanActSolo);
+            boolean wantForBattle = (stealForLethal && hasAttackAfterSteal)
+                    || (stealFaceDown && hasAttackAfterSteal)
+                    || stealRealThreat;
+            // Under opponent's Swords (or M2) when Raigeki is also available, never steal before Raigeki
+            // unless we are genuinely Tribute-Summoning or Cannon-burning the stolen monster!
+            boolean holdForRaigeki = !canAttackThisTurn
+                    && findActivatable(p, RpgAiCardKnowledge.RAIGEKI) != null
+                    && !wantForTribute && !wantForCannon;
+            if (!holdForRaigeki && (wantForTribute || wantForBattle || wantForCannon)) {
                 return activateIdle(coh);
             }
         }
@@ -690,7 +713,7 @@ public class RpgAiStrategy {
         }
 
         // 3) Dark Hole: STRICT anti-self-sabotage + resource conservation check!
-        //    - NEVER blow up our own advantage!
+        //    - NEVER blow up our own advantage or impenetrable DEF walls!
         //    - Don't waste Dark Hole on a single weak monster our hand can already beat over in battle!
         CmdEntry darkHole = findActivatable(p, RpgAiCardKnowledge.DARK_HOLE);
         if (darkHole != null && shouldActivateDarkHole(myMons, oppMons, myBestOnField, myBestInHand,
@@ -715,19 +738,106 @@ public class RpgAiStrategy {
             }
         }
 
-        // 6) Stop Defense: only in Main 1 when we can actually attack and opponent has a DEF monster
-        CmdEntry stopDef = findActivatable(p, RpgAiCardKnowledge.STOP_DEFENSE);
-        if (stopDef != null && canAttackThisTurn && hasDefenseMonster(1) && myEffectiveBest >= state.eraTypicalLowerAtk) {
-            return activateIdle(stopDef);
-        }
-
-        // 7) Time Wizard: only gamble when genuinely behind on board and backfire risk is acceptable!
+        // 6) Time Wizard: only gamble when genuinely behind on board and backfire risk is acceptable!
         CmdEntry timeWiz = findActivatable(p, RpgAiCardKnowledge.TIME_WIZARD);
         if (timeWiz != null && shouldActivateTimeWizardOnField(false)) {
             return activateIdle(timeWiz);
         }
 
         return null;
+    }
+
+    /**
+     * When AI has no monsters on field or in hand and opponent has 2+ monsters, checks whether
+     * stealing opponent's strongest face-up ATK monster actually lets it kill, crash-trade,
+     * or safely probe another opponent monster.
+     */
+    private boolean canBestStealableMonsterActAgainstRemainingOpp(List<RpgAiDuelState.CardSlot> oppMons) {
+        if (oppMons.size() < 2) return false;
+        boolean oppHasLordOfD = hasFaceUpMonsterCode(1, RpgAiCardKnowledge.LORD_OF_D);
+        RpgAiDuelState.CardSlot bestSteal = null;
+        int bestAtk = 0;
+        for (RpgAiDuelState.CardSlot m : oppMons) {
+            if (oppHasLordOfD && isFaceUpDragon(m)) continue;
+            if (m.isFaceUp() && m.atk > bestAtk) {
+                bestAtk = m.atk;
+                bestSteal = m;
+            }
+        }
+        if (bestSteal == null || bestAtk <= 0) return false;
+        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        for (RpgAiDuelState.CardSlot other : oppMons) {
+            if (other == bestSteal) continue;
+            if (other.isFaceUp() && other.isAttackPos() && bestAtk >= other.atk) return true;
+            if (other.isFaceUp() && other.isDefensePos() && bestAtk > other.def) return true;
+            if (other.isFaceDown() && bestAtk >= faceDownThreshold) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Simulates stealing the highest-priority legal target (respecting Lord of D.'s Dragon targeting
+     * immunity) and checks whether AI will actually have at least one profitable attack (or direct attack)
+     * against the remaining opponent board after the steal. Prevents wasting Change of Heart when an
+     * unbreakable face-up DEF wall (e.g. 2000 DEF Mystical Elf) or untargetable Blue-Eyes still blocks
+     * every attacker!
+     */
+    private boolean canAttackAfterStealingLegalTarget(List<RpgAiDuelState.CardSlot> oppMons, int myBestAtk) {
+        if (oppMons.isEmpty()) return false;
+        boolean oppHasLordOfD = hasFaceUpMonsterCode(1, RpgAiCardKnowledge.LORD_OF_D);
+        boolean flipEra = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
+        RpgAiDuelState.CardSlot chosen = null;
+        int chosenScore = Integer.MIN_VALUE;
+        for (RpgAiDuelState.CardSlot m : oppMons) {
+            if (oppHasLordOfD && isFaceUpDragon(m)) continue;
+            int sc;
+            if (m.isFaceDown()) {
+                sc = flipEra ? 13000 : 11000;
+            } else if (m.isAttackPos()) {
+                if (m.atk >= state.eraTypicalLowerAtk && m.atk >= myBestAtk) sc = 14000 + m.atk * 2;
+                else if (m.atk >= state.eraTypicalLowerAtk) sc = 10500 + m.atk * 2;
+                else sc = 4000 + m.atk;
+            } else {
+                if (m.def >= myBestAtk && m.def >= state.eraTypicalLowerAtk) sc = 12500 + m.def;
+                else if (m.atk >= state.eraTypicalLowerAtk) sc = 10500 + m.atk * 2;
+                else sc = 3000 + m.atk + m.def / 2;
+            }
+            if (sc > chosenScore) {
+                chosenScore = sc;
+                chosen = m;
+            }
+        }
+        if (chosen == null) return false;
+        int stolenAtk = chosen.isFaceUp() ? Math.max(0, chosen.atk) : 0;
+        if (oppMons.size() == 1) {
+            return myBestAtk > 0 || stolenAtk > 0;
+        }
+        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        for (RpgAiDuelState.CardSlot other : oppMons) {
+            if (other == chosen) continue;
+            if (other.isFaceUp() && other.isAttackPos()) {
+                if (myBestAtk > other.atk || stolenAtk >= other.atk) return true;
+                if (stolenAtk > 0 && (other.atk - stolenAtk) < state.lp[0] - 1500) return true;
+            } else if (other.isFaceUp() && other.isDefensePos()) {
+                if (myBestAtk > other.def || stolenAtk > other.def) return true;
+            } else {
+                if (myBestAtk >= faceDownThreshold || stolenAtk > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasFaceUpMonsterCode(int localPlayer, int code) {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(localPlayer)) {
+            if (m.isFaceUp() && m.code == code) return true;
+        }
+        return false;
+    }
+
+    private boolean isFaceUpDragon(RpgAiDuelState.CardSlot m) {
+        if (m == null || !m.isFaceUp()) return false;
+        int race = m.race != 0 ? m.race : state.getCardRaceMask(m.code);
+        return (race & 0x2000) != 0;
     }
 
     private RpgAiDuelState.CardSlot getWeakestFaceUpMonster(int localPlayer) {
@@ -746,6 +856,21 @@ public class RpgAiStrategy {
     }
 
     /**
+     * Returns the highest DEF among AI's own Defense-Position monsters (both face-up and AI's
+     * own known face-down walls like Mystical Elf / Spirit of the Harp / Giant Soldier of Stone).
+     */
+    private int getStrongestOwnDefWall() {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m.isDefensePos()) {
+                int d = (m.def > 0 || m.statsQueried) ? m.def : state.getCardBaseDef(m.code);
+                if (d > best) best = d;
+            }
+        }
+        return best;
+    }
+
+    /**
      * Decides whether Dark Hole is genuinely advantageous (never self-sabotaging, and conserving
      * Dark Hole when our monster in hand cleanly beats over a lone weak opponent monster).
      */
@@ -758,19 +883,33 @@ public class RpgAiStrategy {
                                    boolean clearForLethal) {
         if (oppMons.isEmpty()) return false;
 
-        // If we already have monsters on field, NEVER blow up our own advantage!
+        // If we already have monsters on field, NEVER blow up our own advantage or impenetrable DEF walls!
         if (!myMons.isEmpty()) {
+            int myBestDefWall = getStrongestOwnDefWall();
+            int oppStrongestAtk = state.getStrongestAtk(1);
+            // If we control an impenetrable DEF wall that opponent's attackers cannot break, do NOT self-nuke!
+            if (myBestDefWall >= state.eraWallDefThreshold
+                    && oppStrongestAtk <= myBestDefWall
+                    && oppMons.size() < myMons.size() + 2) {
+                return false;
+            }
             // Check if all our monsters are expendable (e.g., Sangan/Witch or weak < eraTypicalLowerAtk)
             int myValuableCount = 0;
             for (RpgAiDuelState.CardSlot m : myMons) {
+                int mAtk = (m.atk > 0 || m.statsQueried) ? m.atk : state.getCardBaseAtk(m.code);
+                int mDef = (m.def > 0 || m.statsQueried) ? m.def : state.getCardBaseDef(m.code);
+                int myVal = m.isFaceUp()
+                        ? Math.max(mAtk, mDef)
+                        : Math.max(m.effectiveCombatValue(state.eraEstimatedFaceDownDef), mDef);
                 if (!RpgAiCardKnowledge.isSearcherMonster(m.code)
-                        && m.effectiveCombatValue(state.eraEstimatedFaceDownDef) >= state.eraTypicalLowerAtk) {
+                        && myVal >= state.eraTypicalLowerAtk) {
                     myValuableCount++;
                 }
             }
+            int myBestBoardPresence = Math.max(myBestOnField, myBestDefWall);
             // If we have valuable monsters and are NOT strictly outclassed, hold Dark Hole!
             if (myValuableCount > 0) {
-                boolean strictlyOutclassed = oppStrongestThreat > myBestOnField;
+                boolean strictlyOutclassed = oppStrongestThreat > myBestBoardPresence;
                 boolean heavilyOutnumbered = oppMons.size() >= myMons.size() + 2;
                 if (!strictlyOutclassed && !heavilyOutnumbered) {
                     return false;
@@ -982,7 +1121,9 @@ public class RpgAiStrategy {
             }
             // Normal face-down monster: flip to ATK in Main 1 only if we can actually attack profitably
             int atk = state.getCardBaseAtk(code);
-            if (canAttackInBattlePhase(p) && atk >= state.eraTypicalLowerAtk && canMonsterAttackProfitably(atk)) {
+            boolean isStolen = slot.isStolenFromOpponent();
+            int minAtk = isStolen ? 1 : state.eraTypicalLowerAtk;
+            if (canAttackInBattlePhase(p) && atk >= minAtk && canMonsterAttackProfitably(atk, isStolen)) {
                 return reposIdle(e);
             }
         }
@@ -1005,7 +1146,7 @@ public class RpgAiStrategy {
      */
     private Integer tryDisposeStolenFaceDownMonsters(IdleCmdPrompt p) {
         if (p.reposable.isEmpty()) return null;
-        if (canAttackInBattlePhase(p)) return null;
+        if (canAttackInBattlePhase(p) && hasProfitableAttackAvailable()) return null;
 
         int oppBackrow = state.getSpellTraps(1).size();
         int myBackrow = state.getSpellTraps(0).size();
@@ -1147,7 +1288,8 @@ public class RpgAiStrategy {
                 }
             }
         }
-        boolean bossWouldBeLethal = oppBoardEmpty && !state.isMain2() && p.canBattle
+        boolean canAttackThisTurn = canAttackInBattlePhase(p);
+        boolean bossWouldBeLethal = oppBoardEmpty && canAttackThisTurn
                 && (state.getTotalFaceUpAtk(0) + bestBossAtk >= state.lp[1]);
         boolean preferTrapHoleBait = oppHasSetBackrow
                 && hasBossOrTribute
@@ -1178,7 +1320,7 @@ public class RpgAiStrategy {
         int bestSummonScore = Integer.MIN_VALUE;
         for (CmdEntry e : p.summonable) {
             int score = scoreNormalSummon(e, oppStrongest, oppStrongestFaceUpAtk, myStrongestOnField,
-                    oppBoardEmpty, hasBoardAdvantage, hasStolen, p.canBattle, bestOtherSummonAtk);
+                    oppBoardEmpty, hasBoardAdvantage, hasStolen, canAttackThisTurn, bestOtherSummonAtk);
             if (preferTrapHoleBait && score > 0) {
                 int atk = state.getCardBaseAtk(e.code);
                 int def = state.getCardBaseDef(e.code);
@@ -1195,7 +1337,7 @@ public class RpgAiStrategy {
             if (reserveLastMonsterZone && score >= 0) {
                 int atk = state.getCardBaseAtk(e.code);
                 int tributes = state.tributesNeededForLevel(state.getCardLevel(e.code));
-                boolean isLethalSummon = oppBoardEmpty && !state.isMain2() && p.canBattle
+                boolean isLethalSummon = oppBoardEmpty && canAttackThisTurn
                         && (state.getTotalFaceUpAtk(0) + atk >= state.lp[1]);
                 boolean isKeyEffectMonster = e.code == RpgAiCardKnowledge.CYBER_STEIN
                         || e.code == RpgAiCardKnowledge.LORD_OF_D
@@ -1221,7 +1363,7 @@ public class RpgAiStrategy {
         int bestSetScore = Integer.MIN_VALUE;
         for (CmdEntry e : p.msetable) {
             int score = scoreMonsterSet(e, oppStrongest, oppStrongestFaceUpAtk, myStrongestOnField,
-                    myBoardEmpty, oppBoardEmpty, hasBoardAdvantage, p.canBattle);
+                    myBoardEmpty, oppBoardEmpty, hasBoardAdvantage, canAttackThisTurn);
             if (reserveLastMonsterZone && score >= 0) {
                 boolean isUsefulSet = RpgAiCardKnowledge.isFlipMonster(e.code)
                         || RpgAiCardKnowledge.isSearcherMonster(e.code)
@@ -1243,7 +1385,7 @@ public class RpgAiStrategy {
 
         if (bestSummon != null && bestSummonScore >= bestSetScore) {
             int bestTributes = state.tributesNeededForLevel(state.getCardLevel(bestSummon.code));
-            if (bestTributes > 0 && !state.isMain2() && p.canBattle
+            if (bestTributes > 0 && canAttackThisTurn
                     && shouldDeferTributeSummonToMain2(bestSummon, bestTributes)) {
                 deferredTributeToMain2Turn = state.turnCount;
                 return null;
@@ -1411,7 +1553,8 @@ public class RpgAiStrategy {
 
         // Flip monsters strongly prefer Set, NEVER Attack Position summon (unless exact lethal!)
         if (RpgAiCardKnowledge.isFlipMonster(code)) {
-            if (oppBoardEmpty && !state.isMain2() && state.getTotalFaceUpAtk(0) + atk >= state.lp[1]) {
+            if (oppBoardEmpty && !state.isMain2() && canBattle
+                    && state.getTotalFaceUpAtk(0) + atk >= state.lp[1]) {
                 return 5000; // exact lethal!
             }
             return -500;
@@ -1503,7 +1646,10 @@ public class RpgAiStrategy {
         boolean suppressedByFaceUp = !oppBoardEmpty
                 && isSuppressedByFaceUpAttacker(effectiveAtk, oppStrongestFaceUpAtk, myStrongestOnField, canBattle);
         if (suppressedByFaceUp && !isIgnitionUtility) {
-            score -= 1300;
+            return tributes > 0 ? -800 : -300;
+        } else if (hasStolen && canBattle && !state.isMain2() && effectiveAtk >= state.eraTypicalLowerAtk) {
+            // Capitalize on Change of Heart / Brain Control by summoning an attacker and swinging!
+            score += 550;
         } else if (!hasBoardAdvantage && oppStrongest > Math.max(effectiveAtk, myStrongestOnField) && def >= atk) {
             score -= 600;
         }
@@ -1632,30 +1778,92 @@ public class RpgAiStrategy {
             if (freeSzone <= 1) {
                 continue;
             }
+            // Compute total playable compatible equip bonus in hand (up to freeSzone - 1 equips)
+            // so 2x Beast Fangs (+600) cleanly flips a matchup just as getBestHandEquipBonusFor planned!
+            int totalCompatBonus = Math.max(bonus, getPlayableHandEquipBonusForSlot(target, freeSzone - 1));
+            int boostedSingle = target.atk + bonus;
+            int boostedTotal = target.atk + totalCompatBonus;
             // 2) Flips a losing/tied combat matchup into a clean win (or crosses face-down poke threshold)
             boolean flipsCombat = false;
             for (RpgAiDuelState.CardSlot opp : oppMons) {
                 int oppVal = opp.effectiveCombatValue(state.eraEstimatedFaceDownDef);
                 if (opp.isFaceUp()) {
-                    if (target.atk <= oppVal && target.atk + bonus > oppVal) {
+                    if (target.atk <= oppVal && boostedTotal > oppVal) {
                         flipsCombat = true;
                         break;
                     }
                 } else {
                     int pokeThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
-                    if (target.atk < pokeThreshold && target.atk + bonus >= pokeThreshold) {
+                    if (target.atk < pokeThreshold && boostedTotal >= pokeThreshold) {
                         flipsCombat = true;
                         break;
                     }
                 }
             }
-            if (flipsCombat) {
+            if (flipsCombat && canMonsterAttackProfitably(boostedTotal, target.isStolenFromOpponent())) {
                 return activateIdle(e);
             }
             // 3) Dedicated Equip Beatdown style pushing tempo when opponent has no set backrow
-            if (isEquipStyle() && oppBackrow == 0 && target.atk < state.eraBossAtk) {
+            //    AND the equipped monster can actually attack profitably this turn!
+            if (isEquipStyle() && oppBackrow == 0 && target.atk < state.eraBossAtk
+                    && canMonsterAttackProfitably(boostedSingle, target.isStolenFromOpponent())) {
                 return activateIdle(e);
             }
+        }
+        return null;
+    }
+
+    private int getPlayableHandEquipBonusForSlot(RpgAiDuelState.CardSlot target, int maxEquips) {
+        if (target == null || maxEquips <= 0) return 0;
+        int attr = target.attribute != 0 ? target.attribute : state.getCardAttrMask(target.code);
+        int race = target.race != 0 ? target.race : state.getCardRaceMask(target.code);
+        List<Integer> bonuses = new ArrayList<>();
+        for (RpgAiDuelState.CardSlot c : state.hand[0]) {
+            if (c != null && RpgAiCardKnowledge.isEquipSpell(c.code)
+                    && RpgAiCardKnowledge.canEquipTarget(c.code, attr, race)) {
+                bonuses.add(Math.max(300, RpgAiCardKnowledge.getEquipAtkBonus(c.code)));
+            }
+        }
+        if (bonuses.isEmpty()) return 0;
+        Collections.sort(bonuses, Collections.reverseOrder());
+        int sum = 0;
+        for (int i = 0; i < Math.min(maxEquips, bonuses.size()); i++) {
+            sum += bonuses.get(i);
+        }
+        return sum;
+    }
+
+    /**
+     * Activates Stop Defense AFTER summoning and equipping so AI NEVER switches an opponent's
+     * defense monster to Attack Position unless AI already controls an on-field Attack-Position
+     * monster ready to attack and destroy it this Battle Phase!
+     */
+    private Integer tryStopDefense(IdleCmdPrompt p) {
+        if (!canAttackInBattlePhase(p)) return null;
+        CmdEntry stopDef = findActivatable(p, RpgAiCardKnowledge.STOP_DEFENSE);
+        if (stopDef == null) return null;
+
+        int myBestAtkOnField = state.getStrongestAtk(0);
+        if (myBestAtkOnField <= 0 || !hasFaceUpAttackMonster(0)) return null;
+
+        boolean flipMonstersExist = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
+        boolean hasGoodTarget = false;
+        for (RpgAiDuelState.CardSlot opp : state.getMonsters(1)) {
+            if (!opp.isDefensePos()) continue;
+            if (opp.isFaceUp()) {
+                // Switching a face-up DEF wall whose DEF blocks us but whose ATK we beat (e.g. Mystical Elf 800/2000)
+                if (opp.def >= myBestAtkOnField && myBestAtkOnField > opp.atk) {
+                    hasGoodTarget = true;
+                    break;
+                }
+            } else if (!flipMonstersExist && myBestAtkOnField >= state.eraHighThreatAtk) {
+                // Pre-Vol.3 (no Flip removal monsters): a boss-class attacker can safely flip and crush face-down walls
+                hasGoodTarget = true;
+                break;
+            }
+        }
+        if (hasGoodTarget) {
+            return activateIdle(stopDef);
         }
         return null;
     }
@@ -1687,9 +1895,10 @@ public class RpgAiStrategy {
             boolean canAttackThisTurn = canAttackInBattlePhase(p);
             if (slot.isDefensePos()) {
                 // Switch DEF -> ATK in Main 1 if it can profitably attack (for temporarily stolen
-                // monsters, any positive ATK is free damage with zero LP risk since it returns at EP!).
+                // monsters, any positive ATK is free damage/crash-trade since it returns at EP!).
                 int minAtkForSwap = slot.isStolenFromOpponent() ? 1 : attackFloor;
-                if (canAttackThisTurn && slot.atk >= minAtkForSwap && canMonsterAttackProfitably(slot.atk)) {
+                if (canAttackThisTurn && slot.atk >= minAtkForSwap
+                        && canMonsterAttackProfitably(slot.atk, slot.isStolenFromOpponent())) {
                     return reposIdle(e);
                 }
             } else if (slot.isAttackPos()) {
@@ -1725,11 +1934,24 @@ public class RpgAiStrategy {
         if (hasLethalBattleTrickAgainst(myAtk, oppStrongestFaceUpAtk)) return false;
         if (!state.isMain2() && canBattle) {
             // If we already control a stronger attacker to clear opponent's boss, or this monster
-            // itself can profitably attack another target this turn, stay aggressive in Main 1.
+            // itself can cleanly defeat another target this turn, stay aggressive in Main 1.
             if (myStrongestOnField > oppStrongestFaceUpAtk) return false;
-            if (canMonsterAttackProfitably(myAtk)) return false;
+            if (canMonsterWinAttackCleanly(myAtk)) return false;
         }
         return true;
+    }
+
+    private boolean canMonsterWinAttackCleanly(int myAtk) {
+        if (myAtk <= 0) return false;
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (oppMons.isEmpty()) return true;
+        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        for (RpgAiDuelState.CardSlot opp : oppMons) {
+            if (opp.isFaceUp() && opp.isAttackPos() && myAtk > opp.atk) return true;
+            if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) return true;
+            if (opp.isFaceDown() && myAtk >= faceDownThreshold) return true;
+        }
+        return false;
     }
 
     /**
@@ -1773,19 +1995,25 @@ public class RpgAiStrategy {
         int freeSzone = state.getFreeMainSzoneCount(0);
         // Burn spells (hold low-impact Sparks for a 1-card Trap Hole bluff when we have 0 backrow,
         // no real traps, and >= 2 free S/T zones so bluff-setting will not lock the final S/T zone;
-        // note lethal Sparks already fired in tryImmediateLethal!)
+        // note lethal Sparks already fired in tryImmediateLethal! Never immediately flip a bluff-set
+        // Sparks from LOC_SZONE for non-lethal 200 burn!)
         boolean wantBluffSparks = !isBurnStyle() && !isExodiaStyle()
                 && freeSzone >= 2
                 && countFaceDownBackrow(0) == 0 && !hasRealTrapInSsetable(p);
         for (CmdEntry e : p.activatable) {
             if (RpgAiCardKnowledge.getBurnDamage(e.code) > 0) {
-                if (e.code == RpgAiCardKnowledge.SPARKS && wantBluffSparks) continue;
+                if (e.code == RpgAiCardKnowledge.SPARKS) {
+                    if (e.location != RpgAiDuelState.LOC_HAND) continue;
+                    if (wantBluffSparks) continue;
+                }
                 return activateIdle(e);
             }
         }
-        // Heal spells (when damaged, in burn decks, or in MILL_MORPHING to lock in 1999 deck-out LP lead!)
+        // Heal spells (when damaged, in burn decks, or in MILL_MORPHING to lock in 1999 deck-out LP lead!
+        // Never flip a bluff-set Heal Spell from LOC_SZONE at healthy LP just for a tiny top-up.)
         for (CmdEntry e : p.activatable) {
             if (RpgAiCardKnowledge.isHealSpell(e.code)) {
+                if (e.location != RpgAiDuelState.LOC_HAND && state.lp[0] > 4000) continue;
                 if (state.lp[0] < 8000 || isBurnStyle() || isMillStyle()) {
                     return activateIdle(e);
                 }
@@ -1794,13 +2022,17 @@ public class RpgAiStrategy {
         // Swords of Revealing Light: activate when opponent has threats/face-downs, in stall decks,
         // or whenever we are about to pass on an open board with no real protective trap (e.g., after
         // our Normal Summon got hit by Trap Hole or on a bricked hand). Never stack a 2nd copy while
-        // one is already active on our field! When only 1 S/T zone remains, reserve it unless facing
-        // a genuine survival emergency (Swords occupies the zone for 3 opponent turns).
+        // one is already active on our field, and never waste it when we already strictly dominate
+        // the board at healthy LP! When only 1 S/T zone remains, reserve it unless facing a survival emergency.
         CmdEntry swords = findActivatable(p, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
         if (swords != null
                 && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)) {
             boolean myBoardEmpty = state.getMonsters(0).isEmpty();
             boolean oppHasMonsters = !state.getMonsters(1).isEmpty();
+            boolean strictlyDominating = !myBoardEmpty
+                    && state.getStrongestAtk(0) > state.getStrongestThreatValue(1)
+                    && state.getMonsters(0).size() >= state.getMonsters(1).size()
+                    && state.lp[0] > 3000;
             boolean behind = state.getStrongestThreatValue(1) >= state.getStrongestAtk(0);
             boolean needStall = isExodiaStyle() || isBurnStyle() || isMillStyle() || state.lp[0] <= 3000;
             boolean openAndDefenseless = myBoardEmpty && !hasProtectiveTrapReady(p);
@@ -1808,7 +2040,8 @@ public class RpgAiStrategy {
                     || (oppHasMonsters && state.getTotalFaceUpAtk(1) >= state.lp[0])
                     || (openAndDefenseless && state.getTotalFaceUpAtk(1) >= 1500)
                     || (isExodiaStyle() && oppHasMonsters);
-            if ((freeSzone >= 2 || lastZoneEmergency)
+            if (!strictlyDominating
+                    && (freeSzone >= 2 || lastZoneEmergency)
                     && ((oppHasMonsters && (behind || hasFaceDownMonster(1) || needStall))
                     || (needStall && myBoardEmpty)
                     || openAndDefenseless)) {
@@ -2080,10 +2313,11 @@ public class RpgAiStrategy {
     }
 
     public int chooseBattleCmd(BattleCmdPrompt p) {
-        // Optional battle-phase trap activations (Metalmorph / Reinforcements) before attacking if needed
+        // Optional battle-phase trap activations (Metalmorph / Reinforcements) before attacking ONLY if we control
+        // a face-up Attack-Position monster AND the buff actually wins/flips a combat or secures lethal!
         for (CmdEntry e : p.activatable) {
             if (e.code == RpgAiCardKnowledge.METALMORPH || e.code == RpgAiCardKnowledge.REINFORCEMENTS) {
-                if (!p.attackable.isEmpty()) {
+                if (!p.attackable.isEmpty() && shouldActivateBattleBuffTrap(e.code, true)) {
                     pendingActivatingCode = e.code;
                     return e.index << 16; // BATTLECMD activate opcode = 0
                 }
@@ -2164,10 +2398,11 @@ public class RpgAiStrategy {
                     bestTargetScore = Math.max(bestTargetScore, score);
                 }
             } else {
-                // Face-down defense monster: poke if our ATK beats the era's typical Set DEF
+                // Face-down defense monster: poke if our ATK beats the era's typical Set DEF.
+                // Prefer using temporarily stolen monsters first to absorb Flip/recoil risk and save our beaters!
                 int threshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
                 if (myAtk >= threshold || isStolen) {
-                    int score = 900 + Math.min(myAtk, 2500) / 4;
+                    int score = 900 + Math.min(myAtk, 2500) / 4 + (isStolen ? 450 : 0);
                     bestTargetScore = Math.max(bestTargetScore, score);
                 }
             }
@@ -2629,7 +2864,7 @@ public class RpgAiStrategy {
                     if (!state.isMyTurn() && state.lastAttackerLocalCtrl == 1) {
                         return 830;
                     }
-                    if (state.isMyTurn() && !state.getMonsters(0).isEmpty() && !state.getMonsters(1).isEmpty()) {
+                    if (state.isMyTurn() && shouldActivateBattleBuffTrap(RpgAiCardKnowledge.KUNAI_WITH_CHAIN, false)) {
                         return 770;
                     }
                 }
@@ -2705,7 +2940,7 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                if (state.isBattlePhase() && !state.getMonsters(0).isEmpty()) {
+                if (state.isBattlePhase() && shouldActivateBattleBuffTrap(code, false)) {
                     return 760;
                 }
                 return 0;
@@ -2776,6 +3011,82 @@ public class RpgAiStrategy {
                 if (c != null && c.isMonster()) return 400;
                 return 0;
         }
+    }
+
+    /**
+     * Evaluates whether activating Metalmorph / Reinforcements / offensive Kunai with Chain is legal
+     * on OUR OWN face-up monster AND produces a genuine combat swing or immediate lethal.
+     * Prevents equipping/buffing opponent's monster when AI only controls face-down monsters!
+     */
+    private boolean shouldActivateBattleBuffTrap(int code, boolean fromBattleCmd) {
+        if (!hasFaceUpMonster(0)) {
+            return false;
+        }
+        int baseBuff = (code == RpgAiCardKnowledge.METALMORPH) ? 300 : 500;
+        if (!state.isMyTurn()) {
+            // Opponent's Battle Phase: only buff when opponent is attacking our FACE-UP Attack monster
+            // and the buff flips a losing/tied battle into a win or trade!
+            if (state.lastAttackerLocalCtrl != 1 || state.lastDefenderLocalCtrl != 0) {
+                return false;
+            }
+            RpgAiDuelState.CardSlot attacker = (state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7)
+                    ? state.mzone[1][state.lastAttackerSeq] : null;
+            RpgAiDuelState.CardSlot defender = (state.lastDefenderSeq >= 0 && state.lastDefenderSeq < 7)
+                    ? state.mzone[0][state.lastDefenderSeq] : null;
+            if (attacker == null || !attacker.isFaceUp() || !attacker.isAttackPos()
+                    || defender == null || !defender.isFaceUp() || !defender.isAttackPos()) {
+                return false;
+            }
+            int attAtk = Math.max(0, attacker.atk > 0 ? attacker.atk : state.getCardBaseAtk(attacker.code));
+            int defAtk = Math.max(0, defender.atk > 0 ? defender.atk : state.getCardBaseAtk(defender.code));
+            return defAtk <= attAtk && (defAtk + baseBuff) >= attAtk;
+        }
+
+        // AI's own Battle Phase: must have a face-up Attack-Position monster to benefit!
+        if (!hasFaceUpAttackMonster(0)) {
+            return false;
+        }
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (oppMons.isEmpty()) {
+            // On an open board, only burn Reinforcements/Kunai/Metalmorph if it secures immediate lethal!
+            int totalAtk = state.getTotalFaceUpAtk(0);
+            return totalAtk < state.lp[1] && (totalAtk + baseBuff) >= state.lp[1];
+        }
+
+        // During an active attack declaration/damage step, evaluate our attacking monster vs defender!
+        if (!fromBattleCmd && state.lastAttackerLocalCtrl == 0
+                && state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7) {
+            RpgAiDuelState.CardSlot att = state.mzone[0][state.lastAttackerSeq];
+            RpgAiDuelState.CardSlot def = (state.lastDefenderLocalCtrl == 1
+                    && state.lastDefenderSeq >= 0 && state.lastDefenderSeq < 7)
+                    ? state.mzone[1][state.lastDefenderSeq] : null;
+            if (att != null && att.isFaceUp() && att.isAttackPos() && def != null) {
+                int myAtk = Math.max(0, att.atk);
+                int effBuff = baseBuff;
+                if (code == RpgAiCardKnowledge.METALMORPH && def.isFaceUp()) {
+                    effBuff += Math.max(0, def.atk) / 2;
+                }
+                int oppVal = def.isFaceUp()
+                        ? (def.isAttackPos() ? def.atk : def.def)
+                        : state.eraEstimatedFaceDownDef;
+                return myAtk <= oppVal && (myAtk + effBuff) >= oppVal;
+            }
+        }
+
+        // Pre-attack battle step: check if buffing our strongest face-up Attack monster flips a combat matchup!
+        int bestMyAtk = state.getStrongestAtk(0);
+        for (RpgAiDuelState.CardSlot opp : oppMons) {
+            if (!opp.isFaceUp()) continue;
+            int oppVal = opp.isAttackPos() ? opp.atk : opp.def;
+            int effBuff = baseBuff;
+            if (code == RpgAiCardKnowledge.METALMORPH) {
+                effBuff += Math.max(0, opp.atk) / 2;
+            }
+            if (bestMyAtk <= oppVal && (bestMyAtk + effBuff) > oppVal) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -3104,17 +3415,31 @@ public class RpgAiStrategy {
                 && state.tributesNeededForLevel(state.getCardLevel(code)) >= 2) {
             return 2800;
         }
-        // Never discard top-tier power spells
+        // Never discard top-tier power spells & traps
         if (code == RpgAiCardKnowledge.POT_OF_GREED) return -9000;
         if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY) return -8500;
         if (code == RpgAiCardKnowledge.RAIGEKI) return -8000;
         if (code == RpgAiCardKnowledge.MONSTER_REBORN) return -7500;
         if (code == RpgAiCardKnowledge.CHANGE_OF_HEART) return -7000;
         if (code == RpgAiCardKnowledge.DARK_HOLE) return -6500;
+        if (code == RpgAiCardKnowledge.MIRROR_FORCE) return -6500;
         if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER) return -6000;
-        if (code == RpgAiCardKnowledge.LAST_WILL) return -5500;
         if (code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) return -6000;
+        if (code == RpgAiCardKnowledge.LAST_WILL) return -5500;
         if (code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT) return -5000;
+        if (code == RpgAiCardKnowledge.SOLEMN_JUDGMENT) return -5000;
+        if (code == RpgAiCardKnowledge.TRAP_HOLE) return -4500;
+        if (code == RpgAiCardKnowledge.MIRROR_WALL) return -4500;
+        if (code == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED) return -4500;
+        if (code == RpgAiCardKnowledge.FISSURE) return -4000;
+        if (code == RpgAiCardKnowledge.HEAVY_STORM) return -4000;
+        if (code == RpgAiCardKnowledge.BRAIN_CONTROL) return -4000;
+        if (code == RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED) return -3500;
+        if (code == RpgAiCardKnowledge.SEVEN_TOOLS) return -3500;
+        if (code == RpgAiCardKnowledge.MAGIC_JAMMER) return -3500;
+        if (code == RpgAiCardKnowledge.ROYAL_DECREE) return -3500;
+        if (code == RpgAiCardKnowledge.KUNAI_WITH_CHAIN) return -3000;
+        if (code == RpgAiCardKnowledge.WABOKU) return -2500;
 
         // Unplayable high-tribute monster with no tributes on field
         int tributes = state.tributesNeededForLevel(state.getCardLevel(code));
@@ -3204,6 +3529,9 @@ public class RpgAiStrategy {
                 || activeCode == RpgAiCardKnowledge.BRAIN_CONTROL) {
             return scoreChangeOfHeartTarget(item);
         }
+        if (activeCode == RpgAiCardKnowledge.STOP_DEFENSE) {
+            return scoreStopDefenseTarget(item);
+        }
         RpgAiDuelState.CardSlot slot = state.getCard(1, item.location, item.sequence);
         boolean flipEra = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
         if (slot != null && slot.isFaceUp()) {
@@ -3217,6 +3545,26 @@ public class RpgAiStrategy {
             return 5000 + threat;
         }
         return flipEra ? 9500 : 8000; // face-down opponent card (potential Flip monster or 2000+ DEF wall)
+    }
+
+    /**
+     * Dedicated target priority for Stop Defense: strongly prefer face-up DEF walls whose DEF
+     * blocks our attacker but whose ATK we cleanly destroy (maximizing battle damage!), followed
+     * by unknown face-down DEF monsters. Never switch a face-up monster whose ATK beats our attacker!
+     */
+    private int scoreStopDefenseTarget(SelectCardItem item) {
+        RpgAiDuelState.CardSlot slot = state.getCard(1, item.location, item.sequence);
+        int myBest = state.getStrongestAtk(0);
+        if (slot == null || slot.isFaceDown()) {
+            return 10000;
+        }
+        if (slot.def >= myBest && myBest > slot.atk) {
+            return 15000 + (myBest - slot.atk) + slot.def / 2;
+        }
+        if (myBest > slot.atk) {
+            return 7000 + (myBest - slot.atk);
+        }
+        return 1000 - slot.atk;
     }
 
     /**
@@ -3237,9 +3585,9 @@ public class RpgAiStrategy {
         if (slot == null || slot.isFaceDown()) {
             return flipEra ? 13000 : 11000;
         }
-        int myBest = state.getStrongestAtk(0);
+        int myBest = Math.max(state.getStrongestAtk(0), state.getBestPlayableHandMonsterAtk());
         if (slot.isAttackPos()) {
-            if (slot.atk >= myBest && slot.atk > 0) {
+            if (slot.atk >= state.eraTypicalLowerAtk && slot.atk >= myBest) {
                 return 14000 + slot.atk * 2;
             }
             if (slot.atk >= state.eraTypicalLowerAtk) {
@@ -3443,6 +3791,16 @@ public class RpgAiStrategy {
     // =========================================================================
 
     public int chooseOption(ByteBuffer data) {
+        if (data != null && data.remaining() >= 6) {
+            data.get(); // player
+            int count = data.get() & 0xFF;
+            if (count == 3 && data.remaining() >= 12) {
+                int desc0 = data.getInt();
+                if ((desc0 >>> 4) == RpgAiCardKnowledge.KUNAI_WITH_CHAIN) {
+                    return 2; // Both change attacker to DEF AND equip +500 ATK to our face-up monster!
+                }
+            }
+        }
         return 0;
     }
 
@@ -3586,22 +3944,123 @@ public class RpgAiStrategy {
     private int getBestPlayableSummonAtk(IdleCmdPrompt p) {
         int best = 0;
         for (CmdEntry e : p.summonable) {
-            if (RpgAiCardKnowledge.isFlipMonster(e.code) || RpgAiCardKnowledge.isExodiaPiece(e.code)) continue;
-            best = Math.max(best, state.getCardBaseAtk(e.code) + getBestHandEquipBonusFor(e.code));
+            if (RpgAiCardKnowledge.isFlipMonster(e.code)
+                    || RpgAiCardKnowledge.isExodiaPiece(e.code)
+                    || e.code == RpgAiCardKnowledge.TIME_WIZARD) {
+                continue;
+            }
+            if (RpgAiCardKnowledge.isSearcherMonster(e.code)
+                    && (isExodiaStyle() || isDarkVirusStyle() || isMillStyle())) {
+                continue;
+            }
+            int atk = state.getCardBaseAtk(e.code);
+            int def = state.getCardBaseDef(e.code);
+            if (def >= state.eraWallDefThreshold && def > atk && atk <= state.eraTypicalLowerAtk
+                    && (isExodiaStyle() || isBurnStyle() || isFlipStyle())) {
+                continue;
+            }
+            best = Math.max(best, atk + getBestHandEquipBonusFor(e.code));
         }
         return best;
     }
 
+    private boolean hasVirusFodderInSettable(IdleCmdPrompt p) {
+        for (CmdEntry e : p.msetable) {
+            if (isDarkVirusFodder(e.code)) return true;
+        }
+        return false;
+    }
+
     private boolean hasTributeSummonCandidate(IdleCmdPrompt p) {
+        if (state.normalSummonedThisTurn) return false;
         for (CmdEntry e : p.summonable) {
             if (state.tributesNeededForLevel(state.getCardLevel(e.code)) > 0) return true;
         }
+        int myCount = state.getMonsters(0).size();
         for (RpgAiDuelState.CardSlot c : state.hand[0]) {
-            if (c != null && c.isMonster() && state.tributesNeededForLevel(state.getCardLevel(c.code)) == 1) {
-                return true;
+            if (c != null && c.isMonster()) {
+                int req = state.tributesNeededForLevel(state.getCardLevel(c.code));
+                if (req > 0 && myCount + 1 >= req) {
+                    return true;
+                }
             }
         }
         return false;
+    }
+
+    /**
+     * Stricter check used before firing Change of Heart / Brain Control for Tribute fodder:
+     * verifies we haven't already Normal Summoned, actually have a Tribute monster whose cost
+     * becomes payable (+1 stolen monster), won't sacrifice a stronger permanent monster for it,
+     * and won't have a higher-priority DARK_VIRUS fodder Set or Cyber-Stein/Lord of D. summon
+     * override the Tribute Summon.
+     */
+    private boolean hasUsableTributeSummonCandidate(IdleCmdPrompt p) {
+        if (state.normalSummonedThisTurn) return false;
+        // If Polymerization is activatable, fuse FIRST so we don't steal a tribute for a Summoned Skull/Red-Eyes
+        // that Step 5 Polymerization is about to fuse away from hand! (If a Tribute monster remains after fusion,
+        // the next idle prompt will still activate Change of Heart cleanly.)
+        if (findActivatable(p, RpgAiCardKnowledge.POLYMERIZATION) != null && state.getFreeMainMzoneCount(0) > 0) {
+            return false;
+        }
+        // If Cyber-Stein or Lord of D.+Flute special-case summon will override Tribute Summon, don't steal for tribute!
+        if (isFusionStyle() && state.lp[0] > 5000 && !state.isMain2() && state.getFreeMainMzoneCount(0) >= 2
+                && state.hasCardInHand(RpgAiCardKnowledge.CYBER_STEIN)) {
+            return false;
+        }
+        if (state.hasCardInHand(RpgAiCardKnowledge.FLUTE_OF_SUMMONING_DRAGON)
+                && hasDragonInHand() && state.getFreeMainMzoneCount(0) >= 2
+                && state.hasCardInHand(RpgAiCardKnowledge.LORD_OF_D)) {
+            return false;
+        }
+        int myCount = state.getMonsters(0).size();
+        int oppMaxFaceUpAtk = state.getStrongestAtk(1);
+        int myMaxOnField = state.getStrongestAtk(0);
+        int bestTributeAtk = 0;
+        for (CmdEntry e : p.summonable) {
+            int req = state.tributesNeededForLevel(state.getCardLevel(e.code));
+            if (req <= 0) continue;
+            int atk = state.getCardBaseAtk(e.code);
+            if (req >= 2 && estimateMaxNonStolenTributeAtk(req - 1) >= atk) continue;
+            int effAtk = atk + getBestHandEquipBonusFor(e.code);
+            if (oppMaxFaceUpAtk > effAtk && myMaxOnField <= oppMaxFaceUpAtk
+                    && !hasLethalBattleTrickAgainst(effAtk, oppMaxFaceUpAtk)) {
+                continue;
+            }
+            if (atk > bestTributeAtk) bestTributeAtk = atk;
+        }
+        for (RpgAiDuelState.CardSlot c : state.hand[0]) {
+            if (c == null || !c.isMonster()) continue;
+            int req = state.tributesNeededForLevel(state.getCardLevel(c.code));
+            if (req <= 0 || myCount + 1 < req) continue;
+            int atk = state.getCardBaseAtk(c.code);
+            // If 2 tributes are needed, make sure our 1 existing permanent tribute isn't already stronger
+            if (req >= 2 && estimateMaxNonStolenTributeAtk(req - 1) >= atk) continue;
+            // Don't steal tribute fodder for a Tribute monster strictly weaker than opponent's face-up boss
+            // (once we steal opponent's smaller monster as tribute, scoreNormalSummon will refuse to summon into the boss!)
+            int effAtk = atk + getBestHandEquipBonusFor(c.code);
+            if (oppMaxFaceUpAtk > effAtk && myMaxOnField <= oppMaxFaceUpAtk
+                    && !hasLethalBattleTrickAgainst(effAtk, oppMaxFaceUpAtk)) {
+                continue;
+            }
+            if (atk > bestTributeAtk) bestTributeAtk = atk;
+        }
+        if (bestTributeAtk <= 0) return false;
+        // If DARK_VIRUS has Crush Card Virus ready and a fodder monster in hand, check if Set fodder outscores Tribute Summon
+        if (isDarkVirusStyle() && !state.hasDarkVirusTributeOnMyField() && hasCrushCardVirusReady()) {
+            int bestFodderSetScore = 0;
+            for (CmdEntry e : p.msetable) {
+                if (isDarkVirusFodder(e.code)) {
+                    int s = RpgAiCardKnowledge.isFlipMonster(e.code)
+                            ? 2100 : (Math.max(state.getCardBaseDef(e.code), 1200) + 750);
+                    bestFodderSetScore = Math.max(bestFodderSetScore, s);
+                }
+            }
+            if (bestFodderSetScore > bestTributeAtk + 700) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private int estimateTributeFodderValue(int tributesNeeded) {
@@ -3614,7 +4073,8 @@ public class RpgAiStrategy {
             } else {
                 int mAtk = (m.atk > 0 || m.statsQueried) ? m.atk : state.getCardBaseAtk(m.code);
                 int mDef = (m.def > 0 || m.statsQueried) ? m.def : state.getCardBaseDef(m.code);
-                vals.add(m.isFaceUp() ? Math.max(mAtk, mDef / 2) : 600);
+                int wallVal = (mDef >= state.eraWallDefThreshold) ? (mDef - 200) : Math.max(mAtk, mDef / 2);
+                vals.add(m.isFaceUp() ? Math.max(mAtk, wallVal) : Math.max(600, wallVal));
             }
         }
         Collections.sort(vals);
@@ -3652,14 +4112,28 @@ public class RpgAiStrategy {
     }
 
     private int getBestHandEquipBonusFor(int monsterCode) {
+        // Equips are never played on Turn 1, in Main Phase 2, or under opponent's Swords of Revealing Light,
+        // and leave 1 S/T zone reserved — mirror tryEquipSpells so summon evaluation never over-promises!
+        if (state.isMain2() || state.turnCount <= 1
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)) {
+            return 0;
+        }
+        int maxEquips = Math.max(0, state.getFreeMainSzoneCount(0) - 1);
+        if (maxEquips <= 0) return 0;
         int attr = state.getCardAttrMask(monsterCode);
         int race = state.getCardRaceMask(monsterCode);
-        int bonus = 0;
+        List<Integer> bonuses = new ArrayList<>();
         for (RpgAiDuelState.CardSlot c : state.hand[0]) {
             if (c != null && RpgAiCardKnowledge.isEquipSpell(c.code)
                     && RpgAiCardKnowledge.canEquipTarget(c.code, attr, race)) {
-                bonus += RpgAiCardKnowledge.getEquipAtkBonus(c.code);
+                bonuses.add(Math.max(300, RpgAiCardKnowledge.getEquipAtkBonus(c.code)));
             }
+        }
+        if (bonuses.isEmpty()) return 0;
+        Collections.sort(bonuses, Collections.reverseOrder());
+        int bonus = 0;
+        for (int i = 0; i < Math.min(maxEquips, bonuses.size()); i++) {
+            bonus += bonuses.get(i);
         }
         return bonus;
     }
@@ -3674,6 +4148,13 @@ public class RpgAiStrategy {
     private boolean hasFaceUpMonster(int localPlayer) {
         for (RpgAiDuelState.CardSlot m : state.getMonsters(localPlayer)) {
             if (m.isFaceUp()) return true;
+        }
+        return false;
+    }
+
+    private boolean hasFaceUpAttackMonster(int localPlayer) {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(localPlayer)) {
+            if (m.isFaceUp() && m.isAttackPos()) return true;
         }
         return false;
     }
@@ -3725,7 +4206,8 @@ public class RpgAiStrategy {
         List<RpgAiDuelState.CardSlot> myMons = state.getMonsters(0);
         if (myMons.isEmpty()) return false;
         for (RpgAiDuelState.CardSlot m : myMons) {
-            if (m.isFaceUp() && m.isAttackPos() && canMonsterAttackProfitably(m.atk)) {
+            if (m.isFaceUp() && m.isAttackPos()
+                    && canMonsterAttackProfitably(m.atk, m.isStolenFromOpponent())) {
                 return true;
             }
         }
@@ -3733,13 +4215,24 @@ public class RpgAiStrategy {
     }
 
     private boolean canMonsterAttackProfitably(int myAtk) {
+        return canMonsterAttackProfitably(myAtk, false);
+    }
+
+    private boolean canMonsterAttackProfitably(int myAtk, boolean isStolen) {
         if (myAtk <= 0) return false;
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         if (oppMons.isEmpty()) return true;
+        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
         for (RpgAiDuelState.CardSlot opp : oppMons) {
-            if (opp.isFaceUp() && opp.isAttackPos() && myAtk > opp.atk) return true;
+            if (opp.isFaceUp() && opp.isAttackPos()) {
+                if (myAtk > opp.atk) return true;
+                // Stolen monsters crash-trade (==) for a free 2-for-1 or chip-suicide safely;
+                // equal-ATK crash-trades also profit when we outnumber opponent!
+                if (isStolen && (myAtk == opp.atk || (opp.atk - myAtk) < state.lp[0] - 1500)) return true;
+                if (myAtk == opp.atk && state.getMonsters(0).size() > oppMons.size()) return true;
+            }
             if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) return true;
-            if (opp.isFaceDown() && myAtk >= 1450) return true;
+            if (opp.isFaceDown() && (myAtk >= faceDownThreshold || isStolen)) return true;
         }
         return false;
     }
