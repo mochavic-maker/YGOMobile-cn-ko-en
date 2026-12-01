@@ -1091,7 +1091,9 @@ public class RpgEnginesTest {
             assertTrue("Side B must have benchmark stats: " + duel.id, duel.sideB.hasBenchmarkStats());
             double wrA = duel.sideA.headToHeadWinRate;
             double wrB = duel.sideB.headToHeadWinRate;
-            assertTrue("Win rates must be in [0,100]: " + duel.id, wrA >= 0.0 && wrA <= 100.0 && wrB >= 0.0 && wrB <= 100.0);
+            assertTrue("Win rates must be balanced within 1/3..2/3 [33.3%, 66.7%]: " + duel.id
+                            + " (A=" + wrA + "%, B=" + wrB + "%)",
+                    wrA >= 33.3 && wrA <= 66.7 && wrB >= 33.3 && wrB <= 66.7);
             assertEquals("Side A + Side B H2H win rates must sum to 100%: " + duel.id, 100.0, wrA + wrB, 0.2);
             assertTrue("Side A Elo must be reasonable (500..2500): " + duel.id,
                     duel.sideA.eraBenchmarkElo >= 500 && duel.sideA.eraBenchmarkElo <= 2500);
