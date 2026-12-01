@@ -311,6 +311,11 @@ public final class TimelineEngine {
             for (AiOpponent opp : opponents) {
                 if (opp == null) continue;
                 addIfInRange(dates, opp.unlockDate, minD, maxD);
+                if (opp.activeWindows != null) {
+                    for (AiOpponent.ActiveWindow w : opp.activeWindows) {
+                        if (w != null) addIfInRange(dates, w.startDate, minD, maxD);
+                    }
+                }
                 if (opp.deckEvolutions != null) {
                     for (AiOpponent.EraDeckProfile ep : opp.deckEvolutions) {
                         if (ep != null) addIfInRange(dates, ep.effectiveDate, minD, maxD);
@@ -380,12 +385,12 @@ public final class TimelineEngine {
         return new ArrayList<>(months);
     }
 
-    /** Filters AI opponents unlocked on or before currentDate. */
+    /** Filters AI opponents active on {@code currentDate} (respecting time-limited & retire/revive windows). */
     public static List<AiOpponent> getAvailableOpponents(List<AiOpponent> all, String currentDate) {
         List<AiOpponent> out = new ArrayList<>();
         if (all == null) return out;
         for (AiOpponent opp : all) {
-            if (isReleasedOnOrBefore(opp.unlockDate, currentDate)) {
+            if (opp != null && opp.isActiveOn(currentDate)) {
                 out.add(opp);
             }
         }
@@ -407,19 +412,35 @@ public final class TimelineEngine {
     }
 
     public static class AiChange {
+        public enum Kind { UNLOCKED, EVOLVED, REVIVED, RETIRED }
+
         public final AiOpponent opponent;
         public final AiOpponent.EraDeckProfile newProfile;
         public final AiOpponent.EraDeckProfile previousProfile;
         public final boolean newlyUnlocked;
+        public final Kind kind;
+        public final String note;
 
         public AiChange(AiOpponent opponent,
                         AiOpponent.EraDeckProfile newProfile,
                         AiOpponent.EraDeckProfile previousProfile,
                         boolean newlyUnlocked) {
+            this(opponent, newProfile, previousProfile, newlyUnlocked,
+                    newlyUnlocked ? Kind.UNLOCKED : Kind.EVOLVED, null);
+        }
+
+        public AiChange(AiOpponent opponent,
+                        AiOpponent.EraDeckProfile newProfile,
+                        AiOpponent.EraDeckProfile previousProfile,
+                        boolean newlyUnlocked,
+                        Kind kind,
+                        String note) {
             this.opponent = opponent;
             this.newProfile = newProfile;
             this.previousProfile = previousProfile;
             this.newlyUnlocked = newlyUnlocked;
+            this.kind = kind != null ? kind : (newlyUnlocked ? Kind.UNLOCKED : Kind.EVOLVED);
+            this.note = note;
         }
     }
 
@@ -578,7 +599,29 @@ public final class TimelineEngine {
         }
         if (opponents != null) {
             for (AiOpponent opp : opponents) {
+                boolean activeNow = opp.isActiveOn(toDate);
                 boolean newlyUnlocked = dateMatches(opp.unlockDate, fromDate, toDate, isRange);
+                boolean revived = false;
+                if (opp.activeWindows != null && opp.activeWindows.size() > 1) {
+                    for (int i = 1; i < opp.activeWindows.size(); i++) {
+                        AiOpponent.ActiveWindow w = opp.activeWindows.get(i);
+                        if (w != null && dateMatches(w.startDate, fromDate, toDate, isRange)) {
+                            revived = true;
+                        }
+                    }
+                }
+                if (!activeNow) {
+                    // Check if opponent retired during a forward jump (was active at fromDate, inactive at toDate)
+                    if (isRange && fromDate != null && opp.isActiveOn(fromDate)) {
+                        AiOpponent.ActiveWindow prevW = opp.getActiveWindowOn(fromDate);
+                        String reason = (prevW != null && prevW.retireReason != null && !prevW.retireReason.isEmpty())
+                                ? prevW.retireReason
+                                : "已超过活跃时间段，暂离当期环境";
+                        digest.aiChanges.add(new AiChange(opp, null, opp.getActiveDeckProfile(fromDate),
+                                false, AiChange.Kind.RETIRED, reason));
+                    }
+                    continue;
+                }
                 AiOpponent.EraDeckProfile matchedEvo = null;
                 AiOpponent.EraDeckProfile prevEvo = null;
                 if (opp.deckEvolutions != null) {
@@ -590,10 +633,13 @@ public final class TimelineEngine {
                         }
                     }
                 }
-                if (newlyUnlocked || matchedEvo != null) {
+                if (newlyUnlocked || revived || matchedEvo != null) {
                     AiOpponent.EraDeckProfile effective = matchedEvo != null
                             ? matchedEvo : opp.getActiveDeckProfile(toDate);
-                    digest.aiChanges.add(new AiChange(opp, effective, prevEvo, newlyUnlocked));
+                    AiChange.Kind kind = newlyUnlocked
+                            ? AiChange.Kind.UNLOCKED
+                            : (revived ? AiChange.Kind.REVIVED : AiChange.Kind.EVOLVED);
+                    digest.aiChanges.add(new AiChange(opp, effective, prevEvo, newlyUnlocked, kind, null));
                 }
             }
         }

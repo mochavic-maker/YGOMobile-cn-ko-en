@@ -240,7 +240,7 @@ public class RpgCanonDuelAudit {
 
                 List<DeckEntry> eraDecks = new ArrayList<>();
                 for (AiOpponent opp : allOpponents) {
-                    if (!TimelineEngine.isReleasedOnOrBefore(opp.unlockDate, cd.timelineDate)) continue;
+                    if (!opp.isActiveOn(cd.timelineDate)) continue;
                     AiDeckGenerator.GeneratedAiDeck gen = AiDeckGenerator.generateDeck(catalog, opp, cd.timelineDate,
                             new Random(seedBase + cd.timelineDate.hashCode() + opp.id.hashCode()));
                     if (gen == null || gen.main == null || gen.main.size() < 40) continue;
@@ -425,15 +425,6 @@ public class RpgCanonDuelAudit {
                                                 pNames[prev] + " activated Makiu (forfeiting BP) and destroyed 0 opponent monsters!",
                                                 logFile.getPath());
                                     }
-                                    refreshAllVisibleForPlayer(pduel, states[prev], prev);
-                                    if (hasFaceUpMonster(states[prev], 0, RpgAiCardKnowledge.CANNON_SOLDIER)
-                                            && states[prev].getMonsters(0).size() * 500 >= states[prev].lp[1]
-                                            && states[prev].lp[1] > 0) {
-                                        recordAnomaly("MISSED_CANNON_LETHAL", contextTag, matchName, turnCount,
-                                                pNames[prev] + " ended turn with Cannon Soldier + " + states[prev].getMonsters(0).size()
-                                                        + " mons vs opp LP=" + states[prev].lp[1],
-                                                logFile.getPath());
-                                    }
                                 }
                                 curTurnProto = body[0] & 1;
                                 turnCount++;
@@ -462,6 +453,18 @@ public class RpgCanonDuelAudit {
                             } else if (msgType == MSG_NEW_PHASE && body.length >= 2) {
                                 curPhase = (body[0] & 0xFF) | ((body[1] & 0xFF) << 8);
                                 log.append("  [").append(phaseTag(curPhase)).append("]\n");
+                                if (curPhase == 0x200 && turnCount > 0) {
+                                    int prev = curTurnProto;
+                                    refreshAllVisibleForPlayer(pduel, states[prev], prev);
+                                    if (hasFaceUpMonster(states[prev], 0, RpgAiCardKnowledge.CANNON_SOLDIER)
+                                            && states[prev].getMonsters(0).size() * 500 >= states[prev].lp[1]
+                                            && states[prev].lp[1] > 0) {
+                                        recordAnomaly("MISSED_CANNON_LETHAL", contextTag, matchName, turnCount,
+                                                pNames[prev] + " ended Main Phase with Cannon Soldier + " + states[prev].getMonsters(0).size()
+                                                        + " mons vs opp LP=" + states[prev].lp[1],
+                                                logFile.getPath());
+                                    }
+                                }
                             }
 
                             auditEventMessage(msgType, body, catalog, contextTag, matchName, turnCount, curTurnProto, curPhase,
@@ -860,8 +863,18 @@ public class RpgCanonDuelAudit {
                     log.append("    ").append(pNames[oc]).append(" 丢弃「").append(cardName(catalog, code)).append("」\n");
                     if (RpgAiCardKnowledge.isExodiaPiece(code) && states[oc].countInHand(code) <= 1
                             && states[oc].getUniqueExodiaPiecesInHand().size() >= 2) {
-                        if (states[oc].lastActivatingCode != RpgAiCardKnowledge.MORPHING_JAR
-                                && states[oc].lastActivatingCode != RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                        boolean forcedDiscard = states[oc].lastActivatingCode == RpgAiCardKnowledge.MORPHING_JAR
+                                || states[oc].lastActivatingCode == 72892473 // Card Destruction
+                                || states[oc].lastActivatingCode == RpgAiCardKnowledge.CRUSH_CARD_VIRUS;
+                        for (RpgAiDuelState.ChainLink cl : states[oc].currentChain) {
+                            if (cl.code == RpgAiCardKnowledge.MORPHING_JAR
+                                    || cl.code == 72892473 // Card Destruction
+                                    || cl.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                                forcedDiscard = true;
+                                break;
+                            }
+                        }
+                        if (!forcedDiscard) {
                             recordAnomaly("EXODIA_DISCARD_UNIQUE", context, match, turn,
                                     pNames[oc] + " discarded unique Exodia piece " + cardName(catalog, code), logPath);
                         }

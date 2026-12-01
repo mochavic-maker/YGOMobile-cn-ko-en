@@ -255,22 +255,41 @@ public final class RpgTimelineDigestDialog {
                 info.setOrientation(LinearLayout.VERTICAL);
                 info.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-                String tag = ac.newlyUnlocked ? "【新对手登场】" : "【卡组进化】";
+                String tag;
+                String titleColor;
+                if (ac.kind == TimelineEngine.AiChange.Kind.UNLOCKED) {
+                    tag = "【新对手登场】";
+                    titleColor = "#6EE7B7";
+                } else if (ac.kind == TimelineEngine.AiChange.Kind.REVIVED) {
+                    tag = "【流派复活回归】";
+                    titleColor = "#FBBF24";
+                } else if (ac.kind == TimelineEngine.AiChange.Kind.RETIRED) {
+                    tag = "【暂离环境】";
+                    titleColor = "#94A3B8";
+                } else {
+                    tag = "【卡组进化】";
+                    titleColor = "#6EE7B7";
+                }
                 info.addView(makeItemTitle(activity,
-                        tag + " " + ac.opponent.name + "（" + ac.opponent.title + "）", "#6EE7B7"));
-                AiOpponent.EraDeckProfile np = ac.newProfile;
-                if (np != null) {
-                    String deckLine;
-                    if (!ac.newlyUnlocked && ac.previousProfile != null
-                            && !ac.previousProfile.deckName.equals(np.deckName)) {
-                        deckLine = "卡组调整：" + ac.previousProfile.deckName
-                                + "  →  " + np.deckName + " [" + np.eraTag + "]（" + np.effectiveDate + "）";
-                    } else {
-                        deckLine = "使用卡组：" + np.deckName + " [" + np.eraTag + "]（" + np.effectiveDate + "）";
-                    }
-                    info.addView(makeBodyText(activity, deckLine, "#38BDF8"));
-                    if (np.description != null && !np.description.isEmpty()) {
-                        info.addView(makeBodyText(activity, np.description, "#E2E8F0"));
+                        tag + " " + ac.opponent.name + "（" + ac.opponent.title + "）", titleColor));
+                if (ac.kind == TimelineEngine.AiChange.Kind.RETIRED) {
+                    info.addView(makeBodyText(activity,
+                            ac.note != null ? ac.note : "已超过活跃时间段，暂离当期环境。", "#CBD5E1"));
+                } else {
+                    AiOpponent.EraDeckProfile np = ac.newProfile;
+                    if (np != null) {
+                        String deckLine;
+                        if (ac.kind == TimelineEngine.AiChange.Kind.EVOLVED && ac.previousProfile != null
+                                && !ac.previousProfile.deckName.equals(np.deckName)) {
+                            deckLine = "卡组调整：" + ac.previousProfile.deckName
+                                    + "  →  " + np.deckName + " [" + np.eraTag + "]（" + np.effectiveDate + "）";
+                        } else {
+                            deckLine = "使用卡组：" + np.deckName + " [" + np.eraTag + "]（" + np.effectiveDate + "）";
+                        }
+                        info.addView(makeBodyText(activity, deckLine, "#38BDF8"));
+                        if (np.description != null && !np.description.isEmpty()) {
+                            info.addView(makeBodyText(activity, np.description, "#E2E8F0"));
+                        }
                     }
                 }
                 card.addView(info);

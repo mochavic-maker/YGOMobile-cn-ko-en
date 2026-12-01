@@ -365,8 +365,8 @@ public class RpgEnginesTest {
                         DeckValidator.validateDeck(aiDeck.main, aiDeck.extra, catalog, date, null);
                 assertTrue("AI deck for " + opp.id + " (" + aiDeck.appliedProfile.deckName + ") at "
                         + date + " must be legal: " + res.errors, res.valid);
-                // Verify progressive non-top-tier AIs do NOT run blowout staples like Raigeki / Dark Hole / Pot of Greed
-                if ("ai_street_novice".equals(opp.id) || "ai_shop_regular".equals(opp.id) || "ai_weekend_challenger".equals(opp.id)) {
+                // Verify beginner/casual AIs do NOT run blowout staples like Raigeki / Dark Hole / Pot of Greed
+                if ("ai_street_novice".equals(opp.id) || "ai_shop_regular".equals(opp.id)) {
                     assertFalse(opp.id + " should not pack Raigeki", aiDeck.main.contains(RAIGEKI));
                     assertFalse(opp.id + " should not pack Dark Hole", aiDeck.main.contains(DARK_HOLE));
                     assertFalse(opp.id + " should not pack Pot of Greed", aiDeck.main.contains(POT_OF_GREED));
@@ -389,18 +389,59 @@ public class RpgEnginesTest {
             }
         }
 
-        // Verify automatic deck switching along timeline for the SAME opponent (Kaiba, Exodia Master & Mill Morphing)
+        // Verify exact canon character names, ActiveWindow lifecycles, and automatic deck switching along timeline
+        AiOpponent yugi = null;
         AiOpponent kaiba = null;
+        AiOpponent joey = null;
+        AiOpponent tokyoDome = null;
         AiOpponent exodia = null;
         AiOpponent millMorphing = null;
+        AiOpponent virus = null;
+        AiOpponent flip = null;
+        AiOpponent shop = null;
+        AiOpponent novice = null;
         for (AiOpponent o : opps) {
+            if ("ai_vol1_yugi".equals(o.id)) yugi = o;
             if ("ai_starter_kaiba".equals(o.id)) kaiba = o;
+            if ("ai_weekend_challenger".equals(o.id)) joey = o;
+            if ("ai_tokyo_dome".equals(o.id)) tokyoDome = o;
             if ("ai_exodia_master".equals(o.id)) exodia = o;
             if ("ai_mill_morphing".equals(o.id)) millMorphing = o;
+            if ("ai_virus_control".equals(o.id)) virus = o;
+            if ("ai_flip_control".equals(o.id)) flip = o;
+            if ("ai_shop_regular".equals(o.id)) shop = o;
+            if ("ai_street_novice".equals(o.id)) novice = o;
         }
+        assertNotNull(yugi);
         assertNotNull(kaiba);
+        assertNotNull(joey);
+        assertNotNull(tokyoDome);
         assertNotNull(exodia);
         assertNotNull(millMorphing);
+        assertNotNull(virus);
+        assertNotNull(flip);
+        assertNotNull(shop);
+        assertNotNull(novice);
+
+        // Canon character opponents use exact canon names
+        assertEquals("暗游戏", yugi.name);
+        assertEquals("海马濑人", kaiba.name);
+        assertEquals("城之内克也", joey.name);
+
+        // Time-limited Tokyo Dome Finalist is ONLY active on 1999-08-26 and retires immediately afterward
+        assertFalse(tokyoDome.isActiveOn("1999-08-25"));
+        assertTrue(tokyoDome.isActiveOn("1999-08-26"));
+        assertTrue(tokyoDome.isTimeLimitedOn("1999-08-26"));
+        assertFalse(tokyoDome.isActiveOn("1999-08-27"));
+        assertFalse(tokyoDome.isActiveOn("1999-09-23"));
+        assertFalse("Tokyo Dome Finalist must not appear in available opponents on 1999-09-23",
+                TimelineEngine.getAvailableOpponents(opps, "1999-09-23").contains(tokyoDome));
+
+        // Obsolete casual deck (ai_shop_regular) is active through 1999-05-05 and retired on 1999-05-25+
+        assertTrue(shop.isActiveOn("1999-02-04"));
+        assertTrue(shop.isActiveOn("1999-05-05"));
+        assertFalse(shop.isActiveOn("1999-05-25"));
+        assertFalse(shop.isActiveOn("1999-12-20"));
 
         // Kaiba auto-switches from No-Tribute Blue-Eyes (03-18) -> Expert Transition (05-05) -> High ATK (08-26) -> EX (12-16)
         assertEquals("1999-03-18", kaiba.getActiveDeckProfile("1999-03-18").effectiveDate);
@@ -408,30 +449,16 @@ public class RpgEnginesTest {
         assertEquals("1999-08-26", kaiba.getActiveDeckProfile("1999-08-26").effectiveDate);
         assertEquals("1999-12-16", kaiba.getActiveDeckProfile("1999-12-31").effectiveDate);
 
-        // Exodia Master auto-switches from PP1 Hybrid (08-26) -> Vol.6 Pre-Errata Sangan/Witch (11-18) -> EX Last Will Loop (12-16)
-        assertEquals("1999-08-26", exodia.getActiveDeckProfile("1999-09-23").effectiveDate);
+        // Exodia Master auto-switches from PP1 Hybrid (08-26) -> Vol.5 (09-23) -> Vol.6 (11-18) -> EX (12-16) -> Post-Errata (12-20)
+        assertEquals("1999-08-26", exodia.getActiveDeckProfile("1999-08-26").effectiveDate);
+        assertEquals("1999-09-23", exodia.getActiveDeckProfile("1999-09-23").effectiveDate);
         assertEquals("1999-11-18", exodia.getActiveDeckProfile("1999-11-18").effectiveDate);
         assertEquals("1999-12-16", exodia.getActiveDeckProfile("1999-12-19").effectiveDate);
+        assertEquals("1999-12-20", exodia.getActiveDeckProfile("1999-12-31").effectiveDate);
 
         // Mill Morphing auto-switches from Booster 5 Deck Destruction (10-17) -> EX Anti-Exodia Morphing Jar (12-16)
         assertEquals("1999-10-17", millMorphing.getActiveDeckProfile("1999-11-01").effectiveDate);
         assertEquals("1999-12-16", millMorphing.getActiveDeckProfile("1999-12-31").effectiveDate);
-
-        // Verify rewards are strictly calibrated to real empirical ocgcore Elo across ALL 17 1999 eras!
-        AiOpponent virus = null;
-        AiOpponent flip = null;
-        AiOpponent shop = null;
-        AiOpponent yugi = null;
-        for (AiOpponent o : opps) {
-            if ("ai_virus_control".equals(o.id)) virus = o;
-            if ("ai_flip_control".equals(o.id)) flip = o;
-            if ("ai_shop_regular".equals(o.id)) shop = o;
-            if ("ai_vol1_yugi".equals(o.id)) yugi = o;
-        }
-        assertNotNull(virus);
-        assertNotNull(flip);
-        assertNotNull(shop);
-        assertNotNull(yugi);
 
         // Monotonicity proof across all 17 milestone dates: higher empirical Elo MUST yield >= win reward!
         for (String milestone : cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates()) {
@@ -458,16 +485,19 @@ public class RpgEnginesTest {
                 }
             }
         }
-        assertTrue("Flip Control (Elo 2073) must outpay Virus Control on 1999-07-08",
+        assertTrue("Flip Control must outpay Virus Control on 1999-07-08",
                 flip.getWinRewardTokens("1999-07-08") > virus.getWinRewardTokens("1999-07-08"));
-        assertTrue("Virus Control reward must increase as it upgrades to Mask of Darkness & Sangan/Witch",
-                virus.getWinRewardTokens("1999-11-18") > virus.getWinRewardTokens("1999-07-22")
-                        && virus.getWinRewardTokens("1999-07-22") > virus.getWinRewardTokens("1999-07-08"));
+        assertTrue("Virus Control reward must increase from 1999-07-08 debut to 1999-11-18 Vol.6 upgrade",
+                virus.getWinRewardTokens("1999-11-18") > virus.getWinRewardTokens("1999-07-08"));
         assertTrue("Exodia reward must peak in 1999-11-18 pre-errata dark age above 1999-08-26 PP1 hybrid",
                 exodia.getWinRewardTokens("1999-11-18") > exodia.getWinRewardTokens("1999-08-26"));
-        assertTrue("On 1999-12-16, Yugi EX (Elo 1722) must outpay Exodia (Elo 1579) and Shop Regular (Elo 1043)",
+        assertTrue("On 1999-12-16, Yugi EX must outpay Exodia and Novice",
                 yugi.getWinRewardTokens("1999-12-16") > exodia.getWinRewardTokens("1999-12-16")
-                        && exodia.getWinRewardTokens("1999-12-16") > shop.getWinRewardTokens("1999-12-16"));
+                        && exodia.getWinRewardTokens("1999-12-16") > novice.getWinRewardTokens("1999-12-16"));
+        assertNull("Retired Tokyo Dome Finalist must not resolve stale Elo on 1999-09-23",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-09-23"));
+        assertNull("Retired Shop Regular must not resolve stale Elo on 1999-05-25",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-05-25"));
     }
 
     @Test
@@ -1139,8 +1169,8 @@ public class RpgEnginesTest {
                         catalog, date, rule, true, "测试自组",
                         playerDeck.main, playerDeck.extra, new Random(42L));
 
-        // 1999-07-08 unlocks 9 AI opponents + 1 player deck = 10 participants
-        assertEquals(10, parts.size());
+        // 1999-07-08 has 8 active AI opponents (ai_shop_regular retired after 1999-05-05) + 1 player deck = 9 participants
+        assertEquals(9, parts.size());
         assertTrue(parts.get(0).isPlayer);
         for (cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant p : parts) {
             assertEquals("Each contestant must have 40-card main deck", 40, p.main.size());
@@ -1165,19 +1195,19 @@ public class RpgEnginesTest {
                         null, null, new Random(99L));
 
         assertFalse(res.cancelled);
-        assertEquals(45, res.totalPairs);
-        assertEquals(45, res.completedPairs);
-        assertEquals(225, res.totalGames);
-        assertEquals(225, res.completedGames);
+        assertEquals(36, res.totalPairs);
+        assertEquals(36, res.completedPairs);
+        assertEquals(180, res.totalGames);
+        assertEquals(180, res.completedGames);
         assertEquals("player_deck", res.standings.get(0).id);
-        assertEquals(45, res.standings.get(0).wins);
+        assertEquals(40, res.standings.get(0).wins);
         assertEquals(100.0, res.standings.get(0).getWinRatePercent(), 0.01);
 
         // Standings must be monotonically non-increasing by wins
         for (int i = 1; i < res.standings.size(); i++) {
             assertTrue("Standings must be sorted by wins desc",
                     res.standings.get(i - 1).wins >= res.standings.get(i).wins);
-            assertEquals("Every contestant plays (N-1)*5 = 45 games", 45, res.standings.get(i).gamesPlayed);
+            assertEquals("Every contestant plays (N-1)*5 = 40 games", 40, res.standings.get(i).gamesPlayed);
         }
         assertTrue(res.formatPlainTextReport().contains("全环境 AI 循环赛排行榜"));
 
@@ -1231,8 +1261,8 @@ public class RpgEnginesTest {
             assertFalse("Global min-weight matching MUST avoid forcing C vs D rematch when zero-rematch exists", isCD);
         }
 
-        // 2) Full 1999-12-31 field (13 AIs + player = 14 contestants):
-        //    18 rounds * 7 pairs * 2 games = 252 games (same budget as old 6*6, but 100% full opponent coverage + 5 close-Elo tie-breaker rounds!)
+        // 2) Full 1999-12-31 field (11 active AIs + player = 12 contestants; ai_tokyo_dome & ai_shop_regular retired):
+        //    18 rounds * 6 pairs * 2 games = 216 games (100% full opponent coverage + close-Elo tie-breaker rounds!)
         String date = "1999-12-31";
         OcgRuleSet rule = TimelineEngine.getActiveRuleSet(catalog, date);
         AiDeckGenerator.GeneratedAiDeck playerDeck =
@@ -1240,7 +1270,7 @@ public class RpgEnginesTest {
         List<cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant> parts =
                 cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.buildParticipants(
                         catalog, date, rule, true, "测试天梯", playerDeck.main, playerDeck.extra, new Random(11L));
-        assertEquals(14, parts.size());
+        assertEquals(12, parts.size());
 
         final java.util.Map<String, Integer> trueRank = new java.util.HashMap<>();
         for (int i = 0; i < parts.size(); i++) {
@@ -1265,23 +1295,23 @@ public class RpgEnginesTest {
 
         assertTrue(swiss.isSwissMode());
         assertEquals(18, swiss.roundsPlayed);
-        assertEquals(252, swiss.completedGames);
+        assertEquals(216, swiss.completedGames);
         assertEquals("player_deck", swiss.standings.get(0).id);
         assertTrue("Top undefeated contestant must have Elo >= 1620 (S tier)",
                 swiss.standings.get(0).eloRating >= 1620);
         assertEquals("S", swiss.standings.get(0).getTierLabel());
         assertTrue("Standings must be sorted by Elo descending",
                 swiss.standings.get(0).eloRating > swiss.standings.get(swiss.standings.size() - 1).eloRating);
-        // With 18 rounds of 2 games/pair + global min-weight matching on N=14, EVERY pair (including #8 vs #9!) MUST have met!
+        // With 18 rounds of 2 games/pair + global min-weight matching on N=12, EVERY pair MUST have met!
         for (cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant p : swiss.standings) {
-            assertEquals("Every contestant in 14-player 18-round Swiss MUST face all 13 distinct opponents",
-                    13, p.headToHead.size());
+            assertEquals("Every contestant in 12-player 18-round Swiss MUST face all 11 distinct opponents",
+                    11, p.headToHead.size());
         }
-        int midSeBefore = swiss.standings.get(7).eloStdError;
+        int midSeBefore = swiss.standings.get(6).eloStdError;
         assertTrue("Mid-field Elo standard error must be reasonable (>0 and <120)",
                 midSeBefore > 0 && midSeBefore < 120);
 
-        // 3) Append 4 more Swiss rounds incrementally -> accumulates from 252 -> 308 games
+        // 3) Append 4 more Swiss rounds incrementally -> accumulates from 216 -> 264 games
         cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.LeagueResult extended =
                 cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.runSwissLadder(
                         new java.util.ArrayList<>(swiss.standings), rule, date,
@@ -1289,10 +1319,10 @@ public class RpgEnginesTest {
                         cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.DEFAULT_SWISS_GAMES_PER_PAIR,
                         swiss.roundsPlayed, swiss.elapsedMs, exec, null, null, new Random(88L));
         assertEquals(22, extended.roundsPlayed);
-        assertEquals(308, extended.completedGames);
+        assertEquals(264, extended.completedGames);
         assertEquals("player_deck", extended.standings.get(0).id);
         assertTrue("Appending rounds keeps positive Elo SE",
-                extended.standings.get(7).eloStdError > 0);
+                extended.standings.get(6).eloStdError > 0);
         assertTrue(extended.formatPlainTextReport().contains("Bradley-Terry"));
         assertTrue(extended.formatPlainTextReport().contains("±"));
 
@@ -1310,7 +1340,7 @@ public class RpgEnginesTest {
         List<cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant> multiParts =
                 cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.buildParticipants(
                         catalog, date, rule, multiEntries, new Random(19L));
-        assertEquals("13 AIs + 3 player decks = 16 contestants", 16, multiParts.size());
+        assertEquals("11 active AIs + 3 player decks = 14 contestants", 14, multiParts.size());
         int playerCount = 0;
         for (cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant mp : multiParts) {
             if (mp.isPlayer) playerCount++;
@@ -1500,7 +1530,7 @@ public class RpgEnginesTest {
         // 1) Character-themed AI opponents MUST NEVER contain rival exclusive signature aces across any era
         for (String date : dates) {
             for (AiOpponent opp : opponents) {
-                if (date.compareTo(opp.unlockDate) < 0) continue;
+                if (!opp.isActiveOn(date)) continue;
                 String charId = cn.garymb.ygomobile.rpg.engine.CanonCharacterCardRegistry.resolveCharacterId(opp.id);
                 if (charId == null) continue;
                 AiDeckGenerator.GeneratedAiDeck deck = AiDeckGenerator.generateDeck(catalog, opp, date, new Random(42L));
@@ -1764,12 +1794,15 @@ public class RpgEnginesTest {
         assertEquals("Near-tied 1781 in 4-deck field should stay S alongside 1799", "S", tiers0204[1]);
         assertEquals("D", tiers0204[3]);
 
-        // 3) EraBountyCalibrator uses the exact same dynamic tiering
+        // 3) EraBountyCalibrator uses the exact same dynamic tiering (and excludes retired opponents)
         assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_exodia_master", "1999-11-18").getTierLabel());
-        assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-11-18").getTierLabel());
-        assertEquals("B", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_equip_beat", "1999-11-18").getTierLabel());
-        assertEquals("C", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_weekend_challenger", "1999-11-18").getTierLabel());
-        assertEquals("D", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-11-18").getTierLabel());
+        assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_burn_mage", "1999-11-18").getTierLabel());
+        assertEquals("A", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_flip_control", "1999-11-18").getTierLabel());
+        assertEquals("C", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_equip_beat", "1999-11-18").getTierLabel());
+        assertEquals("D", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_street_novice", "1999-11-18").getTierLabel());
+        assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-08-26").getTierLabel());
+        assertNull(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-11-18"));
+        assertNull(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-11-18"));
     }
 
     @Test

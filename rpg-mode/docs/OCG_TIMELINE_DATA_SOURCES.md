@@ -262,7 +262,17 @@
    - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh benchmark 100 6 20260501` → `inject_benchmark`
    - 目标：为每场对决还原实测 **100 局 A vs B 胜率**（`headToHeadWinRate` / `headToHeadGames` / `headToHeadWins` / `headToHeadDraws`）与 **双方 + 当期全部 AI 循环赛 Bradley-Terry Elo & Fisher-Jenks S~D 评级**（`eraBenchmarkElo` / `eraBenchmarkTier`），写回 `rpg-mode/src/main/assets/rpg/ocg_canon_duels.json` 在对决还原卡片上展示；同步以最新实测 Elo 更新 `EraBountyCalibrator.java`，并跑通 `./gradlew :rpg-mode:testDebugUnitTest` 全部守卫单测（含 `RpgAiStrategyTest` 与 `RpgEnginesTest#canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks`）。
 
+---
 
+## 13. 各时间点 AI 对手生命周期复审规范（时间限定退出 / 原著角色正名 / 流派淘汰与复活）
 
+每次延长时间线或大版本迭代时，必须按以下 3 条准则复审全部 AI 对手的 `ActiveWindow` 活跃窗口与卡组强度：
 
-
+1. **时间限定型 AI 对手（`ActiveWindow(eventDate, eventDate)`）**：
+   - 如 `ai_tokyo_dome`（东京巨蛋大会决赛选手，`1999-08-26 ~ 1999-08-26`）等代表特定赛事/纪念日的限定对手，**在超过对应时间点后自动退场（不出现在后续时间点的 AI 对战、天梯与循环赛中）**，UI 显示 `⏳当日限定` 徽章并在「当期动态」中播报退场。
+2. **原著角色 AI 对手（精确使用原著角色名 + 当期卡池极致优化）**：
+   - 原著角色 AI 统一使用原著正名（如 `暗游戏`、`海马濑人`、`城之内克也`，内部 ID `ai_vol1_yugi`/`ai_starter_kaiba`/`ai_weekend_challenger` 保持不变以兼容玩家存档与头像），**在保留其招牌王牌与特色主题且不串场敌对角色王牌的前提下，按每个时期的 OCG 最优卡池持续优化构筑**，不再人为锁死在低强度的「休闲档」。
+3. **流派型 AI 对手（保留流派并按当期最优卡池迭代，跟不上环境则退场、新卡补强后复活）**：
+   - 每个流派（烧血、装备 Beat、反转控、死毒暗控、艾克佐迪亚、卡组破坏、融合科学怪人等）均在保留核心流派特征的前提下以当期卡池深度优化；
+   - 若某流派/低强度卡组在环境演进后彻底失去竞争力（连娱乐卡组都算不上，如早期的 `ai_shop_regular` 卡牌屋常客·阿健在 `1999-05-05` 后退场），通过 `AiOpponent.ActiveWindow` 结束当前活跃期并记录退场原因；待未来发售该流派强力新卡时，再追加新的 `ActiveWindow` 将其**复活回归**（`AiChange.Kind.REVIVED`），并在「当期动态」与对手进化弹窗中清晰展示。
+   - 调整阵容后，必须执行「全时间点循环赛日志审计 → AI 策略优化 → 保留角色/流派特色的卡组优化 → 再循环赛迭代至 0 异常 → 17 里程碑高精度标定（`roundrobin 12 <seed> milestones`）→ 对决还原 4 阶段重测与基准刷新」。

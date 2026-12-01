@@ -2100,8 +2100,15 @@ public class RpgHomeActivity extends AppCompatActivity {
             if (cmp != 0) return cmp;
             return a.unlockDate.compareTo(b.unlockDate);
         });
+        StringBuilder activeLog = new StringBuilder();
+        for (int idx = 0; idx < opponents.size(); idx++) {
+            if (idx > 0) activeLog.append(',');
+            activeLog.append(opponents.get(idx).id);
+        }
+        RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " activeCount=" + opponents.size()
+                + " ids=[" + activeLog + "]");
         layoutTabActions.addView(makeSubtleText("战绩：" + profile.wins + " 胜 " + profile.losses + " 负 " + profile.draws
-                + " 平 · 当前已解锁 " + opponents.size() + " 位对手（按奖金由高到低排列）"));
+                + " 平 · 当前活跃 " + opponents.size() + " 位对手（按奖金由高到低排列）"));
 
         if (!opponents.isEmpty()) {
             final int gamesPerOpp = 5;
@@ -2142,7 +2149,11 @@ public class RpgHomeActivity extends AppCompatActivity {
             infoCol.setOrientation(LinearLayout.VERTICAL);
             infoCol.setLayoutParams(new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            infoCol.addView(makeTitleText(opp.name + "  (" + opp.title + ")"));
+            AiOpponent.ActiveWindow win = opp.getActiveWindowOn(curDate);
+            String limitSuffix = (win != null && win.endDate != null)
+                    ? (win.isSingleDayEvent() ? "  ⏳当日限定" : ("  ⏳活跃至 " + win.endDate))
+                    : "";
+            infoCol.addView(makeTitleText(opp.name + "  (" + opp.title + ")" + limitSuffix));
             if (activeDeck != null) {
                 TextView deckTv = makeSubtleText("当前自动使用卡组：" + activeDeck.deckName + " [" + activeDeck.eraTag + "]");
                 deckTv.setTextColor(Color.parseColor("#38BDF8"));
@@ -2251,7 +2262,26 @@ public class RpgHomeActivity extends AppCompatActivity {
     private void showAiEvolutionDialog(AiOpponent opp) {
         AiOpponent.EraDeckProfile active = opp.getActiveDeckProfile(profile.currentTimelineDate);
         StringBuilder sb = new StringBuilder();
-        sb.append("当前时间轴：").append(profile.currentTimelineDate).append("\n\n");
+        sb.append("当前时间轴：").append(profile.currentTimelineDate).append("\n");
+        if (opp.activeWindows != null && !opp.activeWindows.isEmpty()) {
+            boolean hasBound = false;
+            for (AiOpponent.ActiveWindow w : opp.activeWindows) {
+                if (w != null && w.endDate != null) {
+                    hasBound = true;
+                    break;
+                }
+            }
+            if (hasBound || opp.activeWindows.size() > 1) {
+                sb.append("活跃时间段：");
+                for (int i = 0; i < opp.activeWindows.size(); i++) {
+                    AiOpponent.ActiveWindow w = opp.activeWindows.get(i);
+                    if (i > 0) sb.append("；");
+                    sb.append(w.startDate).append(" ~ ").append(w.endDate != null ? w.endDate : "至今");
+                }
+                sb.append("\n");
+            }
+        }
+        sb.append("\n");
         for (AiOpponent.EraDeckProfile p : opp.deckEvolutions) {
             boolean isCur = active != null && active.effectiveDate.equals(p.effectiveDate);
             boolean unlocked = TimelineEngine.isReleasedOnOrBefore(p.effectiveDate, profile.currentTimelineDate);

@@ -141,7 +141,7 @@ public final class TournamentEngine {
 
         List<AiOpponent> unlocked = new ArrayList<>();
         for (AiOpponent opp : AiDeckGenerator.getDemoOpponents()) {
-            if (TimelineEngine.isReleasedOnOrBefore(opp.unlockDate, date)) {
+            if (opp != null && opp.isActiveOn(date)) {
                 unlocked.add(opp);
             }
         }

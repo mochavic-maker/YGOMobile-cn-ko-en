@@ -124,6 +124,7 @@ public class RpgRoundRobinAudit {
         String repoRoot = args.length > 0 ? args[0] : "/home/antigravity/mochavic-maker/YGOMobile-cn-ko-en";
         int gamesPerPair = args.length > 1 ? Integer.parseInt(args[1]) : 1; // 1 or 2 (swap first/second)
         long seedBase = args.length > 2 ? Long.parseLong(args[2]) : 20261130L;
+        boolean milestonesOnly = args.length > 3 && "milestones".equalsIgnoreCase(args[3]);
 
         if (!OcgDuelEngine.isAvailable()) {
             throw new IllegalStateException("libygoengine.so failed to load!");
@@ -141,8 +142,11 @@ public class RpgRoundRobinAudit {
         }
 
         List<AiOpponent> allOpponents = AiDeckGenerator.getDemoOpponents();
-        List<String> dates = TimelineEngine.getTimelineEventDates(catalog, allOpponents);
-        System.out.println("Loaded catalog: " + dates.size() + " timeline event dates, " + allOpponents.size() + " AI opponents, "
+        List<String> dates = milestonesOnly
+                ? cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates()
+                : TimelineEngine.getTimelineEventDates(catalog, allOpponents);
+        System.out.println("Loaded catalog: " + dates.size() + (milestonesOnly ? " calibrated milestone dates, " : " timeline event dates, ")
+                + allOpponents.size() + " AI opponents, "
                 + (catalog.canonDuels != null ? catalog.canonDuels.size() : 0) + " canon duels.");
 
         // Clear old logs
@@ -158,7 +162,7 @@ public class RpgRoundRobinAudit {
 
             List<DeckEntry> decks = new ArrayList<>();
             for (AiOpponent opp : allOpponents) {
-                if (!TimelineEngine.isReleasedOnOrBefore(opp.unlockDate, date)) continue;
+                if (!opp.isActiveOn(date)) continue;
                 AiDeckGenerator.GeneratedAiDeck gen = AiDeckGenerator.generateDeck(catalog, opp, date, new Random(seedBase + date.hashCode() + opp.id.hashCode()));
                 if (gen == null || gen.main == null || gen.main.size() < 40) continue;
                 String style = (gen.appliedProfile != null && gen.appliedProfile.fillStyle != null)
@@ -172,28 +176,40 @@ public class RpgRoundRobinAudit {
             dateLogDir.mkdirs();
 
             int dateDuels = 0;
-            Map<String, int[]> standings = new LinkedHashMap<>();
-            for (DeckEntry d : decks) standings.put(d.id, new int[]{0, 0, 0}); // W, L, D
+            int nDecks = decks.size();
+            List<cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant> field = new ArrayList<>();
+            for (DeckEntry d : decks) {
+                field.add(new cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant(
+                        d.id, d.name, d.name, false, d.main, d.extra, d.style));
+            }
 
-            for (int i = 0; i < decks.size(); i++) {
-                for (int j = i + 1; j < decks.size(); j++) {
+            for (int i = 0; i < nDecks; i++) {
+                for (int j = i + 1; j < nDecks; j++) {
                     for (int g = 0; g < gamesPerPair; g++) {
-                        DeckEntry a = (g % 2 == 0) ? decks.get(i) : decks.get(j);
-                        DeckEntry b = (g % 2 == 0) ? decks.get(j) : decks.get(i);
+                        int p0 = (g % 2 == 0) ? i : j;
+                        int p1 = (g % 2 == 0) ? j : i;
+                        DeckEntry a = decks.get(p0);
+                        DeckEntry b = decks.get(p1);
                         String matchTag = a.id + "_vs_" + b.id + "_g" + g;
                         File logFile = new File(dateLogDir, matchTag + ".txt");
                         int winner = runAndAuditDuel(catalog, ruleSet, date, a, b, masterRng.nextLong(), logFile);
                         dateDuels++;
                         totalDuels++;
+                        cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant pa = field.get(p0);
+                        cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant pb = field.get(p1);
+                        pa.gamesPlayed++;
+                        pb.gamesPlayed++;
+                        int[] ha = pa.headToHead.computeIfAbsent(pb.id, k -> new int[3]);
+                        int[] hb = pb.headToHead.computeIfAbsent(pa.id, k -> new int[3]);
                         if (winner == 0) {
-                            standings.get(a.id)[0]++;
-                            standings.get(b.id)[1]++;
+                            pa.wins++; pb.losses++;
+                            ha[0]++; hb[1]++;
                         } else if (winner == 1) {
-                            standings.get(b.id)[0]++;
-                            standings.get(a.id)[1]++;
+                            pb.wins++; pa.losses++;
+                            hb[0]++; ha[1]++;
                         } else {
-                            standings.get(a.id)[2]++;
-                            standings.get(b.id)[2]++;
+                            pa.draws++; pb.draws++;
+                            ha[2]++; hb[2]++;
                         }
                     }
                 }
@@ -222,6 +238,20 @@ public class RpgRoundRobinAudit {
 
             System.out.printf("Date %s | Rule: %-12s | Decks: %2d | RR Duels: %3d | Canon: %d%n",
                     date, ruleSet.id, decks.size(), dateDuels, canonCount);
+            if (nDecks >= 2 && dateDuels > 0) {
+                cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.computeBradleyTerryElo(field);
+                List<cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant> ranked = new ArrayList<>(field);
+                ranked.sort((x, y) -> Integer.compare(y.eloRating, x.eloRating));
+                StringBuilder sb = new StringBuilder("  Standings: ");
+                for (int i = 0; i < ranked.size(); i++) {
+                    cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant p = ranked.get(i);
+                    double wr = p.gamesPlayed > 0 ? ((p.wins + 0.5 * p.draws) * 100.0 / p.gamesPlayed) : 0.0;
+                    if (i > 0) sb.append(" | ");
+                    sb.append(String.format(Locale.US, "[%s] %s:%d(%.1f%%)",
+                            p.tierLabel != null ? p.tierLabel : "?", p.id.replace("ai_", ""), p.eloRating, wr));
+                }
+                System.out.println(sb);
+            }
         }
 
         long elapsed = System.currentTimeMillis() - t0;
@@ -369,16 +399,6 @@ public class RpgRoundRobinAudit {
                                                 pNames[prev] + " activated Equip Spell and never attacked!",
                                                 logFile.getPath());
                                     }
-                                    // Check missed Cannon Soldier lethal at end of turn!
-                                    refreshAllVisibleForPlayer(pduel, states[prev], prev);
-                                    if (hasFaceUpMonster(states[prev], 0, RpgAiCardKnowledge.CANNON_SOLDIER)
-                                            && states[prev].getMonsters(0).size() * 500 >= states[prev].lp[1]
-                                            && states[prev].lp[1] > 0) {
-                                        recordAnomaly("MISSED_CANNON_LETHAL", date, matchName, turnCount,
-                                                pNames[prev] + " ended turn with Cannon Soldier + " + states[prev].getMonsters(0).size()
-                                                        + " mons vs opp LP=" + states[prev].lp[1],
-                                                logFile.getPath());
-                                    }
                                 }
                                 curTurnProto = body[0] & 1;
                                 turnCount++;
@@ -403,6 +423,19 @@ public class RpgRoundRobinAudit {
                                         .append(" Deck=").append(states[0].deckCount[0]).append(":").append(states[1].deckCount[0]).append(" ---\n");
                             } else if (msgType == MSG_NEW_PHASE && body.length >= 2) {
                                 curPhase = (body[0] & 0xFF) | ((body[1] & 0xFF) << 8);
+                                if (curPhase == 0x200 && curTurnProto >= 0 && turnCount > 0) {
+                                    // Check missed Cannon Soldier lethal right as Main Phase ends (before EP continuous effects like Last Will resolve!)
+                                    refreshAllVisibleForPlayer(pduel, states[curTurnProto], curTurnProto);
+                                    if (hasFaceUpMonster(states[curTurnProto], 0, RpgAiCardKnowledge.CANNON_SOLDIER)
+                                            && states[curTurnProto].getMonsters(0).size() * 500 >= states[curTurnProto].lp[1]
+                                            && states[curTurnProto].lp[1] > 0) {
+                                        recordAnomaly("MISSED_CANNON_LETHAL", date, matchName, turnCount,
+                                                pNames[curTurnProto] + " entered EP with Cannon Soldier + "
+                                                        + states[curTurnProto].getMonsters(0).size()
+                                                        + " mons vs opp LP=" + states[curTurnProto].lp[1],
+                                                logFile.getPath());
+                                    }
+                                }
                                 log.append("  [").append(phaseTag(curPhase)).append("]\n");
                             }
 
@@ -526,7 +559,8 @@ public class RpgRoundRobinAudit {
                             || code == RpgAiCardKnowledge.CYBER_STEIN
                             || code == RpgAiCardKnowledge.BARREL_DRAGON
                             || code == RpgAiCardKnowledge.RELINQUISHED
-                            || (code == RpgAiCardKnowledge.LORD_OF_D && st.hasCardInHand(RpgAiCardKnowledge.FLUTE_OF_SUMMONING_DRAGON));
+                            || (code == RpgAiCardKnowledge.LORD_OF_D && st.hasCardInHand(RpgAiCardKnowledge.FLUTE_OF_SUMMONING_DRAGON))
+                            || (code == RpgAiCardKnowledge.KURIBOH && st.hasCardInHand(RpgAiCardKnowledge.MULTIPLY));
                     boolean canKillAnyOpp = false;
                     int fdThreshold = Math.max(900, st.eraEstimatedFaceDownDef + 100);
                     if (curPhase == RpgAiDuelState.PHASE_MAIN1 && turn > 1
@@ -700,8 +734,18 @@ public class RpgRoundRobinAudit {
                     log.append("    ").append(pNames[oc]).append(" 丢弃「").append(cardName(catalog, code)).append("」\n");
                     if (RpgAiCardKnowledge.isExodiaPiece(code) && states[oc].countInHand(code) <= 1
                             && states[oc].getUniqueExodiaPiecesInHand().size() >= 2) {
-                        if (states[oc].lastActivatingCode != RpgAiCardKnowledge.MORPHING_JAR
-                                && states[oc].lastActivatingCode != RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                        boolean forcedDiscard = states[oc].lastActivatingCode == RpgAiCardKnowledge.MORPHING_JAR
+                                || states[oc].lastActivatingCode == 72892473 // Card Destruction
+                                || states[oc].lastActivatingCode == RpgAiCardKnowledge.CRUSH_CARD_VIRUS;
+                        for (RpgAiDuelState.ChainLink cl : states[oc].currentChain) {
+                            if (cl.code == RpgAiCardKnowledge.MORPHING_JAR
+                                    || cl.code == 72892473 // Card Destruction
+                                    || cl.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                                forcedDiscard = true;
+                                break;
+                            }
+                        }
+                        if (!forcedDiscard) {
                             recordAnomaly("EXODIA_DISCARD_UNIQUE", date, match, turn,
                                     pNames[oc] + " discarded unique Exodia piece " + cardName(catalog, code), logPath);
                         }

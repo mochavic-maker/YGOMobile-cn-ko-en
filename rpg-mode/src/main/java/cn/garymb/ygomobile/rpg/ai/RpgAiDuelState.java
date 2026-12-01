@@ -303,6 +303,7 @@ public class RpgAiDuelState {
     public boolean normalSummonedThisTurn = false;
     public boolean lastWillActivatedThisTurn = false;
     public boolean changeOfHeartUsedThisTurn = false;
+    public boolean wabokuActivatedThisTurn = false;
     public int lastSummonedCodeThisTurn = 0;
     public int lastOppSummonedCode = 0;
     public int lastOppSummonedAtk = 0;
@@ -433,6 +434,7 @@ public class RpgAiDuelState {
         normalSummonedThisTurn = false;
         lastWillActivatedThisTurn = false;
         changeOfHeartUsedThisTurn = false;
+        wabokuActivatedThisTurn = false;
         lastSummonedCodeThisTurn = 0;
         lastOppSummonedCode = 0;
         lastOppSummonedAtk = 0;
@@ -1035,6 +1037,7 @@ public class RpgAiDuelState {
             if (code == RpgAiCardKnowledge.CHANGE_OF_HEART || code == RpgAiCardKnowledge.BRAIN_CONTROL) {
                 changeOfHeartUsedThisTurn = true;
             }
+            if (code == RpgAiCardKnowledge.WABOKU) wabokuActivatedThisTurn = true;
         }
         CardSlot src = getCard(pcc, pcl, pcs);
         if (src != null && code != 0) {

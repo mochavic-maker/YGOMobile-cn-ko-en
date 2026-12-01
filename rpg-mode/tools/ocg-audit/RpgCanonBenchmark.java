@@ -181,7 +181,7 @@ public class RpgCanonBenchmark {
             field.add(partA);
             field.add(partB);
             for (AiOpponent opp : allOpponents) {
-                if (!TimelineEngine.isReleasedOnOrBefore(opp.unlockDate, cd.timelineDate)) continue;
+                if (!opp.isActiveOn(cd.timelineDate)) continue;
                 AiDeckGenerator.GeneratedAiDeck gen = AiDeckGenerator.generateDeck(catalog, opp, cd.timelineDate,
                         new Random(seedBase + cd.timelineDate.hashCode() + opp.id.hashCode()));
                 if (gen == null || gen.main == null || gen.main.size() < 40) continue;

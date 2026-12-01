@@ -2431,6 +2431,140 @@ public class RpgAiStrategyTest {
                 -1, strat9.chooseChain(hanniChain));
     }
 
+    @Test
+    public void aiRosterReviewAndMultiEraAuditGuards() {
+        final int GEMINI_ELF = 69140098;
+        final int EXODIA_HEAD = 33396948;
+        final int EXODIA_RARM = 70903634;
+
+        // 1) Waboku once-per-turn guard: after activating Waboku once in a turn, a 2nd Waboku chain
+        //    on a later Battle Step of the same turn MUST pass (-1), and reset on next turn!
+        RpgAiDuelState s1 = new RpgAiDuelState(catalog, tributeRule, "1999-12-16");
+        s1.myProtocolPlayer = 0;
+        s1.turnPlayer = 1;
+        s1.turnCount = 4;
+        s1.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        s1.lp[0] = 2000;
+        placeMonster(s1, 1, 2, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        s1.lastAttackerLocalCtrl = 1;
+        s1.lastAttackerSeq = 2;
+        s1.lastDefenderLocalCtrl = -1;
+        s1.lastDefenderSeq = -1;
+        RpgAiStrategy strat1 = new RpgAiStrategy(s1, null, "EXODIA_DRAW");
+        ByteBuffer wabokuChain = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        wabokuChain.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        wabokuChain.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.WABOKU)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0)
+                .putInt(0);
+        wabokuChain.flip();
+        assertEquals("First Waboku against lethal 2500 direct attack SHOULD activate (0)!",
+                0, strat1.chooseChain(wabokuChain));
+        s1.wabokuActivatedThisTurn = true;
+        wabokuChain.rewind();
+        assertEquals("Second Waboku in the same turn MUST NOT double-activate (-1)!",
+                -1, strat1.chooseChain(wabokuChain));
+        ByteBuffer newTurn = ByteBuffer.allocate(1).put((byte) 1);
+        newTurn.flip();
+        s1.onNewTurn(newTurn);
+        assertFalse("onNewTurn MUST reset wabokuActivatedThisTurn!", s1.wabokuActivatedThisTurn);
+
+        // 2) Post-1999-12-20 errata Sangan/Witch discard protection:
+        //    Graceful Charity MUST NOT discard Sangan (idx 0) over a normal monster (idx 1) after 1999-12-20,
+        //    whereas pre-errata 1999-11-18 SHOULD still prefer discarding Sangan for free search!
+        RpgAiDuelState s2Post = new RpgAiDuelState(catalog, tributeRule, "1999-12-20");
+        s2Post.myProtocolPlayer = 0;
+        s2Post.turnPlayer = 0;
+        s2Post.turnCount = 3;
+        s2Post.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        addHandCard(s2Post, RpgAiCardKnowledge.SANGAN);
+        addHandCard(s2Post, GEMINI_ELF);
+        RpgAiStrategy strat2Post = new RpgAiStrategy(s2Post, null, "EXODIA_DRAW");
+        ByteBuffer discBuf = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        discBuf.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        discBuf.putInt(RpgAiCardKnowledge.SANGAN).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) 0).put((byte) 0);
+        discBuf.putInt(GEMINI_ELF).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) 1).put((byte) 0);
+        discBuf.flip();
+        byte[] postResp = strat2Post.chooseSelectCard(discBuf);
+        assertEquals("Post-errata 1999-12-20 Graceful Charity MUST NOT discard Sangan (idx 0), should discard Gemini Elf (idx 1)!",
+                1, postResp[1] & 0xFF);
+
+        RpgAiDuelState s2Pre = new RpgAiDuelState(catalog, tributeRule, "1999-11-18");
+        s2Pre.myProtocolPlayer = 0;
+        s2Pre.turnPlayer = 0;
+        s2Pre.turnCount = 3;
+        s2Pre.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        addHandCard(s2Pre, RpgAiCardKnowledge.SANGAN);
+        addHandCard(s2Pre, GEMINI_ELF);
+        RpgAiStrategy strat2Pre = new RpgAiStrategy(s2Pre, null, "EXODIA_DRAW");
+        discBuf.rewind();
+        byte[] preResp = strat2Pre.chooseSelectCard(discBuf);
+        assertEquals("Pre-errata 1999-11-18 Graceful Charity SHOULD still discard Sangan (idx 0) to trigger search!",
+                0, preResp[1] & 0xFF);
+
+        // 3) Exodia Graceful Charity 2-fodder guard: holding 2 unique Exodia pieces + only 1 safe non-Exodia
+        //    card MUST defer Graceful Charity (drawing 3 unique pieces would force discarding 1 piece!).
+        RpgAiDuelState s3 = new RpgAiDuelState(catalog, tributeRule, "1999-12-20");
+        s3.myProtocolPlayer = 0;
+        s3.turnPlayer = 0;
+        s3.turnCount = 5;
+        s3.phase = RpgAiDuelState.PHASE_MAIN1;
+        s3.deckCount[0] = 20;
+        s3.lp[0] = 8000;
+        addHandCard(s3, EXODIA_HEAD);
+        addHandCard(s3, EXODIA_RARM);
+        addHandCard(s3, RpgAiCardKnowledge.GRACEFUL_CHARITY);
+        addHandCard(s3, RpgAiCardKnowledge.WABOKU);
+        RpgAiStrategy strat3 = new RpgAiStrategy(s3, null, "EXODIA_DRAW");
+        RpgAiStrategy.IdleCmdPrompt gracePrompt = new RpgAiStrategy.IdleCmdPrompt();
+        gracePrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.GRACEFUL_CHARITY, 0, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 0));
+        gracePrompt.canEnd = true;
+        assertEquals("Exodia with 2 unique pieces and only 1 safe discard MUST defer Graceful Charity (End = 7)!",
+                7, strat3.chooseIdleCmd(gracePrompt));
+        addHandCard(s3, GEMINI_ELF); // Now 2 safe non-Exodia cards -> 100% safe to activate!
+        assertEquals("Exodia with 2 unique pieces and 2 safe discards SHOULD activate Graceful Charity (5)!",
+                5, strat3.chooseIdleCmd(gracePrompt));
+
+        // 4) Change of Heart DEF-position guard: face-up DEF Mask of Darkness (900/400) is NOT an Attack-Position
+        //    attacker, so AI MUST NOT fire Change of Heart to steal opponent's lone face-down monster!
+        RpgAiDuelState s4 = new RpgAiDuelState(catalog, tributeRule, "1999-11-18");
+        s4.myProtocolPlayer = 0;
+        s4.turnPlayer = 0;
+        s4.turnCount = 6;
+        s4.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s4, 0, 2, RpgAiCardKnowledge.MASK_OF_DARKNESS, RpgAiDuelState.POS_FACEUP_DEFENSE, 900, 400);
+        placeMonster(s4, 1, 2, RpgAiCardKnowledge.MORPHING_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 700, 600);
+        RpgAiStrategy strat4 = new RpgAiStrategy(s4, null, "HIGH_ATK");
+        RpgAiStrategy.IdleCmdPrompt cohDefPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        cohDefPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CHANGE_OF_HEART, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        cohDefPrompt.canBattle = true;
+        cohDefPrompt.canEnd = true;
+        assertEquals("With only a face-up DEF Mask of Darkness, MUST NOT waste Change of Heart on face-down (End = 7)!",
+                7, strat4.chooseIdleCmd(cohDefPrompt));
+
+        // 5) Swords of Revealing Light deferral when AI controls a temporarily stolen attacker:
+        //    MUST enter Battle Phase (6) first instead of flipping opponent's face-down into a wall before attacking!
+        RpgAiDuelState s5 = new RpgAiDuelState(catalog, tributeRule, "1999-12-16");
+        s5.myProtocolPlayer = 0;
+        s5.turnPlayer = 0;
+        s5.turnCount = 5;
+        s5.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s5, 0, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        s5.mzone[0][2].owner = 1;
+        s5.mzone[0][2].temporaryControl = true;
+        placeMonster(s5, 1, 2, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        RpgAiStrategy strat5 = new RpgAiStrategy(s5, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt swordsStolenPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        swordsStolenPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        swordsStolenPrompt.canBattle = true;
+        swordsStolenPrompt.canEnd = true;
+        assertEquals("When controlling a temporarily stolen attacker with a profitable attack, MUST enter BP (6) before Swords!",
+                6, strat5.chooseIdleCmd(swordsStolenPrompt));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

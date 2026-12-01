@@ -197,7 +197,7 @@ case "$CMD" in
     roundrobin)
         build_native_lib
         compile_java_runners
-        java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgRoundRobinAudit "$REPO_ROOT" "${1:-2}" "${2:-20261130}"
+        java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgRoundRobinAudit "$REPO_ROOT" "${1:-2}" "${2:-20261130}" "${3:-}"
         ;;
     canon100)
         build_native_lib
