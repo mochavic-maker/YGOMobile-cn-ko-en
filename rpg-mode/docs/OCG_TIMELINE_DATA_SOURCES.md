@@ -276,3 +276,15 @@
    - 每个流派（烧血、装备 Beat、反转控、死毒暗控、艾克佐迪亚、卡组破坏、融合科学怪人等）均在保留核心流派特征的前提下以当期卡池深度优化；
    - 若某流派/低强度卡组在环境演进后彻底失去竞争力（连娱乐卡组都算不上，如早期的 `ai_shop_regular` 卡牌屋常客·阿健在 `1999-05-05` 后退场），通过 `AiOpponent.ActiveWindow` 结束当前活跃期并记录退场原因；待未来发售该流派强力新卡时，再追加新的 `ActiveWindow` 将其**复活回归**（`AiChange.Kind.REVIVED`），并在「当期动态」与对手进化弹窗中清晰展示。
    - 调整阵容后，必须执行「全时间点循环赛日志审计 → AI 策略优化 → 保留角色/流派特色的卡组优化 → 再循环赛迭代至 0 异常 → 17 里程碑高精度标定（`roundrobin 12 <seed> milestones`）→ 对决还原 4 阶段重测与基准刷新」。
+
+### 13.2 对决还原双方卡组「1/3 ~ 2/3 胜率区间」迭代平衡规范（强制）
+
+为确保每一场「🎬 对决还原」无论玩家扮演 A 方还是 B 方都具备良好的对抗性与体验，新增或修改任何对决还原后必须执行以下平衡闭环（详见 [`AI_AND_CANON_DUEL_OPTIMIZATION_PLAYBOOK.md`](./AI_AND_CANON_DUEL_OPTIMIZATION_PLAYBOOK.md) 阶段 2.5）：
+
+1. **红线目标**：每场对决还原双方 100 局快速对决（50 先 50 后）的胜率必须**严格落在 `1/3 ~ 2/3`（`33.3% ~ 66.7%`）区间内**（建议微调至 `36% ~ 64%` 留足随机波动余量），并由 `RpgEnginesTest#canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks` 自动守卫拦截。
+2. **加强原则（只强化弱方、严守原著底线）**：
+   - **100% 保留双方原著用卡**：绝不删除或替换 `canonCardIds` / `canonExtraIds`；
+   - **通过 `lotdEraPaddingIds` 精调弱方**：检查双方完整 40 张实装卡组，在不破坏角色招牌主题的前提下，为低胜率方补强当期合法的本家主题打手、联动支援、合理抽滤/解场或针对组件（如城之内对抗稀罕猎人老艾时配置当期合法的《变形壶》《三眼怪》《鹰身女妖的羽毛扫》《神之宣告》），去除多余的高星卡手补位；
+   - **严守事件日期合法性与禁串场**：每张 `lotdEraPaddingIds` 必须满足 `首次 OCG 发售日 <= duel.timelineDate`、符合当期禁限卡表，且通过 `CanonCharacterCardRegistry.isForbiddenRivalAce` 校验。
+3. **迭代与重算**：每次调整后重新执行 `canon100 100` 验证胜率，若出现过冲（反超 `> 66.7%`）或未达标则继续迭代微调直至全部落入 `[33.3%, 66.7%]`；最后执行 `benchmark 100 6` → `inject_benchmark` 重算全部对决还原的胜率、Bradley-Terry Elo 得分与 Fisher-Jenks S~D 分段并回写 `ocg_canon_duels.json`。
+
