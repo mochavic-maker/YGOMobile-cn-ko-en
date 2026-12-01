@@ -29,8 +29,9 @@ bash rpg-mode/tools/ocg-audit/run_audit.sh build
 # 1. 全时间轴每个节点全 AI 循环赛审计（默认每对 2 局 1先1后；可用 4 局深化审计）
 bash rpg-mode/tools/ocg-audit/run_audit.sh roundrobin 2 20261130
 
-# 1b. 全环境变动节点高精度 Elo 标定（自动识别全部卡组/阵容/规则/禁限表/勘误变动日期，含限定对手退场次日，每对 24 局 12先12后，产出 /tmp/ocg_linux/era_calibration_results.json）
+# 1b. 全环境变动节点高精度 Elo 标定并一键回写 EraBountyCalibrator.java（自动识别全部卡组/阵容/规则/禁限表/勘误变动日期含限定对手退场次日，每对 24 局 12先12后）
 bash rpg-mode/tools/ocg-audit/run_audit.sh calibrate 24 20261206
+bash rpg-mode/tools/ocg-audit/run_audit.sh inject_calibration
 
 # 2. 每场决斗还原双方 100 局快战审计与胜率排查（日志落盘至 /tmp/ocg_linux/canon_logs/）
 bash rpg-mode/tools/ocg-audit/run_audit.sh canon100 100 20261130
@@ -124,7 +125,11 @@ bash rpg-mode/tools/ocg-audit/run_audit.sh all
    - **双方对决胜率**：每场决斗还原双方执行 **100 局快战（50先50后）**，记录精确 `headToHeadWinRate`（A + B = 100%，且每组均在 `33.3% ~ 66.7%`）。
    - **环境评级与 Elo**：组建 `{ Side A, Side B } ∪ 当日全部活跃 AI`，执行全循环赛（每对 **6 局，3先3后**，确保每一对在最大似然估计中权重相等），直接调用 [`RoundRobinLeagueEngine.computeBradleyTerryElo`](file:///home/antigravity/mochavic-maker/YGOMobile-cn-ko-en/rpg-mode/src/main/java/cn/garymb/ygomobile/rpg/engine/RoundRobinLeagueEngine.java#L611-L693) 计算全局 **Bradley-Terry Elo** 与 **Fisher-Jenks 1D 自然断点动态 S/A/B/C/D 评级**。
 2. 运行 `bash rpg-mode/tools/ocg-audit/run_audit.sh inject_benchmark`，自动将 `headToHeadWinRate`、`eraBenchmarkElo`、`eraBenchmarkTier` 写回 `rpg-mode/src/main/assets/rpg/ocg_canon_duels.json`；对决还原卡片由 [`RpgHomeActivity.buildCanonBenchmarkPanel`](file:///home/antigravity/mochavic-maker/YGOMobile-cn-ko-en/rpg-mode/src/main/java/cn/garymb/ygomobile/rpg/ui/RpgHomeActivity.java#L3414-L3533) 自动展示双方的 S~D 彩色评级徽章、Elo 分数、对决胜率与双色比例进度条。
-3. 若时间轴新增了变动日期、常规 AI 卡组/阵容有调整或策略升级，同步运行 `bash rpg-mode/tools/ocg-audit/run_audit.sh calibrate 24 <seed>` 更新 `EraBountyCalibrator.java`（覆盖全部变动日期含退场次日，保持单胜赏金严格在 `120 ~ 300` 代币区间且与 Elo 单调一致，AI 对战列表按 Elo 降序展示并显示彩色 S~D 评级徽章）。
+3. **【强制 · AI 对战 Elo / 分档 / 排序同步，严禁遗漏】**：凡新增时间轴节点、调整常规 AI 卡组/活跃窗口/退场日或升级 AI 策略后，在打包发布前**必须**执行：
+   - `bash rpg-mode/tools/ocg-audit/run_audit.sh calibrate 24 <seed>` → `bash rpg-mode/tools/ocg-audit/run_audit.sh inject_calibration`；
+   - **禁止使用旧的 `milestones` 手工日期列表**（会漏掉新卡组/补位池变动日与限定对手退场次日，如 `1999-05-06`、`1999-07-05`、`1999-08-27`），也**禁止低于 24 局/对**（12 局/对在 11 人循环赛下存在明显抽样抖动）；
+   - AI 对战页列表必须经 [`EraBountyCalibrator.sortOpponentsByEloDesc`](file:///home/antigravity/mochavic-maker/YGOMobile-cn-ko-en/rpg-mode/src/main/java/cn/garymb/ygomobile/rpg/engine/EraBountyCalibrator.java#L427-L441) **严格以实测 `benchmarkElo` 作为第一排序键降序排列**（禁止先按四舍五入后的奖金排序），卡片须显示彩色 S/A/B/C/D 评级徽章、Elo 与实测胜率；
+   - 单元测试 `RpgEnginesTest#eraBountyCalibratorCoversEveryMetaChangeAndRetirementBoundaryDate` 与 `RpgEnginesTest#aiDecksStrictlyObeyFull1999TimelineAndBanlist` 会自动拦截任何漏标定变动日、退场次日残留旧快照或非 Elo 降序问题。
 
 ---
 

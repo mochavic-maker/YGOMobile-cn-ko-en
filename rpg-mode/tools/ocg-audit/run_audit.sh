@@ -11,6 +11,9 @@ set -euo pipefail
 #   build                                  Build /tmp/ocg_linux/libygoengine.so + compile Java runners
 #   roundrobin [gamesPerPair=2] [seed=20261130]
 #                                          Run all-timeline-dates AI round-robin tactical audit
+#   calibrate [gamesPerPair=24] [seed=20261206]
+#                                          Auto-discover all deck/roster/rule/banlist/errata/retirement change dates & compute empirical Elo/tiers
+#   inject_calibration                     Write /tmp/ocg_linux/era_calibration_results.json into EraBountyCalibrator.java
 #   canon100 [games=100] [seed=20261130]   Run 100-game H2H audit for every Canon Duel
 #   canon_vs_era [games=2] [seed=20261130] Run Canon Side A & B vs all unlocked era AIs audit
 #   card_usage [logDir=/tmp/ocg_linux/canon_logs]
@@ -189,6 +192,72 @@ print(f"Injected benchmark stats for {updated} canon duels into {canon_path}")
 EOF
 }
 
+inject_calibration() {
+    python3 - "$REPO_ROOT" "$WORK_DIR/era_calibration_results.json" << 'EOF'
+import sys, json, re
+
+repo_root, cal_path = sys.argv[1], sys.argv[2]
+with open(cal_path, 'r', encoding='utf-8') as f:
+    data = json.load(f)
+
+java_path = f"{repo_root}/rpg-mode/src/main/java/cn/garymb/ygomobile/rpg/engine/EraBountyCalibrator.java"
+with open(java_path, 'r', encoding='utf-8') as f:
+    src = f.read()
+
+# Preserve existing (floor, ceiling) bounds per date when present; default new dates to nearest preceding ceiling (max 300)
+existing_bounds = {}
+for m in re.finditer(r'new EraSnapshot\("(\d{4}-\d{2}-\d{2})",\s*(\d+),\s*(\d+),', src):
+    existing_bounds[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+sorted_existing = sorted(existing_bounds.items())
+
+def resolve_bounds(dt):
+    if dt in existing_bounds:
+        return existing_bounds[dt]
+    floor_w, ceil_w = 120, 300
+    for k, v in sorted_existing:
+        if k <= dt:
+            floor_w, ceil_w = v
+    return floor_w, ceil_w
+
+total_duels = sum(d['totalDuels'] for d in data)
+blocks = []
+for snap in data:
+    dt = snap['date']
+    floor_w, ceil_w = resolve_bounds(dt)
+    lines = [f'        // {dt}: Empirical calibration (N={snap["participants"]}, {snap["gamesPerPair"]} gpp, {snap["totalDuels"]} games)']
+    lines.append(f'        list.add(new EraSnapshot("{dt}", {floor_w}, {ceil_w}, era(')
+    st = snap['standings']
+    for idx, p in enumerate(st):
+        comma = "," if idx + 1 < len(st) else ""
+        lines.append(f'                "{p["id"]}", {p["elo"]}, {p["winRate"]:.1f}{comma}')
+    lines.append('        )));')
+    blocks.append("\n".join(lines))
+
+body = "\n\n".join(blocks)
+src = re.sub(
+    r'across all \d+ [^\n(]+ \([\d,]+ real duels,',
+    f'across all {len(data)} distinct meta-change milestones ({total_duels:,} real duels,',
+    src
+)
+src = re.sub(
+    r'private static List<EraSnapshot> buildSnapshots\(\) \{.*?return Collections\.unmodifiableList\(list\);\n    \}',
+    'private static List<EraSnapshot> buildSnapshots() {\n        List<EraSnapshot> list = new ArrayList<>();\n\n' + body + '\n\n        return Collections.unmodifiableList(list);\n    }',
+    src,
+    flags=re.S
+)
+src = re.sub(
+    r'/\*\* Returns all \d+ calibrated milestone dates in chronological order\. \*/',
+    f'/** Returns all {len(data)} calibrated milestone dates in chronological order. */',
+    src
+)
+
+with open(java_path, 'w', encoding='utf-8') as f:
+    f.write(src)
+
+print(f"Injected {len(data)} calibrated era snapshots ({total_duels:,} duels) into {java_path}")
+EOF
+}
+
 case "$CMD" in
     build)
         build_native_lib
@@ -203,6 +272,9 @@ case "$CMD" in
         build_native_lib
         compile_java_runners
         java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgRoundRobinAudit "$REPO_ROOT" "${1:-24}" "${2:-20261206}" calibrate
+        ;;
+    inject_calibration)
+        inject_calibration
         ;;
     canon100)
         build_native_lib

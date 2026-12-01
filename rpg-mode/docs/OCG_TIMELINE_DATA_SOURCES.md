@@ -204,7 +204,7 @@
    - **实测驱动奖金校准与经济区间约束**：AI 对战奖金不再靠主观估算——每当扩展新年代、增补或修改 AI 卡组、或大幅迭代 AI 策略后，用同源 `ocgcore` 引擎跑一次各里程碑节点的高精度循环赛，将实测 Elo 写入 `EraBountyCalibrator`，**单场胜利奖金严格控制在 `120 ~ 300` 代币之间**（前期如 `120~220`，随年代平滑递增至年末 `120~300`，以 5 代币为步长，平局约 `43%`、败北约 `25%`），确保同一时间点内**AI 实测越强奖金越高**，且 `RpgEnginesTest` 强制校验全里程碑 Elo-奖金严格单调与 `[120, 300]` 区间边界。
 5. **产品体验、日志调试与打包约束**
    - 组卡页不提供劣质「智能一键组卡」，坚持玩家自主构筑 + 严格时间轴/拥有数/禁限表校验；保存卡组支持新建命名或直接选取已有保存卡组覆盖（自动记录上次读取的卡组并默认选中），且支持为每套卡组单独覆盖 AI 策略（自动/手动指定）。
-   - **特典当日限定、AI 奖金降序与一键全员快战 ×5**：特典活动页仅展示当前日期当日开启的活动（无活动日提供全部特典日期一键跳转）；AI 对战页按当期实测奖金与 Elo **由高到低**排列对手，并在顶部提供「⚡ 全员快战 ×5」按钮，一键与当前已解锁全部 AI 对手各快战 5 局并汇总领取全部奖金（同步计入各对手近 20 局胜率）。
+   - **特典当日限定、AI 严格按 Elo 降序与一键全员快战 ×5**：特典活动页仅展示当前日期当日开启的活动（无活动日提供全部特典日期一键跳转）；AI 对战页通过 `EraBountyCalibrator.sortOpponentsByEloDesc` **严格按当期实测 Bradley-Terry Elo 降序排列对手**（同分再按胜场奖金降序、解锁日升序），每张卡片展示彩色 S/A/B/C/D 评级徽章、粗体 Elo 与环境循环赛胜率，并在顶部提供「⚡ 全员快战 ×5」按钮，一键与当前活跃全部 AI 对手各快战 5 局并汇总领取全部奖金（同步计入各对手近 20 局胜率）。
    - **全对局日志一键复制 + 精简战后结算**：RPG 实战结束后自动跳过原生「是否保存回放」弹窗（不留存多余命名录像，仅静默写入 `_LastReplay.yrp`）及决斗内「决斗结束/复制日志」重复弹窗，直达紧凑横向三键结算栏（`回放` / `日志` / `完成`）；在结算页与「🎬 对战回放」列表均支持一键复制双方 AI 策略（或手动）、完整主/额外卡组及逐回合操作日志，便于持续打磨 AI 策略。
    - RPG 独立共存包名固定为 `cn.garymb.ygomobile.CN.rpg`，并持续沿用同一 Release 签名（SHA-256 `81:CC:69:4D:93:A2:47:98:A5:89:BF:D1:40:F0:9F:0C:EB:18:2E:47:FD:4A:93:9B:BE:32:86:59:14:29:C9:7C`），保证每次更新可直接覆盖安装且存档无损。
 
@@ -228,12 +228,12 @@
 5. **步骤 5 · 全年代卡组合理性、「零废牌」与「角色还原度」检查**
    - 检查新卡组是否引入新的特召限定 Nomi 怪、仪式魔法、融合依赖卡、指定卡名联动卡或种族/属性装备魔法，同步更新 `AiDeckGenerator.isUnsafeFillerCard` 与 `CanonCharacterCardRegistry`；
    - 运行 `RpgEnginesTest#allAiAndCanonDecksHaveZeroUnsummonableNomiOrDeadDependencyFillers` 与 `RpgEnginesTest#canonCharacterFidelityAndCoreSynergyGuard`，确认全部里程碑日期下生成出的 40 张实装卡组（核心+补位）**零不可召唤怪、零死卡、零角色王牌串场、零禁限表/时间轴越界**。
-6. **步骤 6 · 跑真实 `ocgcore` 全环境天梯基准**
-   - 使用与 App 同源的 `ocgcore` + `RpgAiStrategy` + `RpgHistoricalLuaBuilder`（主机侧或 App 内瑞士轮/全量循环赛），在受影响的每个里程碑日期跑均衡先后手对局（建议每对 10~16 局，压低误差 `±SE`），产出每位 AI 的实测 Bradley-Terry Elo、胜率与 Fisher-Jenks 动态 S/A/B/C/D 分档。
-7. **步骤 7 · 按实测 Elo 校准奖金（`120 ~ 300` 代币区间）**
-   - 将最新实测 Elo 快照写入 `EraBountyCalibrator.java`，按年代阶梯（如 `120~220` 递进至 `120~300`，单场胜场奖金严格限定在 **`120 ~ 300`** 代币内，步长 5，平局 43%，败北 25%）自动映射，通过 Fisher-Jenks 自动给出当期动态档位，并保证同时间点内 **Elo 越高奖金越高**。
+6. **步骤 6 · 跑真实 `ocgcore` 全环境变动节点高精度标定（`calibrate 24`）**
+   - 执行 `bash rpg-mode/tools/ocg-audit/run_audit.sh calibrate 24 <seed>`，自动识别全部卡组/补位池/活跃窗口/退场次日/规则/禁限表/勘误变动节点（严禁只跑旧的写死里程碑列表），在每个变动节点执行 **每对 24 局（12 先 12 后）** 全循环赛，产出每位 AI 的低方差 Bradley-Terry Elo、胜率与 Fisher-Jenks 动态 S/A/B/C/D 分档。
+7. **步骤 7 · 一键回写 `EraBountyCalibrator`、按实测 Elo 校准奖金（`120 ~ 300`）并校验 Elo 降序**
+   - 执行 `bash rpg-mode/tools/ocg-audit/run_audit.sh inject_calibration` 将全部变动节点快照写入 `EraBountyCalibrator.java`，按年代阶梯（如 `120~220` 递进至 `120~300`，单场胜场奖金严格限定在 **`120 ~ 300`** 代币内，步长 5，平局 43%，败北 25%）自动映射，通过 Fisher-Jenks 自动给出当期动态档位；AI 对战页通过 `EraBountyCalibrator.sortOpponentsByEloDesc` 严格按 Elo 降序展示，且 `resolve()` 绝不为已退场对手返回过期评分。
 8. **步骤 8 · 全量自动化守卫验收与打包发布**
-   - 运行 `./gradlew :rpg-mode:testDebugUnitTest :mobile:assembleCnRelease`，确认全部战术单测、零废牌审计、角色还原守卫、17 年代 Elo-奖金单调与 `[120, 300]` 边界校验、动态分档与头像守卫 100% 通过，核验 Release 签名 SHA-256 无误后推送并更新安装包。
+   - 运行 `./gradlew :rpg-mode:testDebugUnitTest :mobile:assembleCnRelease`，确认全部战术单测、零废牌审计、角色还原守卫、**全变动日+退场次日标定覆盖守卫（`eraBountyCalibratorCoversEveryMetaChangeAndRetirementBoundaryDate`）**、全节点 Elo-奖金单调与 `[120, 300]` 边界校验、全节点 Elo 降序校验、动态分档与头像守卫 100% 通过，核验 Release 签名 SHA-256 无误后推送并更新安装包。
 
 ---
 
@@ -258,9 +258,11 @@
 3. **阶段 3 · 对决还原双方 vs 当期全部 AI 跨环境循环赛审计（`canon_vs_era`）**
    - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh canon_vs_era 2 20260401`
    - 目标：验证每场对决还原的 A/B 双方在面对同时间点全体常规/竞技 AI（如死毒暗控、科学怪人融合、卡组破坏、强攻 Beat 等）时同样 **0 异常**，同时反哺校验常规 AI 面对原著特色卡组时的应对策略。
-4. **阶段 4 · 对决还原实测胜率 + 当期循环赛 Elo/S~D 评级落盘与奖金同步（`benchmark` + `inject_benchmark`）**
-   - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh benchmark 100 6 20260501` → `inject_benchmark`
-   - 目标：为每场对决还原实测 **100 局 A vs B 胜率**（`headToHeadWinRate` / `headToHeadGames` / `headToHeadWins` / `headToHeadDraws`）与 **双方 + 当期全部 AI 循环赛 Bradley-Terry Elo & Fisher-Jenks S~D 评级**（`eraBenchmarkElo` / `eraBenchmarkTier`），写回 `rpg-mode/src/main/assets/rpg/ocg_canon_duels.json` 在对决还原卡片上展示；同步以最新实测 Elo 更新 `EraBountyCalibrator.java`，并跑通 `./gradlew :rpg-mode:testDebugUnitTest` 全部守卫单测（含 `RpgAiStrategyTest` 与 `RpgEnginesTest#canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks`）。
+4. **阶段 4 · 对决还原实测胜率 + 全变动节点 AI Elo/S~D 分档落盘与排序同步（`calibrate` + `inject_calibration` & `benchmark` + `inject_benchmark`）**
+   - 命令：
+     - 常规 AI 对手：`bash rpg-mode/tools/ocg-audit/run_audit.sh calibrate 24 <seed>` → `inject_calibration`
+     - 原著对决还原：`bash rpg-mode/tools/ocg-audit/run_audit.sh benchmark 100 6 <seed>` → `inject_benchmark`
+   - 目标：同步完成两项实测落盘——(1) 将全部卡组/阵容/退场次日/规则/限表/勘误变动节点的 24 局/对实测 Elo 与 Fisher-Jenks S~D 分档回写 [`EraBountyCalibrator.java`](../src/main/java/cn/garymb/ygomobile/rpg/engine/EraBountyCalibrator.java)，并确保 AI 对战页严格按 Elo 降序展示；(2) 为每场对决还原实测 100 局 A vs B 胜率与当日循环赛 Elo & S~D 评级回写 `ocg_canon_duels.json`；最终跑通 `./gradlew :rpg-mode:testDebugUnitTest` 全部守卫单测（含 `RpgAiStrategyTest`、`eraBountyCalibratorCoversEveryMetaChangeAndRetirementBoundaryDate` 与 `canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks`）。
 
 ---
 
@@ -275,7 +277,7 @@
 3. **流派型 AI 对手（保留流派并按当期最优卡池迭代，跟不上环境则退场、新卡补强后复活）**：
    - 每个流派（烧血、装备 Beat、反转控、死毒暗控、艾克佐迪亚、卡组破坏、融合科学怪人等）均在保留核心流派特征的前提下以当期卡池深度优化；
    - 若某流派/低强度卡组在环境演进后彻底失去竞争力（连娱乐卡组都算不上，如早期的 `ai_shop_regular` 卡牌屋常客·阿健在 `1999-05-05` 后退场），通过 `AiOpponent.ActiveWindow` 结束当前活跃期并记录退场原因；待未来发售该流派强力新卡时，再追加新的 `ActiveWindow` 将其**复活回归**（`AiChange.Kind.REVIVED`），并在「当期动态」与对手进化弹窗中清晰展示。
-   - 调整阵容后，必须执行「全时间点循环赛日志审计 → AI 策略优化 → 保留角色/流派特色的卡组优化 → 再循环赛迭代至 0 异常 → 17 里程碑高精度标定（`roundrobin 12 <seed> milestones`）→ 对决还原 4 阶段重测与基准刷新」。
+   - 调整阵容后，必须执行「全时间点循环赛日志审计 → AI 策略优化 → 保留角色/流派特色的卡组优化 → 再循环赛迭代至 0 异常 → 全变动节点+退场次日高精度标定与回写（`calibrate 24 <seed>` → `inject_calibration`，AI 对战严格按 Elo 降序展示）→ 对决还原 4 阶段重测与基准刷新」。
 
 ### 13.2 对决还原双方卡组「1/3 ~ 2/3 胜率区间」迭代平衡规范（强制）
 

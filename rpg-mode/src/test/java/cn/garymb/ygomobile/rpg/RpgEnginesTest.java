@@ -1839,4 +1839,57 @@ public class RpgEnginesTest {
         assertTrue("Non-event date 1999-02-04 should return 0 exact-day events",
                 TimelineEngine.getEventsOnDate(catalog, "1999-02-04").isEmpty());
     }
+
+    @Test
+    public void eraBountyCalibratorCoversEveryMetaChangeAndRetirementBoundaryDate() {
+        List<AiOpponent> opps = AiDeckGenerator.getDemoOpponents();
+        java.util.TreeSet<String> candidates = new java.util.TreeSet<>(
+                TimelineEngine.getTimelineEventDates(catalog, opps));
+        for (AiOpponent opp : opps) {
+            if (opp.activeWindows == null) continue;
+            for (AiOpponent.ActiveWindow w : opp.activeWindows) {
+                if (w != null && w.endDate != null && !w.endDate.trim().isEmpty()) {
+                    String nextDay = java.time.LocalDate.parse(w.endDate.trim()).plusDays(1).toString();
+                    if (catalog.maxTimelineDate == null || nextDay.compareTo(catalog.maxTimelineDate) <= 0) {
+                        candidates.add(nextDay);
+                    }
+                }
+            }
+        }
+        java.util.Set<String> errataMilestones =
+                cn.garymb.ygomobile.rpg.engine.CardErrataEngine.getErrataMilestonesInRange(catalog);
+        java.util.Set<String> calibrated = new java.util.HashSet<>(
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates());
+        String prevSig = "";
+        for (String d : candidates) {
+            OcgRuleSet rule = TimelineEngine.getActiveRuleSet(catalog, d);
+            OcgBanlist ban = TimelineEngine.getActiveBanlist(catalog, d);
+            StringBuilder sig = new StringBuilder();
+            sig.append(rule != null ? rule.id : "").append('|');
+            sig.append(ban != null ? ban.id : "").append('|');
+            int errCnt = 0;
+            for (String ed : errataMilestones) {
+                if (ed.compareTo(d) <= 0) errCnt++;
+            }
+            sig.append("ERR:").append(errCnt).append('|');
+            for (AiOpponent opp : opps) {
+                if (!opp.isActiveOn(d)) continue;
+                AiDeckGenerator.GeneratedAiDeck gen = AiDeckGenerator.generateDeck(
+                        catalog, opp, d, new java.util.Random(42L + opp.id.hashCode()));
+                List<Integer> m = new ArrayList<>(gen.main);
+                java.util.Collections.sort(m);
+                List<Integer> ex = new ArrayList<>(gen.extra);
+                java.util.Collections.sort(ex);
+                sig.append(opp.id).append(':').append(m.hashCode()).append('/').append(ex.hashCode()).append(';');
+            }
+            String curSig = sig.toString();
+            if (!curSig.equals(prevSig)) {
+                assertTrue("Meta/deck/roster/retirement change on " + d
+                                + " MUST have an explicit calibrated snapshot in EraBountyCalibrator "
+                                + "(run `run_audit.sh calibrate 24 && run_audit.sh inject_calibration`)",
+                        calibrated.contains(d));
+                prevSig = curSig;
+            }
+        }
+    }
 }
