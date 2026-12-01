@@ -235,6 +235,34 @@
 8. **步骤 8 · 全量自动化守卫验收与打包发布**
    - 运行 `./gradlew :rpg-mode:testDebugUnitTest :mobile:assembleCnRelease`，确认全部战术单测、零废牌审计、角色还原守卫、17 年代 Elo-奖金单调与 `[120, 300]` 边界校验、动态分档与头像守卫 100% 通过，核验 Release 签名 SHA-256 无误后推送并更新安装包。
 
+---
+
+## 12. AI 策略与对决还原四阶段自动化审计优化与基准评定（强制闭环）
+
+每次延长时间线（如 2000 年第 2 期+）、新增或调整 AI 卡组、或新增/更新「🎬 对决还原」时，**必须自动执行完整的四阶段原生 `ocgcore` 无头实战审计优化与实测基准评定流程**。
+
+- **完整方法论、30+ 条自动化异常检测规则、0% 死卡排查协议与常见反模式根因速查表**：
+  - [`AI_AND_CANON_DUEL_OPTIMIZATION_PLAYBOOK.md`](./AI_AND_CANON_DUEL_OPTIMIZATION_PLAYBOOK.md)
+- **可复现一键无头编译与四阶段审计/基准工具链**（位于 Gradle `src/` 之外，零 APK 体积影响）：
+  - [`rpg-mode/tools/ocg-audit/run_audit.sh`](../tools/ocg-audit/run_audit.sh)
+  - [`RpgRoundRobinAudit.java`](../tools/ocg-audit/RpgRoundRobinAudit.java) / [`RpgCanonDuelAudit.java`](../tools/ocg-audit/RpgCanonDuelAudit.java) / [`RpgCanonBenchmark.java`](../tools/ocg-audit/RpgCanonBenchmark.java)
+
+### 四阶段闭环速览（扩展时间线时自动触发）
+
+1. **阶段 1 · 全时间点 AI 循环赛审计（`roundrobin`）**
+   - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh roundrobin 2 20260401`（复验第二随机种子 `20260402`）
+   - 目标：覆盖全部里程碑日期的所有解锁 AI 卡组循环对决，自动捕获不合理出牌（如空场/劣势心变、时间魔术师盲炸优势盘面、加农炮兵提前自杀、银幕镜壁盲付 2000、无效装备/炸自己怪、死循环/卡死等），持续迭代优化 `RpgAiCardKnowledge` / `RpgAiDuelState` / `RpgAiDuelClient` / `RpgAiStrategy` 至 **0 异常**。
+2. **阶段 2 · 每场对决还原 100 局快战审计 + 0% 死卡普查（`canon100` + `card_usage`）**
+   - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh canon100 100 20260401` 与 `card_usage`（复验第二随机种子）
+   - 目标：对每场对决还原的 A vs B 还原卡组各跑 100 局均衡先后手实战，不仅压低战术异常至 **0 异常**，还要排查双方卡组中**出场/发动率为 0% 的标志性单卡**（例如因缺联动逻辑或过严门槛而永不发动的仪式/融合/陷阱/特殊效果卡），逐一补齐 AI 策略并在 `RpgAiStrategyTest` 固化回归单测。
+3. **阶段 3 · 对决还原双方 vs 当期全部 AI 跨环境循环赛审计（`canon_vs_era`）**
+   - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh canon_vs_era 2 20260401`
+   - 目标：验证每场对决还原的 A/B 双方在面对同时间点全体常规/竞技 AI（如死毒暗控、科学怪人融合、卡组破坏、强攻 Beat 等）时同样 **0 异常**，同时反哺校验常规 AI 面对原著特色卡组时的应对策略。
+4. **阶段 4 · 对决还原实测胜率 + 当期循环赛 Elo/S~D 评级落盘与奖金同步（`benchmark` + `inject_benchmark`）**
+   - 命令：`bash rpg-mode/tools/ocg-audit/run_audit.sh benchmark 100 6 20260501` → `inject_benchmark`
+   - 目标：为每场对决还原实测 **100 局 A vs B 胜率**（`headToHeadWinRate` / `headToHeadGames` / `headToHeadWins` / `headToHeadDraws`）与 **双方 + 当期全部 AI 循环赛 Bradley-Terry Elo & Fisher-Jenks S~D 评级**（`eraBenchmarkElo` / `eraBenchmarkTier`），写回 `rpg-mode/src/main/assets/rpg/ocg_canon_duels.json` 在对决还原卡片上展示；同步以最新实测 Elo 更新 `EraBountyCalibrator.java`，并跑通 `./gradlew :rpg-mode:testDebugUnitTest` 全部守卫单测（含 `RpgAiStrategyTest` 与 `RpgEnginesTest#canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks`）。
+
+
 
 
 
