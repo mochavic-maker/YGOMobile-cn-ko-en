@@ -199,6 +199,11 @@ case "$CMD" in
         compile_java_runners
         java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgRoundRobinAudit "$REPO_ROOT" "${1:-2}" "${2:-20261130}" "${3:-}"
         ;;
+    calibrate)
+        build_native_lib
+        compile_java_runners
+        java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgRoundRobinAudit "$REPO_ROOT" "${1:-24}" "${2:-20261206}" calibrate
+        ;;
     canon100)
         build_native_lib
         compile_java_runners

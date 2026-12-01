@@ -491,13 +491,32 @@ public class RpgEnginesTest {
                 virus.getWinRewardTokens("1999-11-18") > virus.getWinRewardTokens("1999-07-08"));
         assertTrue("Exodia reward must peak in 1999-11-18 pre-errata dark age above 1999-08-26 PP1 hybrid",
                 exodia.getWinRewardTokens("1999-11-18") > exodia.getWinRewardTokens("1999-08-26"));
-        assertTrue("On 1999-12-16, Yugi EX must outpay Exodia and Novice",
-                yugi.getWinRewardTokens("1999-12-16") > exodia.getWinRewardTokens("1999-12-16")
-                        && exodia.getWinRewardTokens("1999-12-16") > novice.getWinRewardTokens("1999-12-16"));
-        assertNull("Retired Tokyo Dome Finalist must not resolve stale Elo on 1999-09-23",
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-09-23"));
-        assertNull("Retired Shop Regular must not resolve stale Elo on 1999-05-25",
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-05-25"));
+        assertTrue("On 1999-12-16 EX dark age, pre-errata Last Will Exodia must outpay Yugi EX and Novice",
+                exodia.getWinRewardTokens("1999-12-16") > yugi.getWinRewardTokens("1999-12-16")
+                        && yugi.getWinRewardTokens("1999-12-16") > novice.getWinRewardTokens("1999-12-16"));
+        assertNull("Retired Tokyo Dome Finalist must immediately stop resolving Elo on 1999-08-27+",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-08-27"));
+        assertNull("Retired Shop Regular must immediately stop resolving Elo on 1999-05-06+",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-05-06"));
+
+        // Verify Elo-descending sorting across all timeline event dates + retirement boundary dates
+        List<String> sortCheckDates = new ArrayList<>(TimelineEngine.getTimelineEventDates(catalog, opps));
+        sortCheckDates.add("1999-05-06");
+        sortCheckDates.add("1999-08-27");
+        sortCheckDates.add("1999-12-31");
+        for (String d : sortCheckDates) {
+            List<AiOpponent> sorted = new ArrayList<>(TimelineEngine.getAvailableOpponents(opps, d));
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.sortOpponentsByEloDesc(sorted, d);
+            int prevElo = Integer.MAX_VALUE;
+            for (AiOpponent o : sorted) {
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple cal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(o.id, d);
+                assertNotNull("Active opponent " + o.id + " must have calibrated Elo on " + d, cal);
+                assertTrue("AI list must be sorted by Elo descending on " + d + " (" + prevElo + " >= " + cal.benchmarkElo + ")",
+                        cal.benchmarkElo <= prevElo);
+                prevElo = cal.benchmarkElo;
+            }
+        }
     }
 
     @Test

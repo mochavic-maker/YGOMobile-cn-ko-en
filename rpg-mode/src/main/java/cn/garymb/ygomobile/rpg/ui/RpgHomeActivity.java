@@ -2087,19 +2087,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         List<AiOpponent> opponents = new ArrayList<>(TimelineEngine.getAvailableOpponents(
                 AiDeckGenerator.getDemoOpponents(), profile.currentTimelineDate));
         final String curDate = profile.currentTimelineDate;
-        Collections.sort(opponents, (a, b) -> {
-            int cmp = Integer.compare(b.getWinRewardTokens(curDate), a.getWinRewardTokens(curDate));
-            if (cmp != 0) return cmp;
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple ca =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(a.id, curDate);
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple cb =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(b.id, curDate);
-            int ea = ca != null ? ca.benchmarkElo : 1500;
-            int eb = cb != null ? cb.benchmarkElo : 1500;
-            cmp = Integer.compare(eb, ea);
-            if (cmp != 0) return cmp;
-            return a.unlockDate.compareTo(b.unlockDate);
-        });
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.sortOpponentsByEloDesc(opponents, curDate);
         StringBuilder activeLog = new StringBuilder();
         for (int idx = 0; idx < opponents.size(); idx++) {
             if (idx > 0) activeLog.append(',');
@@ -2108,7 +2096,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " activeCount=" + opponents.size()
                 + " ids=[" + activeLog + "]");
         layoutTabActions.addView(makeSubtleText("战绩：" + profile.wins + " 胜 " + profile.losses + " 负 " + profile.draws
-                + " 平 · 当前活跃 " + opponents.size() + " 位对手（按奖金由高到低排列）"));
+                + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序排列）"));
 
         if (!opponents.isEmpty()) {
             final int gamesPerOpp = 5;
@@ -2167,13 +2155,29 @@ public class RpgHomeActivity extends AppCompatActivity {
 
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple cal =
                     cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, curDate);
-            String benchPrefix = cal != null
-                    ? String.format(Locale.US, "环境实测：[%s级 · Elo %d] · ", cal.getTierLabel(), cal.benchmarkElo)
-                    : "";
-            TextView rewardTv = makeSubtleText(benchPrefix + "奖励：胜 +" + opp.getWinRewardTokens(curDate)
+            if (cal != null) {
+                LinearLayout benchRow = new LinearLayout(this);
+                benchRow.setOrientation(LinearLayout.HORIZONTAL);
+                benchRow.setGravity(Gravity.CENTER_VERTICAL);
+                benchRow.setPadding(0, dp(6), 0, dp(2));
+                benchRow.addView(makeCanonTierBadge(cal.getTierLabel()));
+
+                TextView eloTv = new TextView(this);
+                eloTv.setText(String.format(Locale.US, "  Elo %d", cal.benchmarkElo));
+                eloTv.setTextColor(Color.parseColor("#F8FAFC"));
+                eloTv.setTextSize(12.5f);
+                eloTv.setTypeface(null, android.graphics.Typeface.BOLD);
+                benchRow.addView(eloTv);
+
+                TextView benchWrTv = makeSubtleText(String.format(Locale.US,
+                        "  ·  环境循环赛胜率 %.1f%%", cal.benchmarkWinRate));
+                benchRow.addView(benchWrTv);
+                box.addView(benchRow);
+            }
+            TextView rewardTv = makeSubtleText("奖励：胜 +" + opp.getWinRewardTokens(curDate)
                     + " / 平 +" + opp.getDrawRewardTokens(curDate)
                     + " / 负 +" + opp.getLossRewardTokens(curDate) + " 代币");
-            rewardTv.setPadding(0, dp(6), 0, 0);
+            rewardTv.setPadding(0, cal != null ? dp(2) : dp(6), 0, 0);
             box.addView(rewardTv);
 
             RpgProfile.RecentMatchStats rs = profile.getRecentStats(profile.currentTimelineDate, opp.id);

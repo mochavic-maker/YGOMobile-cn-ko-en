@@ -12,9 +12,11 @@ import cn.garymb.ygomobile.rpg.ai.RpgAiStrategy;
 import cn.garymb.ygomobile.rpg.data.RpgCatalogLoader;
 import cn.garymb.ygomobile.rpg.engine.AiDeckGenerator;
 import cn.garymb.ygomobile.rpg.engine.CanonDuelDeckBuilder;
+import cn.garymb.ygomobile.rpg.engine.CardErrataEngine;
 import cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder;
 import cn.garymb.ygomobile.rpg.engine.TimelineEngine;
 import cn.garymb.ygomobile.rpg.model.AiOpponent;
+import cn.garymb.ygomobile.rpg.model.OcgBanlist;
 import cn.garymb.ygomobile.rpg.model.OcgCanonDuel;
 import cn.garymb.ygomobile.rpg.model.OcgRuleSet;
 import cn.garymb.ygomobile.rpg.model.RpgCard;
@@ -125,6 +127,7 @@ public class RpgRoundRobinAudit {
         int gamesPerPair = args.length > 1 ? Integer.parseInt(args[1]) : 1; // 1 or 2 (swap first/second)
         long seedBase = args.length > 2 ? Long.parseLong(args[2]) : 20261130L;
         boolean milestonesOnly = args.length > 3 && "milestones".equalsIgnoreCase(args[3]);
+        boolean calibrateMode = args.length > 3 && "calibrate".equalsIgnoreCase(args[3]);
 
         if (!OcgDuelEngine.isAvailable()) {
             throw new IllegalStateException("libygoengine.so failed to load!");
@@ -142,10 +145,17 @@ public class RpgRoundRobinAudit {
         }
 
         List<AiOpponent> allOpponents = AiDeckGenerator.getDemoOpponents();
-        List<String> dates = milestonesOnly
-                ? cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates()
-                : TimelineEngine.getTimelineEventDates(catalog, allOpponents);
-        System.out.println("Loaded catalog: " + dates.size() + (milestonesOnly ? " calibrated milestone dates, " : " timeline event dates, ")
+        List<String> dates;
+        if (calibrateMode) {
+            dates = discoverChangedMetaDates(catalog, allOpponents);
+        } else if (milestonesOnly) {
+            dates = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates();
+        } else {
+            dates = TimelineEngine.getTimelineEventDates(catalog, allOpponents);
+        }
+        System.out.println("Loaded catalog: " + dates.size()
+                + (calibrateMode ? " distinct meta-change calibration dates, "
+                : (milestonesOnly ? " calibrated milestone dates, " : " timeline event dates, "))
                 + allOpponents.size() + " AI opponents, "
                 + (catalog.canonDuels != null ? catalog.canonDuels.size() : 0) + " canon duels.");
 
@@ -155,6 +165,8 @@ public class RpgRoundRobinAudit {
 
         long t0 = System.currentTimeMillis();
         Random masterRng = new Random(seedBase);
+        StringBuilder calJson = new StringBuilder("[\n");
+        int calIdx = 0;
 
         for (String date : dates) {
             OcgRuleSet ruleSet = TimelineEngine.getActiveRuleSet(catalog, date);
@@ -192,7 +204,7 @@ public class RpgRoundRobinAudit {
                         DeckEntry b = decks.get(p1);
                         String matchTag = a.id + "_vs_" + b.id + "_g" + g;
                         File logFile = new File(dateLogDir, matchTag + ".txt");
-                        int winner = runAndAuditDuel(catalog, ruleSet, date, a, b, masterRng.nextLong(), logFile);
+                        int winner = runAndAuditDuel(catalog, ruleSet, date, a, b, masterRng.nextLong(), logFile, !calibrateMode);
                         dateDuels++;
                         totalDuels++;
                         cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant pa = field.get(p0);
@@ -215,9 +227,9 @@ public class RpgRoundRobinAudit {
                 }
             }
 
-            // Also run Canon Duels scheduled on this exact date
+            // Also run Canon Duels scheduled on this exact date (skipped in fast AI calibration mode)
             int canonCount = 0;
-            if (catalog.canonDuels != null) {
+            if (!calibrateMode && catalog.canonDuels != null) {
                 for (OcgCanonDuel cd : catalog.canonDuels) {
                     if (cd == null || !date.equals(cd.timelineDate)) continue;
                     CanonDuelDeckBuilder.BuiltCanonDeck builtA = CanonDuelDeckBuilder.buildDeck(catalog, cd, cd.sideA, date);
@@ -230,13 +242,13 @@ public class RpgRoundRobinAudit {
                     DeckEntry a = new DeckEntry("canon_" + cd.id + "_A", cd.sideA.characterName, styleA, builtA.main, builtA.extra);
                     DeckEntry b = new DeckEntry("canon_" + cd.id + "_B", cd.sideB.characterName, styleB, builtB.main, builtB.extra);
                     File logFile = new File(dateLogDir, "CANON_" + cd.id + ".txt");
-                    runAndAuditDuel(catalog, ruleSet, date, a, b, masterRng.nextLong(), logFile);
+                    runAndAuditDuel(catalog, ruleSet, date, a, b, masterRng.nextLong(), logFile, true);
                     canonCount++;
                     totalDuels++;
                 }
             }
 
-            System.out.printf("Date %s | Rule: %-12s | Decks: %2d | RR Duels: %3d | Canon: %d%n",
+            System.out.printf("Date %s | Rule: %-12s | Decks: %2d | RR Duels: %4d | Canon: %d%n",
                     date, ruleSet.id, decks.size(), dateDuels, canonCount);
             if (nDecks >= 2 && dateDuels > 0) {
                 cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.computeBradleyTerryElo(field);
@@ -251,7 +263,33 @@ public class RpgRoundRobinAudit {
                             p.tierLabel != null ? p.tierLabel : "?", p.id.replace("ai_", ""), p.eloRating, wr));
                 }
                 System.out.println(sb);
+
+                if (calibrateMode) {
+                    if (calIdx++ > 0) calJson.append(",\n");
+                    calJson.append(String.format(Locale.US,
+                            "  {\"date\":\"%s\",\"participants\":%d,\"gamesPerPair\":%d,\"totalDuels\":%d,\"standings\":[\n",
+                            date, nDecks, gamesPerPair, dateDuels));
+                    for (int i = 0; i < ranked.size(); i++) {
+                        cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant p = ranked.get(i);
+                        double wr = p.gamesPlayed > 0 ? ((p.wins + 0.5 * p.draws) * 100.0 / p.gamesPlayed) : 0.0;
+                        calJson.append(String.format(Locale.US,
+                                "    {\"id\":\"%s\",\"elo\":%d,\"se\":%d,\"winRate\":%.1f,\"tier\":\"%s\",\"wins\":%d,\"losses\":%d,\"draws\":%d}%s\n",
+                                p.id, p.eloRating, p.eloStdError, wr,
+                                p.tierLabel != null ? p.tierLabel : "B",
+                                p.wins, p.losses, p.draws,
+                                (i + 1 < ranked.size()) ? "," : ""));
+                    }
+                    calJson.append("  ]}");
+                }
             }
+        }
+        if (calibrateMode) {
+            calJson.append("\n]\n");
+            File outJson = new File("/tmp/ocg_linux/era_calibration_results.json");
+            try (FileOutputStream fos = new FileOutputStream(outJson)) {
+                fos.write(calJson.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            System.out.println("Wrote empirical AI era calibration JSON to " + outJson.getPath());
         }
 
         long elapsed = System.currentTimeMillis() - t0;
@@ -276,8 +314,70 @@ public class RpgRoundRobinAudit {
         }
     }
 
+    private static List<String> discoverChangedMetaDates(RpgCatalog catalog, List<AiOpponent> allOpponents) {
+        TreeSet<String> candidates = new TreeSet<>(TimelineEngine.getTimelineEventDates(catalog, allOpponents));
+        // Also include the day immediately after any bounded ActiveWindow.endDate (e.g. post-Tokyo Dome 1999-08-27)
+        for (AiOpponent opp : allOpponents) {
+            if (opp.activeWindows == null) continue;
+            for (AiOpponent.ActiveWindow w : opp.activeWindows) {
+                if (w != null && w.endDate != null && !w.endDate.trim().isEmpty()) {
+                    try {
+                        String nextDay = java.time.LocalDate.parse(w.endDate.trim()).plusDays(1).toString();
+                        if (catalog.maxTimelineDate == null || nextDay.compareTo(catalog.maxTimelineDate) <= 0) {
+                            candidates.add(nextDay);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+        Set<String> errataMilestones = CardErrataEngine.getErrataMilestonesInRange(catalog);
+        List<String> changed = new ArrayList<>();
+        String prevSig = "";
+        for (String d : candidates) {
+            OcgRuleSet rule = TimelineEngine.getActiveRuleSet(catalog, d);
+            OcgBanlist ban = TimelineEngine.getActiveBanlist(catalog, d);
+            StringBuilder sig = new StringBuilder();
+            sig.append(rule != null ? rule.id : "").append('|');
+            sig.append(ban != null ? ban.id : "").append('|');
+            // Include active errata dates (e.g. 1999-12-20 Sangan/Witch errata)
+            int activeErrataCount = 0;
+            for (String ed : errataMilestones) {
+                if (ed.compareTo(d) <= 0) activeErrataCount++;
+            }
+            sig.append("ERR:").append(activeErrataCount).append('|');
+            for (AiOpponent opp : allOpponents) {
+                if (!opp.isActiveOn(d)) continue;
+                AiDeckGenerator.GeneratedAiDeck gen = AiDeckGenerator.generateDeck(
+                        catalog, opp, d, new Random(42L + opp.id.hashCode()));
+                if (gen == null || gen.main == null) continue;
+                List<Integer> m = new ArrayList<>(gen.main);
+                Collections.sort(m);
+                List<Integer> ex = gen.extra != null ? new ArrayList<>(gen.extra) : Collections.emptyList();
+                Collections.sort(ex);
+                sig.append(opp.id).append(':').append(m.hashCode()).append('/').append(ex.hashCode()).append(';');
+            }
+            String curSig = sig.toString();
+            if (!curSig.equals(prevSig)) {
+                changed.add(d);
+                prevSig = curSig;
+            }
+        }
+        return changed;
+    }
+
+    private static int countTotalAnomalies() {
+        int sum = 0;
+        for (List<Anomaly> list : ANOMALIES.values()) {
+            sum += list.size();
+        }
+        return sum;
+    }
+
     private static int runAndAuditDuel(RpgCatalog catalog, OcgRuleSet ruleSet, String date,
-                                       DeckEntry p0Deck, DeckEntry p1Deck, long seedVal, File logFile) throws Exception {
+                                       DeckEntry p0Deck, DeckEntry p1Deck, long seedVal, File logFile,
+                                       boolean writeLog) throws Exception {
+        int anomalyBefore = countTotalAnomalies();
         Random rng = new Random(seedVal);
         int startLp = ruleSet != null ? ruleSet.startLp : 8000;
         int startHand = ruleSet != null ? ruleSet.startHand : 5;
@@ -497,8 +597,10 @@ public class RpgRoundRobinAudit {
             if (ruleSet != null && ruleSet.deckOutCompareLp && winReason == 2 && states[0].lp[0] != states[1].lp[0]) {
                 winnerProto = states[0].lp[0] > states[1].lp[0] ? 0 : 1;
             }
-            try (FileOutputStream fos = new FileOutputStream(logFile)) {
-                fos.write(log.toString().getBytes(StandardCharsets.UTF_8));
+            if (writeLog || countTotalAnomalies() > anomalyBefore) {
+                try (FileOutputStream fos = new FileOutputStream(logFile)) {
+                    fos.write(log.toString().getBytes(StandardCharsets.UTF_8));
+                }
             }
             return winnerProto;
         } finally {
