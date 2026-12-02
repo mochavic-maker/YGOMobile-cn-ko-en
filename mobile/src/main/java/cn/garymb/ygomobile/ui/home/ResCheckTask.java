@@ -624,10 +624,27 @@ public class ResCheckTask extends AsyncTask<Void, Integer, Integer> {
         mScriptUnit = -1;
         mCdbUnit = -1;
         addUnit(R.string.images, W_PICS, (unit) -> {
-            //复制卡图压缩包：只在内容真变化时重写，避免升级白拷数百 MB 并扰动卡图时间戳
-            if (IOUtils.hasAssets(mContext, getDatapath(Constants.CORE_PICS_ZIP))) {
-                IOUtils.copyFileFromAssetsIfChanged(mContext, getDatapath(Constants.CORE_PICS_ZIP),
-                        new File(resPath), needsUpdate, progressRange(unit, 0, 1));
+            //复制卡图压缩包：只在内容真变化时重写，避免升级白拷数百 MB 并扰动卡图时间戳；
+            //同 versionCode 覆盖安装补打新卡图时，通过 O(1) 长度探测自动触发刷新
+            String picsAsset = getDatapath(Constants.CORE_PICS_ZIP);
+            if (IOUtils.hasAssets(mContext, picsAsset)) {
+                boolean picsNeedsUpdate = needsUpdate;
+                if (!picsNeedsUpdate) {
+                    File localPics = new File(resPath, Constants.CORE_PICS_ZIP);
+                    if (localPics.isFile()) {
+                        try (java.io.InputStream probe = mContext.getAssets().open(picsAsset)) {
+                            int assetLen = probe.available();
+                            if (assetLen > 0 && assetLen != localPics.length()) {
+                                Log.i(TAG, "检测到包内 pics.zip 长度变化(" + localPics.length()
+                                        + "->" + assetLen + ")，自动刷新本地卡图包");
+                                picsNeedsUpdate = true;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                IOUtils.copyFileFromAssetsIfChanged(mContext, picsAsset,
+                        new File(resPath), picsNeedsUpdate, progressRange(unit, 0, 1));
             }
         });
         mScriptUnit = addUnit(R.string.scripts, W_SCRIPT, (unit) -> {

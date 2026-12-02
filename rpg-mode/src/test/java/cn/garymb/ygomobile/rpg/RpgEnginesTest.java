@@ -1996,4 +1996,60 @@ public class RpgEnginesTest {
                 all.get(all.size() - 1), 5);
         assertEquals(5, top5.size());
     }
+
+    @Test
+    public void allCatalogAndCanonCardsHaveOfflineArtworkInPicsZip() throws Exception {
+        File picsZip = new File("../mobile/assets/data/pics.zip");
+        if (!picsZip.isFile()) {
+            picsZip = new File("mobile/assets/data/pics.zip");
+        }
+        assertTrue("Expected mobile/assets/data/pics.zip to exist", picsZip.isFile());
+
+        java.util.Set<Integer> bundled = new java.util.HashSet<>();
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(picsZip)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zf.entries();
+            while (entries.hasMoreElements()) {
+                String name = entries.nextElement().getName();
+                int slash = name.lastIndexOf('/');
+                String base = slash >= 0 ? name.substring(slash + 1) : name;
+                int dot = base.lastIndexOf('.');
+                if (dot > 0) base = base.substring(0, dot);
+                try {
+                    bundled.add(Integer.parseInt(base));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+
+        java.util.Set<Integer> required = new java.util.TreeSet<>();
+        for (OcgPack pack : catalog.packs) {
+            if (pack.cards == null) continue;
+            for (RpgCard c : pack.cards) required.add(c.id);
+        }
+        for (OcgEvent ev : catalog.events) {
+            if (ev.rewardCards == null) continue;
+            for (RpgCard c : ev.rewardCards) required.add(c.id);
+        }
+        for (RpgCard c : catalog.canonCardCatalog) {
+            required.add(c.id);
+        }
+        for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : catalog.canonDuels) {
+            for (int id : duel.coreCardIds) required.add(id);
+            for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel.DuelSide side
+                    : new cn.garymb.ygomobile.rpg.model.OcgCanonDuel.DuelSide[]{duel.sideA, duel.sideB}) {
+                for (int id : side.canonCardIds) required.add(id);
+                for (int id : side.canonExtraIds) required.add(id);
+                for (int id : side.lotdEraPaddingIds) required.add(id);
+            }
+        }
+
+        List<Integer> missing = new ArrayList<>();
+        for (int id : required) {
+            if (!bundled.contains(id)) {
+                missing.add(id);
+            }
+        }
+        assertTrue("All RPG catalog & Canon Duel cards must be bundled in mobile/assets/data/pics.zip, missing: "
+                + missing, missing.isEmpty());
+    }
 }
