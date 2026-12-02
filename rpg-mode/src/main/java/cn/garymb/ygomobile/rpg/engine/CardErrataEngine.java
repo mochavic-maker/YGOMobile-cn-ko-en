@@ -110,9 +110,9 @@ public final class CardErrataEngine {
         TreeSet<String> dates = new TreeSet<>();
         if (catalog == null || catalog.errataRecords == null) return dates;
         String minD = catalog.minTimelineDate != null ? catalog.minTimelineDate : "1999-02-04";
-        String maxD = catalog.maxTimelineDate != null ? catalog.maxTimelineDate : "1999-12-31";
+        String maxD = catalog.maxTimelineDate != null ? catalog.maxTimelineDate : "2000-12-31";
         for (OcgCardErrata rec : catalog.errataRecords) {
-            if (!rec.in1999Catalog || rec.revisions == null) continue;
+            if ((!rec.in1999Catalog && catalog.findCard(rec.cardId) == null) || rec.revisions == null) continue;
             for (OcgCardErrata.Revision rev : rec.revisions) {
                 if (rev.versionIndex >= 2 && rev.effectiveDate != null
                         && rev.effectiveDate.compareTo(minD) >= 0

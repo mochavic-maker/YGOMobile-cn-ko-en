@@ -8,7 +8,7 @@ import java.util.Map;
 
 /**
  * Empirical OCG 1999 AI bounty calibrator derived from real native {@code ocgcore} full round-robin
- * Bradley-Terry Elo benchmarks across all 23 distinct 1999 meta-change milestones (15,552 real duels,
+ * Bradley-Terry Elo benchmarks across all 44 distinct meta-change milestones (19,984 real duels,
  * balanced first/second games per pairing with exact 1999 OCG rules & pre-errata Lua scripts).
  *
  * <p>Guarantees that within every single timeline era, an AI opponent's win/draw/loss token bounty
@@ -120,272 +120,645 @@ public final class EraBountyCalibrator {
     private static List<EraSnapshot> buildSnapshots() {
         List<EraSnapshot> list = new ArrayList<>();
 
-        // 1999-02-04: Vol.1 Official Rule (N=4, 24 gpp, 144 games)
+        // 1999-02-04: Empirical calibration (N=4, 8 gpp, 48 games)
         list.add(new EraSnapshot("1999-02-04", 120, 220, era(
-                "ai_burn_mage", 1826, 83.3,
-                "ai_vol1_yugi", 1813, 81.9,
-                "ai_street_novice", 1227, 22.2,
-                "ai_shop_regular", 1134, 12.5
+                "ai_vol1_yugi", 1781, 83.3,
+                "ai_burn_mage", 1781, 83.3,
+                "ai_street_novice", 1294, 25.0,
+                "ai_shop_regular", 1144, 8.3
         )));
 
-        // 1999-02-21: VJump / Early Promo Fill Update (N=4, 24 gpp, 144 games)
+        // 1999-02-21: Empirical calibration (N=4, 8 gpp, 48 games)
         list.add(new EraSnapshot("1999-02-21", 120, 220, era(
-                "ai_burn_mage", 1885, 86.1,
-                "ai_vol1_yugi", 1831, 80.6,
-                "ai_street_novice", 1142, 16.7,
-                "ai_shop_regular", 1142, 16.7
+                "ai_burn_mage", 1911, 95.8,
+                "ai_vol1_yugi", 1668, 70.8,
+                "ai_street_novice", 1210, 16.7,
+                "ai_shop_regular", 1210, 16.7
         )));
 
-        // 1999-03-01: Booster 1 + Joey debut (N=5, 24 gpp, 240 games)
+        // 1999-03-01: Empirical calibration (N=5, 8 gpp, 80 games)
         list.add(new EraSnapshot("1999-03-01", 120, 225, era(
-                "ai_burn_mage", 1826, 87.5,
-                "ai_vol1_yugi", 1698, 74.0,
-                "ai_weekend_challenger", 1517, 52.1,
-                "ai_shop_regular", 1254, 20.8,
-                "ai_street_novice", 1205, 15.6
+                "ai_burn_mage", 1796, 84.4,
+                "ai_weekend_challenger", 1691, 71.9,
+                "ai_vol1_yugi", 1642, 65.6,
+                "ai_street_novice", 1235, 18.8,
+                "ai_shop_regular", 1136, 9.4
         )));
 
-        // 1999-03-06: Toei Movie Promo Fill Update (N=5, 24 gpp, 240 games)
+        // 1999-03-06: Empirical calibration (N=5, 8 gpp, 80 games)
         list.add(new EraSnapshot("1999-03-06", 120, 225, era(
-                "ai_burn_mage", 1798, 85.4,
-                "ai_vol1_yugi", 1737, 79.2,
-                "ai_street_novice", 1405, 38.5,
-                "ai_weekend_challenger", 1356, 32.3,
-                "ai_shop_regular", 1205, 14.6
+                "ai_burn_mage", 1812, 90.6,
+                "ai_vol1_yugi", 1603, 65.6,
+                "ai_street_novice", 1433, 40.6,
+                "ai_weekend_challenger", 1433, 40.6,
+                "ai_shop_regular", 1219, 12.5
         )));
 
-        // 1999-03-18: Starter Box + Kaiba No-Tribute Blue-Eyes (N=6, 24 gpp, 360 games)
+        // 1999-03-18: Empirical calibration (N=6, 8 gpp, 120 games)
         list.add(new EraSnapshot("1999-03-18", 120, 240, era(
-                "ai_starter_kaiba", 1741, 78.3,
-                "ai_vol1_yugi", 1666, 69.2,
-                "ai_burn_mage", 1666, 69.2,
-                "ai_weekend_challenger", 1536, 52.5,
-                "ai_street_novice", 1248, 20.0,
-                "ai_shop_regular", 1143, 10.8
+                "ai_starter_kaiba", 1779, 80.0,
+                "ai_vol1_yugi", 1716, 72.5,
+                "ai_weekend_challenger", 1637, 62.5,
+                "ai_burn_mage", 1637, 62.5,
+                "ai_street_novice", 1202, 17.5,
+                "ai_shop_regular", 1029, 5.0
         )));
 
-        // 1999-03-27: Vol.2 Monster Reborn / Swords (N=6, 24 gpp, 360 games)
+        // 1999-03-27: Empirical calibration (N=6, 8 gpp, 120 games)
         list.add(new EraSnapshot("1999-03-27", 120, 245, era(
-                "ai_starter_kaiba", 1946, 84.2,
-                "ai_vol1_yugi", 1936, 83.3,
-                "ai_burn_mage", 1729, 63.3,
-                "ai_weekend_challenger", 1572, 49.2,
-                "ai_shop_regular", 995, 15.0,
-                "ai_street_novice", 821, 5.0
+                "ai_vol1_yugi", 1792, 82.5,
+                "ai_burn_mage", 1705, 72.5,
+                "ai_starter_kaiba", 1685, 70.0,
+                "ai_weekend_challenger", 1522, 50.0,
+                "ai_shop_regular", 1210, 17.5,
+                "ai_street_novice", 1086, 7.5
         )));
 
-        // 1999-05-05: Expert Rule (Tribute Summon; last active day of ai_shop_regular) (N=6, 24 gpp, 360 games)
+        // 1999-05-05: Empirical calibration (N=6, 8 gpp, 120 games)
         list.add(new EraSnapshot("1999-05-05", 120, 245, era(
-                "ai_vol1_yugi", 1850, 85.8,
-                "ai_weekend_challenger", 1707, 70.8,
-                "ai_starter_kaiba", 1671, 66.7,
-                "ai_burn_mage", 1526, 50.0,
-                "ai_shop_regular", 1214, 20.0,
-                "ai_street_novice", 1033, 6.7
+                "ai_weekend_challenger", 1779, 80.0,
+                "ai_vol1_yugi", 1736, 75.0,
+                "ai_starter_kaiba", 1674, 67.5,
+                "ai_burn_mage", 1573, 55.0,
+                "ai_shop_regular", 1169, 15.0,
+                "ai_street_novice", 1070, 7.5
         )));
 
-        // 1999-05-06: Post-retirement of ai_shop_regular (N=5) (N=5, 24 gpp, 240 games)
+        // 1999-05-06: Empirical calibration (N=5, 8 gpp, 80 games)
         list.add(new EraSnapshot("1999-05-06", 120, 245, era(
-                "ai_vol1_yugi", 1753, 81.3,
-                "ai_weekend_challenger", 1662, 69.8,
-                "ai_starter_kaiba", 1570, 57.3,
-                "ai_burn_mage", 1405, 35.4,
-                "ai_street_novice", 1109, 6.3
+                "ai_weekend_challenger", 1646, 68.8,
+                "ai_vol1_yugi", 1646, 68.8,
+                "ai_starter_kaiba", 1626, 65.6,
+                "ai_burn_mage", 1482, 43.8,
+                "ai_street_novice", 1100, 3.1
         )));
 
-        // 1999-05-25: Booster 2 + Equip Beat debut (N=6, 24 gpp, 360 games)
+        // 1999-05-25: Empirical calibration (N=6, 8 gpp, 120 games)
         list.add(new EraSnapshot("1999-05-25", 120, 255, era(
-                "ai_equip_beat", 1728, 81.7,
-                "ai_vol1_yugi", 1595, 64.2,
-                "ai_weekend_challenger", 1522, 53.3,
-                "ai_starter_kaiba", 1461, 44.2,
-                "ai_burn_mage", 1422, 38.3,
-                "ai_street_novice", 1272, 18.3
+                "ai_equip_beat", 1662, 75.0,
+                "ai_vol1_yugi", 1548, 57.5,
+                "ai_starter_kaiba", 1533, 55.0,
+                "ai_weekend_challenger", 1487, 47.5,
+                "ai_burn_mage", 1487, 47.5,
+                "ai_street_novice", 1283, 17.5
         )));
 
-        // 1999-05-27: Vol.3 + Flip Control debut (N=7, 24 gpp, 504 games)
+        // 1999-05-27: Empirical calibration (N=7, 8 gpp, 168 games)
         list.add(new EraSnapshot("1999-05-27", 120, 260, era(
-                "ai_vol1_yugi", 1652, 69.4,
-                "ai_starter_kaiba", 1603, 62.5,
-                "ai_weekend_challenger", 1588, 60.4,
-                "ai_flip_control", 1579, 59.0,
-                "ai_equip_beat", 1550, 54.9,
-                "ai_burn_mage", 1428, 37.5,
-                "ai_street_novice", 1100, 6.3
+                "ai_starter_kaiba", 1679, 75.0,
+                "ai_equip_beat", 1578, 60.4,
+                "ai_vol1_yugi", 1550, 56.3,
+                "ai_burn_mage", 1537, 54.2,
+                "ai_weekend_challenger", 1510, 50.0,
+                "ai_flip_control", 1482, 45.8,
+                "ai_street_novice", 1164, 8.3
         )));
 
-        // 1999-06-01: June Promo / Fill Pool Update (N=7, 24 gpp, 504 games)
+        // 1999-06-01: Empirical calibration (N=7, 8 gpp, 168 games)
         list.add(new EraSnapshot("1999-06-01", 120, 260, era(
-                "ai_vol1_yugi", 1679, 74.3,
-                "ai_starter_kaiba", 1589, 61.8,
-                "ai_equip_beat", 1589, 61.8,
-                "ai_flip_control", 1519, 51.4,
-                "ai_weekend_challenger", 1505, 49.3,
-                "ai_burn_mage", 1452, 41.7,
-                "ai_street_novice", 1167, 9.7
+                "ai_vol1_yugi", 1668, 68.8,
+                "ai_starter_kaiba", 1597, 58.3,
+                "ai_equip_beat", 1597, 58.3,
+                "ai_weekend_challenger", 1583, 56.3,
+                "ai_flip_control", 1583, 56.3,
+                "ai_burn_mage", 1555, 52.1,
+                "ai_street_novice", 914, 0.0
         )));
 
-        // 1999-07-05: Booster 3 + Street Novice 1600 Beat upgrade (N=7, 24 gpp, 504 games)
+        // 1999-07-05: Empirical calibration (N=7, 8 gpp, 168 games)
         list.add(new EraSnapshot("1999-07-05", 120, 260, era(
-                "ai_vol1_yugi", 1629, 68.8,
-                "ai_starter_kaiba", 1577, 61.1,
-                "ai_weekend_challenger", 1550, 56.9,
-                "ai_equip_beat", 1550, 56.9,
-                "ai_flip_control", 1514, 51.4,
-                "ai_burn_mage", 1436, 39.6,
-                "ai_street_novice", 1244, 15.3
+                "ai_vol1_yugi", 1608, 66.7,
+                "ai_starter_kaiba", 1594, 64.6,
+                "ai_equip_beat", 1554, 58.3,
+                "ai_flip_control", 1516, 52.1,
+                "ai_weekend_challenger", 1503, 50.0,
+                "ai_burn_mage", 1437, 39.6,
+                "ai_street_novice", 1288, 18.8
         )));
 
-        // 1999-07-08: DM2 + Crush Card Virus debut (pre-errata 3-turn draw check) (N=8, 24 gpp, 672 games)
+        // 1999-07-08: Empirical calibration (N=8, 8 gpp, 224 games)
         list.add(new EraSnapshot("1999-07-08", 120, 260, era(
-                "ai_vol1_yugi", 1671, 73.2,
-                "ai_flip_control", 1626, 67.3,
-                "ai_weekend_challenger", 1588, 61.9,
-                "ai_starter_kaiba", 1538, 54.8,
-                "ai_equip_beat", 1518, 51.8,
-                "ai_virus_control", 1452, 42.3,
-                "ai_burn_mage", 1410, 36.3,
-                "ai_street_novice", 1196, 12.5
+                "ai_vol1_yugi", 1693, 76.8,
+                "ai_flip_control", 1613, 66.1,
+                "ai_weekend_challenger", 1600, 64.3,
+                "ai_starter_kaiba", 1480, 46.4,
+                "ai_equip_beat", 1480, 46.4,
+                "ai_virus_control", 1480, 46.4,
+                "ai_burn_mage", 1444, 41.1,
+                "ai_street_novice", 1208, 12.5
         )));
 
-        // 1999-07-22: Vol.4 Summoned Skull / MoF / Mask of Darkness (N=8, 24 gpp, 672 games)
+        // 1999-07-22: Empirical calibration (N=8, 8 gpp, 224 games)
         list.add(new EraSnapshot("1999-07-22", 120, 270, era(
-                "ai_flip_control", 1694, 75.6,
-                "ai_vol1_yugi", 1647, 69.6,
-                "ai_weekend_challenger", 1594, 62.5,
-                "ai_starter_kaiba", 1536, 54.2,
-                "ai_virus_control", 1469, 44.6,
-                "ai_equip_beat", 1461, 43.5,
-                "ai_burn_mage", 1431, 39.3,
-                "ai_street_novice", 1168, 10.7
+                "ai_vol1_yugi", 1751, 82.1,
+                "ai_flip_control", 1645, 69.6,
+                "ai_weekend_challenger", 1605, 64.3,
+                "ai_starter_kaiba", 1516, 51.8,
+                "ai_virus_control", 1503, 50.0,
+                "ai_equip_beat", 1440, 41.1,
+                "ai_burn_mage", 1345, 28.6,
+                "ai_street_novice", 1194, 12.5
         )));
 
-        // 1999-08-26: Tokyo Dome 1st Banlist + 1-Day Tokyo Dome Finalist + PP1 Exodia (N=10, 24 gpp, 1080 games)
+        // 1999-08-26: Empirical calibration (N=10, 8 gpp, 360 games)
         list.add(new EraSnapshot("1999-08-26", 120, 285, era(
-                "ai_flip_control", 1660, 69.9,
-                "ai_exodia_master", 1632, 66.2,
-                "ai_tokyo_dome", 1622, 64.8,
-                "ai_equip_beat", 1579, 58.8,
-                "ai_vol1_yugi", 1540, 53.2,
-                "ai_weekend_challenger", 1507, 48.6,
-                "ai_starter_kaiba", 1507, 48.6,
-                "ai_virus_control", 1504, 48.1,
-                "ai_burn_mage", 1421, 37.0,
-                "ai_street_novice", 1029, 4.6
+                "ai_flip_control", 1674, 72.2,
+                "ai_equip_beat", 1603, 62.5,
+                "ai_exodia_master", 1593, 61.1,
+                "ai_starter_kaiba", 1574, 58.3,
+                "ai_tokyo_dome", 1564, 56.9,
+                "ai_virus_control", 1526, 51.4,
+                "ai_vol1_yugi", 1516, 50.0,
+                "ai_weekend_challenger", 1506, 48.6,
+                "ai_burn_mage", 1405, 34.7,
+                "ai_street_novice", 1040, 4.2
         )));
 
-        // 1999-08-27: Post-Tokyo Dome (ai_tokyo_dome retired after 08-26) (N=9, 24 gpp, 864 games)
+        // 1999-08-27: Empirical calibration (N=9, 8 gpp, 288 games)
         list.add(new EraSnapshot("1999-08-27", 120, 285, era(
-                "ai_flip_control", 1701, 75.0,
-                "ai_exodia_master", 1632, 66.1,
-                "ai_virus_control", 1565, 56.8,
-                "ai_starter_kaiba", 1546, 54.2,
-                "ai_weekend_challenger", 1536, 52.6,
-                "ai_equip_beat", 1536, 52.6,
-                "ai_vol1_yugi", 1514, 49.5,
-                "ai_burn_mage", 1434, 38.5,
-                "ai_street_novice", 1038, 4.7
+                "ai_exodia_master", 1703, 71.9,
+                "ai_flip_control", 1691, 70.3,
+                "ai_equip_beat", 1621, 60.9,
+                "ai_starter_kaiba", 1609, 59.4,
+                "ai_virus_control", 1609, 59.4,
+                "ai_vol1_yugi", 1564, 53.1,
+                "ai_weekend_challenger", 1518, 46.9,
+                "ai_burn_mage", 1361, 28.1,
+                "ai_street_novice", 824, 0.0
         )));
 
-        // 1999-09-23: Vol.5 Change of Heart / Three Gods (N=9, 24 gpp, 864 games)
+        // 1999-09-23: Empirical calibration (N=9, 8 gpp, 288 games)
         list.add(new EraSnapshot("1999-09-23", 120, 285, era(
-                "ai_flip_control", 1650, 69.8,
-                "ai_vol1_yugi", 1631, 67.2,
-                "ai_equip_beat", 1585, 60.9,
-                "ai_virus_control", 1574, 59.4,
-                "ai_starter_kaiba", 1559, 57.3,
-                "ai_weekend_challenger", 1534, 53.6,
-                "ai_exodia_master", 1449, 41.7,
-                "ai_burn_mage", 1352, 29.2,
-                "ai_street_novice", 1165, 10.9
+                "ai_vol1_yugi", 1697, 76.6,
+                "ai_equip_beat", 1624, 67.2,
+                "ai_starter_kaiba", 1579, 60.9,
+                "ai_virus_control", 1579, 60.9,
+                "ai_flip_control", 1568, 59.4,
+                "ai_weekend_challenger", 1449, 42.2,
+                "ai_exodia_master", 1416, 37.5,
+                "ai_burn_mage", 1357, 29.7,
+                "ai_street_novice", 1232, 15.6
         )));
 
-        // 1999-10-17: Booster 5 Morphing Jar / Needle Worm Mill (N=10, 24 gpp, 1080 games)
+        // 1999-10-17: Empirical calibration (N=10, 8 gpp, 360 games)
         list.add(new EraSnapshot("1999-10-17", 120, 290, era(
-                "ai_vol1_yugi", 1600, 62.5,
-                "ai_virus_control", 1590, 61.1,
-                "ai_starter_kaiba", 1574, 58.8,
-                "ai_flip_control", 1574, 58.8,
-                "ai_equip_beat", 1571, 58.3,
-                "ai_weekend_challenger", 1568, 57.9,
-                "ai_burn_mage", 1555, 56.0,
-                "ai_exodia_master", 1448, 40.7,
-                "ai_mill_morphing", 1440, 39.6,
-                "ai_street_novice", 1079, 6.3
+                "ai_vol1_yugi", 1599, 63.9,
+                "ai_weekend_challenger", 1580, 61.1,
+                "ai_equip_beat", 1580, 61.1,
+                "ai_virus_control", 1571, 59.7,
+                "ai_burn_mage", 1543, 55.6,
+                "ai_starter_kaiba", 1525, 52.8,
+                "ai_flip_control", 1525, 52.8,
+                "ai_mill_morphing", 1451, 41.7,
+                "ai_exodia_master", 1441, 40.3,
+                "ai_street_novice", 1184, 11.1
         )));
 
-        // 1999-11-18: Vol.6 Pre-Errata Sangan/Witch + Solemn Judgment + Cannon Soldier (N=10, 24 gpp, 1080 games)
+        // 1999-11-18: Empirical calibration (N=10, 8 gpp, 360 games)
         list.add(new EraSnapshot("1999-11-18", 120, 300, era(
-                "ai_exodia_master", 1626, 67.1,
-                "ai_burn_mage", 1613, 65.3,
-                "ai_flip_control", 1587, 61.6,
-                "ai_starter_kaiba", 1545, 55.6,
-                "ai_vol1_yugi", 1533, 53.7,
-                "ai_virus_control", 1520, 51.9,
-                "ai_weekend_challenger", 1492, 47.7,
-                "ai_equip_beat", 1473, 44.9,
-                "ai_mill_morphing", 1453, 42.1,
-                "ai_street_novice", 1159, 10.2
+                "ai_exodia_master", 1761, 81.9,
+                "ai_burn_mage", 1602, 62.5,
+                "ai_flip_control", 1573, 58.3,
+                "ai_vol1_yugi", 1563, 56.9,
+                "ai_starter_kaiba", 1553, 55.6,
+                "ai_virus_control", 1553, 55.6,
+                "ai_equip_beat", 1484, 45.8,
+                "ai_weekend_challenger", 1454, 41.7,
+                "ai_mill_morphing", 1423, 37.5,
+                "ai_street_novice", 1034, 4.2
         )));
 
-        // 1999-12-01: Booster 6 Penguin Soldier + Fusion/Cyber-Stein (N=11, 24 gpp, 1320 games)
+        // 1999-12-01: Empirical calibration (N=11, 8 gpp, 440 games)
         list.add(new EraSnapshot("1999-12-01", 120, 300, era(
-                "ai_burn_mage", 1650, 70.0,
-                "ai_exodia_master", 1650, 70.0,
-                "ai_virus_control", 1577, 60.0,
-                "ai_flip_control", 1553, 56.7,
-                "ai_starter_kaiba", 1539, 54.6,
-                "ai_equip_beat", 1527, 52.9,
-                "ai_vol1_yugi", 1493, 47.9,
-                "ai_weekend_challenger", 1487, 47.1,
-                "ai_mill_morphing", 1449, 41.7,
-                "ai_fusion_stein", 1434, 39.6,
-                "ai_street_novice", 1141, 9.6
-        )));
-
-        // 1999-12-09: PS Promo Metalmorph Equip Beat & Joey upgrade (N=11, 24 gpp, 1320 games)
-        list.add(new EraSnapshot("1999-12-09", 120, 300, era(
-                "ai_exodia_master", 1687, 74.6,
-                "ai_burn_mage", 1628, 67.1,
-                "ai_starter_kaiba", 1553, 56.7,
-                "ai_virus_control", 1539, 54.6,
-                "ai_flip_control", 1524, 52.5,
-                "ai_equip_beat", 1513, 50.8,
-                "ai_vol1_yugi", 1510, 50.4,
-                "ai_weekend_challenger", 1487, 47.1,
+                "ai_exodia_master", 1696, 76.3,
+                "ai_burn_mage", 1609, 65.0,
+                "ai_vol1_yugi", 1565, 58.8,
+                "ai_starter_kaiba", 1540, 55.0,
+                "ai_equip_beat", 1540, 55.0,
+                "ai_flip_control", 1514, 51.3,
+                "ai_fusion_stein", 1480, 46.3,
+                "ai_virus_control", 1472, 45.0,
                 "ai_mill_morphing", 1472, 45.0,
-                "ai_fusion_stein", 1452, 42.1,
-                "ai_street_novice", 1135, 9.2
+                "ai_weekend_challenger", 1454, 42.5,
+                "ai_street_novice", 1160, 10.0
         )));
 
-        // 1999-12-16: EX Starter Set (Yugi/Kaiba EX + Last Will + Anti-Exodia Morphing Jar) (N=11, 24 gpp, 1320 games)
+        // 1999-12-09: Empirical calibration (N=11, 8 gpp, 440 games)
+        list.add(new EraSnapshot("1999-12-09", 120, 300, era(
+                "ai_burn_mage", 1654, 70.0,
+                "ai_exodia_master", 1654, 70.0,
+                "ai_flip_control", 1573, 58.8,
+                "ai_starter_kaiba", 1564, 57.5,
+                "ai_vol1_yugi", 1556, 56.3,
+                "ai_virus_control", 1513, 50.0,
+                "ai_weekend_challenger", 1495, 47.5,
+                "ai_equip_beat", 1495, 47.5,
+                "ai_mill_morphing", 1495, 47.5,
+                "ai_fusion_stein", 1442, 40.0,
+                "ai_street_novice", 1058, 5.0
+        )));
+
+        // 1999-12-16: Empirical calibration (N=11, 8 gpp, 440 games)
         list.add(new EraSnapshot("1999-12-16", 120, 300, era(
-                "ai_burn_mage", 1667, 72.9,
-                "ai_exodia_master", 1616, 66.3,
-                "ai_flip_control", 1569, 59.6,
-                "ai_vol1_yugi", 1552, 57.1,
-                "ai_equip_beat", 1523, 52.9,
-                "ai_virus_control", 1489, 47.9,
-                "ai_fusion_stein", 1486, 47.5,
-                "ai_weekend_challenger", 1469, 45.0,
-                "ai_starter_kaiba", 1463, 44.2,
-                "ai_mill_morphing", 1449, 42.1,
-                "ai_street_novice", 1216, 14.6
+                "ai_burn_mage", 1614, 66.3,
+                "ai_flip_control", 1605, 65.0,
+                "ai_equip_beat", 1579, 61.3,
+                "ai_vol1_yugi", 1546, 56.3,
+                "ai_fusion_stein", 1546, 56.3,
+                "ai_exodia_master", 1512, 51.3,
+                "ai_mill_morphing", 1504, 50.0,
+                "ai_weekend_challenger", 1479, 46.3,
+                "ai_starter_kaiba", 1471, 45.0,
+                "ai_virus_control", 1428, 38.8,
+                "ai_street_novice", 1215, 13.8
         )));
 
-        // 1999-12-20: Sangan/Witch 1st Errata (field-to-GY only) (N=11, 24 gpp, 1320 games)
+        // 1999-12-20: Empirical calibration (N=11, 8 gpp, 440 games)
         list.add(new EraSnapshot("1999-12-20", 120, 300, era(
-                "ai_exodia_master", 1651, 71.3,
-                "ai_burn_mage", 1620, 67.1,
-                "ai_flip_control", 1555, 57.9,
-                "ai_vol1_yugi", 1524, 53.3,
-                "ai_equip_beat", 1508, 50.8,
-                "ai_fusion_stein", 1496, 49.2,
-                "ai_mill_morphing", 1494, 48.8,
-                "ai_starter_kaiba", 1474, 45.8,
-                "ai_virus_control", 1468, 45.0,
-                "ai_weekend_challenger", 1454, 42.9,
-                "ai_street_novice", 1256, 17.9
+                "ai_exodia_master", 1604, 65.0,
+                "ai_flip_control", 1570, 60.0,
+                "ai_vol1_yugi", 1562, 58.8,
+                "ai_starter_kaiba", 1562, 58.8,
+                "ai_equip_beat", 1562, 58.8,
+                "ai_burn_mage", 1537, 55.0,
+                "ai_weekend_challenger", 1520, 52.5,
+                "ai_fusion_stein", 1479, 46.3,
+                "ai_virus_control", 1445, 41.3,
+                "ai_mill_morphing", 1428, 38.8,
+                "ai_street_novice", 1230, 15.0
+        )));
+
+        // 2000-01-27: Empirical calibration (N=12, 8 gpp, 528 games)
+        list.add(new EraSnapshot("2000-01-27", 120, 300, era(
+                "ai_exodia_master", 1695, 76.1,
+                "ai_burn_mage", 1606, 64.8,
+                "ai_vol1_yugi", 1590, 62.5,
+                "ai_starter_kaiba", 1582, 61.4,
+                "ai_flip_control", 1558, 58.0,
+                "ai_bandit_keith", 1503, 50.0,
+                "ai_weekend_challenger", 1480, 46.6,
+                "ai_virus_control", 1480, 46.6,
+                "ai_mill_morphing", 1480, 46.6,
+                "ai_fusion_stein", 1424, 38.6,
+                "ai_equip_beat", 1399, 35.2,
+                "ai_street_novice", 1204, 13.6
+        )));
+
+        // 2000-03-01: Empirical calibration (N=12, 8 gpp, 528 games)
+        list.add(new EraSnapshot("2000-03-01", 120, 300, era(
+                "ai_exodia_master", 1838, 88.6,
+                "ai_burn_mage", 1608, 64.8,
+                "ai_flip_control", 1583, 61.4,
+                "ai_starter_kaiba", 1566, 59.1,
+                "ai_vol1_yugi", 1533, 54.5,
+                "ai_bandit_keith", 1533, 54.5,
+                "ai_weekend_challenger", 1468, 45.5,
+                "ai_equip_beat", 1435, 40.9,
+                "ai_virus_control", 1435, 40.9,
+                "ai_fusion_stein", 1435, 40.9,
+                "ai_mill_morphing", 1419, 38.6,
+                "ai_street_novice", 1146, 10.2
+        )));
+
+        // 2000-04-01: Empirical calibration (N=12, 8 gpp, 528 games)
+        list.add(new EraSnapshot("2000-04-01", 120, 300, era(
+                "ai_exodia_master", 1579, 61.4,
+                "ai_flip_control", 1571, 60.2,
+                "ai_starter_kaiba", 1556, 58.0,
+                "ai_weekend_challenger", 1548, 56.8,
+                "ai_mill_morphing", 1548, 56.8,
+                "ai_vol1_yugi", 1541, 55.7,
+                "ai_bandit_keith", 1541, 55.7,
+                "ai_virus_control", 1503, 50.0,
+                "ai_burn_mage", 1466, 44.3,
+                "ai_equip_beat", 1458, 43.2,
+                "ai_fusion_stein", 1450, 42.0,
+                "ai_street_novice", 1240, 15.9
+        )));
+
+        // 2000-04-20: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-04-20", 120, 300, era(
+                "ai_hand_control", 1634, 69.2,
+                "ai_starter_kaiba", 1592, 63.5,
+                "ai_flip_control", 1592, 63.5,
+                "ai_burn_mage", 1559, 58.7,
+                "ai_equip_beat", 1559, 58.7,
+                "ai_virus_control", 1520, 52.9,
+                "ai_vol1_yugi", 1514, 51.9,
+                "ai_bandit_keith", 1497, 49.5,
+                "ai_weekend_challenger", 1481, 47.1,
+                "ai_fusion_stein", 1468, 45.2,
+                "ai_pegasus", 1462, 44.2,
+                "ai_mill_morphing", 1419, 38.0,
+                "ai_exodia_master", 1381, 32.7,
+                "ai_street_novice", 1320, 25.0
+        )));
+
+        // 2000-05-15: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-05-15", 120, 300, era(
+                "ai_hand_control", 1657, 72.1,
+                "ai_flip_control", 1603, 64.9,
+                "ai_bandit_keith", 1553, 57.7,
+                "ai_equip_beat", 1527, 53.8,
+                "ai_pegasus", 1527, 53.8,
+                "ai_burn_mage", 1514, 51.9,
+                "ai_vol1_yugi", 1508, 51.0,
+                "ai_starter_kaiba", 1508, 51.0,
+                "ai_fusion_stein", 1508, 51.0,
+                "ai_virus_control", 1482, 47.1,
+                "ai_mill_morphing", 1479, 46.6,
+                "ai_weekend_challenger", 1436, 40.4,
+                "ai_exodia_master", 1423, 38.5,
+                "ai_street_novice", 1278, 20.2
+        )));
+
+        // 2000-05-18: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-05-18", 120, 300, era(
+                "ai_hand_control", 1655, 72.1,
+                "ai_bandit_keith", 1591, 63.5,
+                "ai_starter_kaiba", 1558, 58.7,
+                "ai_vol1_yugi", 1519, 52.9,
+                "ai_flip_control", 1519, 52.9,
+                "ai_weekend_challenger", 1507, 51.0,
+                "ai_pegasus", 1507, 51.0,
+                "ai_burn_mage", 1503, 50.5,
+                "ai_fusion_stein", 1494, 49.0,
+                "ai_virus_control", 1487, 48.1,
+                "ai_equip_beat", 1462, 44.2,
+                "ai_exodia_master", 1443, 41.3,
+                "ai_mill_morphing", 1426, 38.9,
+                "ai_street_novice", 1330, 26.0
+        )));
+
+        // 2000-05-21: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-05-21", 120, 300, era(
+                "ai_starter_kaiba", 1606, 65.4,
+                "ai_hand_control", 1606, 65.4,
+                "ai_flip_control", 1579, 61.5,
+                "ai_vol1_yugi", 1566, 59.6,
+                "ai_bandit_keith", 1559, 58.7,
+                "ai_burn_mage", 1539, 55.8,
+                "ai_equip_beat", 1533, 54.8,
+                "ai_weekend_challenger", 1494, 49.0,
+                "ai_pegasus", 1475, 46.2,
+                "ai_fusion_stein", 1456, 43.3,
+                "ai_virus_control", 1443, 41.3,
+                "ai_mill_morphing", 1436, 40.4,
+                "ai_exodia_master", 1388, 33.7,
+                "ai_street_novice", 1321, 25.0
+        )));
+
+        // 2000-07-13: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-07-13", 120, 300, era(
+                "ai_mill_morphing", 1743, 81.3,
+                "ai_hand_control", 1619, 66.8,
+                "ai_flip_control", 1567, 59.6,
+                "ai_vol1_yugi", 1553, 57.7,
+                "ai_burn_mage", 1553, 57.7,
+                "ai_starter_kaiba", 1533, 54.8,
+                "ai_equip_beat", 1513, 51.9,
+                "ai_weekend_challenger", 1480, 47.1,
+                "ai_exodia_master", 1467, 45.2,
+                "ai_bandit_keith", 1453, 43.3,
+                "ai_fusion_stein", 1440, 41.3,
+                "ai_pegasus", 1412, 37.5,
+                "ai_virus_control", 1405, 36.5,
+                "ai_street_novice", 1262, 19.2
+        )));
+
+        // 2000-07-15: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-07-15", 120, 300, era(
+                "ai_mill_morphing", 1649, 71.2,
+                "ai_equip_beat", 1606, 65.4,
+                "ai_exodia_master", 1559, 58.7,
+                "ai_flip_control", 1552, 57.7,
+                "ai_vol1_yugi", 1545, 56.7,
+                "ai_burn_mage", 1513, 51.9,
+                "ai_weekend_challenger", 1510, 51.4,
+                "ai_fusion_stein", 1491, 48.6,
+                "ai_hand_control", 1491, 48.6,
+                "ai_starter_kaiba", 1484, 47.6,
+                "ai_bandit_keith", 1475, 46.2,
+                "ai_virus_control", 1409, 36.5,
+                "ai_pegasus", 1388, 33.7,
+                "ai_street_novice", 1329, 26.0
+        )));
+
+        // 2000-08-15: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-08-15", 120, 300, era(
+                "ai_mill_morphing", 1788, 85.6,
+                "ai_vol1_yugi", 1616, 66.8,
+                "ai_flip_control", 1570, 60.6,
+                "ai_starter_kaiba", 1543, 56.7,
+                "ai_fusion_stein", 1530, 54.8,
+                "ai_equip_beat", 1510, 51.9,
+                "ai_hand_control", 1484, 48.1,
+                "ai_exodia_master", 1477, 47.1,
+                "ai_burn_mage", 1470, 46.2,
+                "ai_weekend_challenger", 1434, 40.9,
+                "ai_virus_control", 1417, 38.5,
+                "ai_bandit_keith", 1417, 38.5,
+                "ai_pegasus", 1386, 34.1,
+                "ai_street_novice", 1357, 30.3
+        )));
+
+        // 2000-08-20: Empirical calibration (N=15, 8 gpp, 840 games)
+        list.add(new EraSnapshot("2000-08-20", 120, 300, era(
+                "ai_mill_morphing", 1740, 80.8,
+                "ai_flip_control", 1641, 69.6,
+                "ai_vol1_yugi", 1581, 61.6,
+                "ai_weekend_challenger", 1561, 58.9,
+                "ai_equip_beat", 1555, 58.0,
+                "ai_burn_mage", 1530, 54.5,
+                "ai_hand_control", 1530, 54.5,
+                "ai_starter_kaiba", 1511, 51.8,
+                "ai_bandit_keith", 1465, 45.1,
+                "ai_exodia_master", 1449, 42.9,
+                "ai_pegasus", 1430, 40.2,
+                "ai_fusion_stein", 1427, 39.7,
+                "ai_asia_champ_2000", 1395, 35.3,
+                "ai_virus_control", 1378, 33.0,
+                "ai_street_novice", 1306, 24.1
+        )));
+
+        // 2000-08-21: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-08-21", 120, 300, era(
+                "ai_mill_morphing", 1753, 82.2,
+                "ai_starter_kaiba", 1571, 60.1,
+                "ai_equip_beat", 1571, 60.1,
+                "ai_vol1_yugi", 1560, 58.7,
+                "ai_burn_mage", 1527, 53.8,
+                "ai_flip_control", 1527, 53.8,
+                "ai_exodia_master", 1527, 53.8,
+                "ai_fusion_stein", 1514, 51.9,
+                "ai_hand_control", 1494, 49.0,
+                "ai_bandit_keith", 1474, 46.2,
+                "ai_weekend_challenger", 1444, 41.8,
+                "ai_virus_control", 1440, 41.3,
+                "ai_pegasus", 1343, 28.4,
+                "ai_street_novice", 1257, 18.8
+        )));
+
+        // 2000-09-21: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-09-21", 120, 300, era(
+                "ai_mill_morphing", 1821, 88.0,
+                "ai_flip_control", 1598, 64.4,
+                "ai_equip_beat", 1556, 58.7,
+                "ai_starter_kaiba", 1543, 56.7,
+                "ai_exodia_master", 1510, 51.9,
+                "ai_hand_control", 1510, 51.9,
+                "ai_weekend_challenger", 1496, 50.0,
+                "ai_vol1_yugi", 1496, 50.0,
+                "ai_burn_mage", 1483, 48.1,
+                "ai_bandit_keith", 1463, 45.2,
+                "ai_virus_control", 1420, 38.9,
+                "ai_fusion_stein", 1413, 38.0,
+                "ai_pegasus", 1370, 32.2,
+                "ai_street_novice", 1321, 26.0
+        )));
+
+        // 2000-09-28: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-09-28", 120, 300, era(
+                "ai_mill_morphing", 1650, 71.2,
+                "ai_burn_mage", 1607, 65.4,
+                "ai_equip_beat", 1582, 62.0,
+                "ai_starter_kaiba", 1569, 60.1,
+                "ai_hand_control", 1566, 59.6,
+                "ai_weekend_challenger", 1530, 54.3,
+                "ai_fusion_stein", 1517, 52.4,
+                "ai_bandit_keith", 1507, 51.0,
+                "ai_pegasus", 1474, 46.2,
+                "ai_vol1_yugi", 1448, 42.3,
+                "ai_street_novice", 1432, 39.9,
+                "ai_exodia_master", 1411, 37.0,
+                "ai_flip_control", 1365, 30.8,
+                "ai_virus_control", 1343, 27.9
+        )));
+
+        // 2000-11-01: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-11-01", 120, 300, era(
+                "ai_mill_morphing", 1610, 65.9,
+                "ai_vol1_yugi", 1606, 65.4,
+                "ai_starter_kaiba", 1583, 62.0,
+                "ai_weekend_challenger", 1576, 61.1,
+                "ai_hand_control", 1563, 59.1,
+                "ai_fusion_stein", 1527, 53.8,
+                "ai_equip_beat", 1517, 52.4,
+                "ai_flip_control", 1495, 49.0,
+                "ai_bandit_keith", 1469, 45.2,
+                "ai_pegasus", 1466, 44.7,
+                "ai_burn_mage", 1449, 42.3,
+                "ai_exodia_master", 1436, 40.4,
+                "ai_street_novice", 1409, 36.5,
+                "ai_virus_control", 1296, 22.1
+        )));
+
+        // 2000-11-21: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-11-21", 120, 300, era(
+                "ai_mill_morphing", 1616, 66.8,
+                "ai_equip_beat", 1578, 61.5,
+                "ai_starter_kaiba", 1565, 59.6,
+                "ai_vol1_yugi", 1552, 57.7,
+                "ai_hand_control", 1536, 55.3,
+                "ai_weekend_challenger", 1533, 54.8,
+                "ai_bandit_keith", 1533, 54.8,
+                "ai_fusion_stein", 1507, 51.0,
+                "ai_flip_control", 1504, 50.5,
+                "ai_burn_mage", 1498, 49.5,
+                "ai_pegasus", 1443, 41.3,
+                "ai_exodia_master", 1410, 36.5,
+                "ai_virus_control", 1382, 32.7,
+                "ai_street_novice", 1345, 27.9
+        )));
+
+        // 2000-11-23: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-11-23", 120, 300, era(
+                "ai_equip_beat", 1603, 64.9,
+                "ai_mill_morphing", 1599, 64.4,
+                "ai_weekend_challenger", 1572, 60.6,
+                "ai_vol1_yugi", 1559, 58.7,
+                "ai_hand_control", 1556, 58.2,
+                "ai_bandit_keith", 1546, 56.7,
+                "ai_fusion_stein", 1533, 54.8,
+                "ai_starter_kaiba", 1527, 53.8,
+                "ai_burn_mage", 1514, 51.9,
+                "ai_flip_control", 1436, 40.4,
+                "ai_pegasus", 1423, 38.5,
+                "ai_exodia_master", 1416, 37.5,
+                "ai_virus_control", 1381, 32.7,
+                "ai_street_novice", 1337, 26.9
+        )));
+
+        // 2000-12-07: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-12-07", 120, 300, era(
+                "ai_starter_kaiba", 1623, 67.8,
+                "ai_mill_morphing", 1572, 60.6,
+                "ai_virus_control", 1559, 58.7,
+                "ai_hand_control", 1559, 58.7,
+                "ai_equip_beat", 1555, 58.2,
+                "ai_weekend_challenger", 1546, 56.7,
+                "ai_fusion_stein", 1526, 53.8,
+                "ai_vol1_yugi", 1514, 51.9,
+                "ai_burn_mage", 1501, 50.0,
+                "ai_flip_control", 1466, 44.7,
+                "ai_bandit_keith", 1466, 44.7,
+                "ai_exodia_master", 1389, 33.7,
+                "ai_pegasus", 1389, 33.7,
+                "ai_street_novice", 1337, 26.9
+        )));
+
+        // 2000-12-14: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-12-14", 120, 300, era(
+                "ai_weekend_challenger", 1606, 65.4,
+                "ai_equip_beat", 1603, 64.9,
+                "ai_hand_control", 1599, 64.4,
+                "ai_burn_mage", 1592, 63.5,
+                "ai_virus_control", 1549, 57.2,
+                "ai_mill_morphing", 1536, 55.3,
+                "ai_starter_kaiba", 1533, 54.8,
+                "ai_vol1_yugi", 1488, 48.1,
+                "ai_exodia_master", 1475, 46.2,
+                "ai_bandit_keith", 1452, 42.8,
+                "ai_flip_control", 1435, 40.4,
+                "ai_street_novice", 1422, 38.5,
+                "ai_fusion_stein", 1362, 30.3,
+                "ai_pegasus", 1347, 28.4
+        )));
+
+        // 2000-12-21: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-12-21", 120, 300, era(
+                "ai_burn_mage", 1608, 65.4,
+                "ai_hand_control", 1608, 65.4,
+                "ai_starter_kaiba", 1601, 64.4,
+                "ai_vol1_yugi", 1580, 61.5,
+                "ai_equip_beat", 1560, 58.7,
+                "ai_weekend_challenger", 1554, 57.7,
+                "ai_mill_morphing", 1540, 55.8,
+                "ai_virus_control", 1537, 55.3,
+                "ai_fusion_stein", 1462, 44.2,
+                "ai_bandit_keith", 1439, 40.9,
+                "ai_flip_control", 1428, 39.4,
+                "ai_street_novice", 1397, 35.1,
+                "ai_exodia_master", 1380, 32.7,
+                "ai_pegasus", 1306, 23.6
+        )));
+
+        // 2000-12-23: Empirical calibration (N=14, 8 gpp, 728 games)
+        list.add(new EraSnapshot("2000-12-23", 120, 300, era(
+                "ai_burn_mage", 1644, 70.2,
+                "ai_equip_beat", 1629, 68.3,
+                "ai_weekend_challenger", 1587, 62.5,
+                "ai_hand_control", 1583, 62.0,
+                "ai_mill_morphing", 1580, 61.5,
+                "ai_starter_kaiba", 1566, 59.6,
+                "ai_virus_control", 1533, 54.8,
+                "ai_exodia_master", 1480, 47.1,
+                "ai_bandit_keith", 1437, 40.9,
+                "ai_flip_control", 1427, 39.4,
+                "ai_fusion_stein", 1407, 36.5,
+                "ai_street_novice", 1393, 34.6,
+                "ai_vol1_yugi", 1385, 33.7,
+                "ai_pegasus", 1349, 28.8
         )));
 
         return Collections.unmodifiableList(list);
@@ -411,7 +784,7 @@ public final class EraBountyCalibrator {
                 : null;
     }
 
-    /** Returns all 23 calibrated milestone dates in chronological order. */
+    /** Returns all 44 calibrated milestone dates in chronological order. */
     public static List<String> getCalibratedMilestoneDates() {
         List<String> dates = new ArrayList<>(SNAPSHOTS.size());
         for (EraSnapshot snap : SNAPSHOTS) {

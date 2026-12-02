@@ -87,7 +87,7 @@ public final class RpgTimelineDigestDialog {
         if (digest.getTotalChangeCount() == 0) {
             LinearLayout emptyBox = makeSectionCard(activity, "#334155");
             emptyBox.addView(makeBodyText(activity,
-                    "提示：点击顶部时间轴快捷日期（如 1999-02-04、1999-03-18、1999-05-05、1999-08-26、1999-12-16、1999-12-20 等）可直达各个历史节点。",
+                    "提示：点击顶部时间轴快捷日期（如 1999-05-05、1999-08-26、2000-04-20、2000-07-13、2000-09-28、2000-12-14 等）可直达各个历史节点。",
                     "#CBD5E1"));
             content.addView(emptyBox);
         }

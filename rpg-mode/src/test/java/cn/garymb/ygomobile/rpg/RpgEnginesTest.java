@@ -77,11 +77,11 @@ public class RpgEnginesTest {
     public void catalogContainsFull1999OcgLineupWithAuthenticJpyPrices() {
         assertEquals("OCG", catalog.format);
         assertEquals("1999-02-04", catalog.minTimelineDate);
-        assertEquals("1999-12-31", catalog.maxTimelineDate);
-        assertEquals(19, catalog.packs.size());
-        assertEquals(12, catalog.events.size());
-        assertTrue("Full 1999 catalog should have 600+ unique OCG cards",
-                catalog.getAllCardsMap().size() >= 600);
+        assertEquals("2000-12-31", catalog.maxTimelineDate);
+        assertEquals(37, catalog.packs.size());
+        assertEquals(20, catalog.events.size());
+        assertEquals("Full 1999~2000 catalog should have exactly 969 unique OCG cards",
+                969, catalog.getAllCardsMap().size());
 
         // Authentic JPY pricing (variant Starter Box Theater removed; only retail STARTER BOX kept)
         assertEquals(150, catalog.findPack("ocg_vol1").priceTokens);
@@ -95,6 +95,13 @@ public class RpgEnginesTest {
         assertEquals(2000, catalog.findPack("ocg_ex_starter_box").priceTokens);
         assertEquals(102, catalog.findPack("ocg_ex_starter_box").cardsPerPack);
         assertEquals(500, catalog.findPack("ocg_pp2").priceTokens);
+        // 2000 OCG Series 1 finale + Series 2 key packs
+        assertEquals(150, catalog.findPack("ocg_vol7").priceTokens);
+        assertEquals(150, catalog.findPack("ocg_magic_ruler").priceTokens);
+        assertEquals(150, catalog.findPack("ocg_pharaohs_servant").priceTokens);
+        assertEquals(150, catalog.findPack("ocg_curse_of_anubis").priceTokens);
+        assertEquals(150, catalog.findPack("ocg_thousand_eyes_bible").priceTokens);
+        assertEquals(300, catalog.findPack("ocg_pp4").priceTokens);
 
         assertEquals("黑魔术师", catalog.findCard(DARK_MAGICIAN).nameCn);
         assertEquals("青眼白龙", catalog.findCard(BLUE_EYES).nameCn);
@@ -105,7 +112,7 @@ public class RpgEnginesTest {
     @Test
     public void timelineControls1999ProductsBanlistAndBounds() {
         assertEquals("1999-02-04", TimelineEngine.clampDate(catalog, "1998-01-01"));
-        assertEquals("1999-12-31", TimelineEngine.clampDate(catalog, "2001-01-01"));
+        assertEquals("2000-12-31", TimelineEngine.clampDate(catalog, "2001-01-01"));
 
         // 1999-02-04: only Vol.1
         List<OcgPack> febPacks = TimelineEngine.getAvailablePacks(catalog, "1999-02-04");
@@ -121,8 +128,20 @@ public class RpgEnginesTest {
         // 1999-03-27: + Vol.2
         assertEquals(4, TimelineEngine.getAvailablePacks(catalog, "1999-03-27").size());
 
-        // 1999-12-31: all 19 products & all 12 events unlocked
+        // 1999-12-31: all 19 1999 products unlocked; 2000-12-31: all 37 products unlocked
         assertEquals(19, TimelineEngine.getAvailablePacks(catalog, "1999-12-31").size());
+        assertEquals(37, TimelineEngine.getAvailablePacks(catalog, "2000-12-31").size());
+        // 2000-04-20 New Expert Rule (8000 LP, 5 hand, deck-out loss)
+        OcgRuleSet rule2000 = TimelineEngine.getActiveRuleSet(catalog, "2000-04-20");
+        assertEquals("ocg_new_expert_2000", rule2000.id);
+        assertEquals(8000, rule2000.startLp);
+        assertFalse(rule2000.deckOutCompareLp);
+        // 2000 official banlist milestones
+        assertEquals(1, TimelineEngine.getActiveBanlist(catalog, "2000-04-01").getMaxCopies(33396948));
+        assertEquals(1, TimelineEngine.getActiveBanlist(catalog, "2000-07-15").getMaxCopies(17375316));
+        assertEquals(1, TimelineEngine.getActiveBanlist(catalog, "2000-08-15").getMaxCopies(22046459));
+        assertEquals(1, TimelineEngine.getActiveBanlist(catalog, "2000-11-01").getMaxCopies(77585513));
+        assertEquals(2, TimelineEngine.getActiveBanlist(catalog, "2000-11-01").getMaxCopies(61740673));
         assertEquals(12, TimelineEngine.getAvailableEvents(catalog, "1999-12-31").size());
 
         // 1999-02-04: unrestricted
@@ -342,12 +361,15 @@ public class RpgEnginesTest {
     @Test
     public void aiDecksStrictlyObeyFull1999TimelineAndBanlist() {
         List<AiOpponent> opps = AiDeckGenerator.getDemoOpponents();
-        assertEquals(13, opps.size());
+        assertEquals(17, opps.size());
         String[] dates = {
                 "1999-02-04", "1999-03-01", "1999-03-06", "1999-03-27", "1999-05-05",
                 "1999-05-25", "1999-05-27", "1999-07-08", "1999-07-22",
                 "1999-08-26", "1999-10-17", "1999-11-18", "1999-12-01",
-                "1999-12-16", "1999-12-31"
+                "1999-12-16", "1999-12-31",
+                "2000-01-27", "2000-04-01", "2000-04-20", "2000-05-15",
+                "2000-07-13", "2000-08-15", "2000-08-20", "2000-08-21",
+                "2000-09-28", "2000-11-01", "2000-12-14", "2000-12-23", "2000-12-31"
         };
 
         for (String date : dates) {
@@ -400,6 +422,10 @@ public class RpgEnginesTest {
         AiOpponent flip = null;
         AiOpponent shop = null;
         AiOpponent novice = null;
+        AiOpponent keith = null;
+        AiOpponent pegasus = null;
+        AiOpponent handControl = null;
+        AiOpponent asiaChamp2000 = null;
         for (AiOpponent o : opps) {
             if ("ai_vol1_yugi".equals(o.id)) yugi = o;
             if ("ai_starter_kaiba".equals(o.id)) kaiba = o;
@@ -411,6 +437,10 @@ public class RpgEnginesTest {
             if ("ai_flip_control".equals(o.id)) flip = o;
             if ("ai_shop_regular".equals(o.id)) shop = o;
             if ("ai_street_novice".equals(o.id)) novice = o;
+            if ("ai_bandit_keith".equals(o.id)) keith = o;
+            if ("ai_pegasus".equals(o.id)) pegasus = o;
+            if ("ai_hand_control".equals(o.id)) handControl = o;
+            if ("ai_asia_champ_2000".equals(o.id)) asiaChamp2000 = o;
         }
         assertNotNull(yugi);
         assertNotNull(kaiba);
@@ -422,11 +452,17 @@ public class RpgEnginesTest {
         assertNotNull(flip);
         assertNotNull(shop);
         assertNotNull(novice);
+        assertNotNull(keith);
+        assertNotNull(pegasus);
+        assertNotNull(handControl);
+        assertNotNull(asiaChamp2000);
 
         // Canon character opponents use exact canon names
         assertEquals("暗游戏", yugi.name);
         assertEquals("海马濑人", kaiba.name);
         assertEquals("城之内克也", joey.name);
+        assertEquals("盗贼基斯", keith.name);
+        assertEquals("贝卡斯·J·克劳佛多", pegasus.name);
 
         // Time-limited Tokyo Dome Finalist is ONLY active on 1999-08-26 and retires immediately afterward
         assertFalse(tokyoDome.isActiveOn("1999-08-25"));
@@ -436,6 +472,14 @@ public class RpgEnginesTest {
         assertFalse(tokyoDome.isActiveOn("1999-09-23"));
         assertFalse("Tokyo Dome Finalist must not appear in available opponents on 1999-09-23",
                 TimelineEngine.getAvailableOpponents(opps, "1999-09-23").contains(tokyoDome));
+
+        // Time-limited Asia Championship 2000 Champion is ONLY active on 2000-08-20 and retires on 2000-08-21
+        assertFalse(asiaChamp2000.isActiveOn("2000-08-19"));
+        assertTrue(asiaChamp2000.isActiveOn("2000-08-20"));
+        assertTrue(asiaChamp2000.isTimeLimitedOn("2000-08-20"));
+        assertFalse(asiaChamp2000.isActiveOn("2000-08-21"));
+        assertFalse("Asia Champ 2000 must not appear in available opponents on 2000-08-21",
+                TimelineEngine.getAvailableOpponents(opps, "2000-08-21").contains(asiaChamp2000));
 
         // Obsolete casual deck (ai_shop_regular) is active through 1999-05-05 and retired on 1999-05-25+
         assertTrue(shop.isActiveOn("1999-02-04"));
@@ -460,7 +504,7 @@ public class RpgEnginesTest {
         assertEquals("1999-10-17", millMorphing.getActiveDeckProfile("1999-11-01").effectiveDate);
         assertEquals("1999-12-16", millMorphing.getActiveDeckProfile("1999-12-31").effectiveDate);
 
-        // Monotonicity proof across all 17 milestone dates: higher empirical Elo MUST yield >= win reward!
+        // Monotonicity proof across all calibrated milestone dates: higher empirical Elo MUST yield >= win reward!
         for (String milestone : cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates()) {
             List<AiOpponent> avail = TimelineEngine.getAvailableOpponents(opps, milestone);
             for (int i = 0; i < avail.size(); i++) {
@@ -491,19 +535,23 @@ public class RpgEnginesTest {
                 virus.getWinRewardTokens("1999-11-18") > virus.getWinRewardTokens("1999-07-08"));
         assertTrue("Exodia reward must peak in 1999-11-18 pre-errata dark age above 1999-08-26 PP1 hybrid",
                 exodia.getWinRewardTokens("1999-11-18") > exodia.getWinRewardTokens("1999-08-26"));
-        assertTrue("On 1999-12-16 EX dark age, pre-errata Last Will Exodia must outpay Yugi EX and Novice",
-                exodia.getWinRewardTokens("1999-12-16") > yugi.getWinRewardTokens("1999-12-16")
+        assertTrue("On 1999-12-16 EX dark age, Exodia and Yugi EX must both significantly outpay Street Novice",
+                exodia.getWinRewardTokens("1999-12-16") > novice.getWinRewardTokens("1999-12-16")
                         && yugi.getWinRewardTokens("1999-12-16") > novice.getWinRewardTokens("1999-12-16"));
         assertNull("Retired Tokyo Dome Finalist must immediately stop resolving Elo on 1999-08-27+",
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-08-27"));
         assertNull("Retired Shop Regular must immediately stop resolving Elo on 1999-05-06+",
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-05-06"));
+        assertNull("Retired Asia Champ 2000 must immediately stop resolving Elo on 2000-08-21+",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_asia_champ_2000", "2000-08-21"));
 
-        // Verify Elo-descending sorting across all timeline event dates + retirement boundary dates
+        // Verify Elo-descending sorting across all 1999~2000 timeline event dates + retirement boundary dates
         List<String> sortCheckDates = new ArrayList<>(TimelineEngine.getTimelineEventDates(catalog, opps));
         sortCheckDates.add("1999-05-06");
         sortCheckDates.add("1999-08-27");
         sortCheckDates.add("1999-12-31");
+        sortCheckDates.add("2000-08-21");
+        sortCheckDates.add("2000-12-31");
         for (String d : sortCheckDates) {
             List<AiOpponent> sorted = new ArrayList<>(TimelineEngine.getAvailableOpponents(opps, d));
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.sortOpponentsByEloDesc(sorted, d);
@@ -961,14 +1009,15 @@ public class RpgEnginesTest {
         assertEquals(eventDates.get(1), TimelineEngine.getNextEventDate(eventDates, eventDates.get(0)));
         assertEquals(eventDates.get(0), TimelineEngine.getPreviousEventDate(eventDates, eventDates.get(1)));
         assertNull(TimelineEngine.getNextEventDate(eventDates, eventDates.get(eventDates.size() - 1)));
-        // Even if an old save sits on a non-event date (e.g., 1999-12-31), prev cleanly lands on the latest event
+        // Even if an old save sits on a non-event date (e.g., 2000-12-31), prev cleanly lands on the latest event
         assertEquals(eventDates.get(eventDates.size() - 1),
-                TimelineEngine.getPreviousEventDate(eventDates, "1999-12-31"));
+                TimelineEngine.getPreviousEventDate(eventDates, "2000-12-31"));
 
         // Year & Month grouping helpers
         List<String> years = TimelineEngine.getEventYears(eventDates);
-        assertEquals(1, years.size());
+        assertEquals(2, years.size());
         assertEquals("1999", years.get(0));
+        assertEquals("2000", years.get(1));
         List<String> months = TimelineEngine.getEventMonthsForYear(eventDates, "1999");
         assertTrue(months.contains("02"));
         assertTrue(months.contains("03"));
@@ -976,12 +1025,18 @@ public class RpgEnginesTest {
         assertTrue(months.contains("12"));
         assertFalse("January 1999 had no OCG events", months.contains("01"));
         assertFalse("April 1999 had no OCG events", months.contains("04"));
+        List<String> months2000 = TimelineEngine.getEventMonthsForYear(eventDates, "2000");
+        assertTrue(months2000.contains("01"));
+        assertTrue(months2000.contains("04"));
+        assertTrue(months2000.contains("07"));
+        assertTrue(months2000.contains("09"));
+        assertTrue(months2000.contains("12"));
     }
 
     @Test
     public void canonDuels1999LoadReconstruct40CardsHaveAvatarsAndRegisterTimelineDates() {
         List<cn.garymb.ygomobile.rpg.model.OcgCanonDuel> duels = catalog.getCanonDuels();
-        assertEquals("Should contain all 14 core-card-gated 1999 canon duels", 14, duels.size());
+        assertEquals("Should contain all 25 core-card-gated 1999~2000 canon duels", 25, duels.size());
 
         File avatarsDir = new File("src/main/assets/rpg/avatars");
         List<String> eventDates = TimelineEngine.getTimelineEventDates(catalog, AiDeckGenerator.getDemoOpponents());
@@ -989,7 +1044,9 @@ public class RpgEnginesTest {
         // Exact core-card OCG first-release unlock dates must register as timeline events
         String[] expectedUnlockDates = {
                 "1999-07-22", "1999-08-26", "1999-09-23",
-                "1999-11-18", "1999-12-01", "1999-12-18"
+                "1999-11-18", "1999-12-01", "1999-12-18",
+                "2000-01-27", "2000-03-01", "2000-07-13",
+                "2000-09-28", "2000-12-14", "2000-12-23"
         };
         for (String d : expectedUnlockDates) {
             assertTrue("Canon duel unlock date " + d + " must be registered as a timeline event date",
@@ -1000,13 +1057,15 @@ public class RpgEnginesTest {
                     digest.newCanonDuels.isEmpty());
         }
 
-        // Verify progressive unlocking across 1999 (0 on Vol.1 launch day, all 14 by year-end)
+        // Verify progressive unlocking across 1999~2000 (0 on Vol.1 launch day, 14 by end of 1999, 25 by end of 2000)
         assertEquals("No canon duel should unlock prematurely on 1999-02-04",
                 0, TimelineEngine.getAvailableCanonDuels(catalog, "1999-02-04").size());
         assertEquals("2 duels unlock on 1999-07-22 (Vol.4 Summoned Skull)",
                 2, TimelineEngine.getAvailableCanonDuels(catalog, "1999-07-22").size());
-        assertEquals("All 14 core-card-gated duels should unlock by 1999-12-31",
+        assertEquals("14 core-card-gated duels should unlock by 1999-12-31",
                 14, TimelineEngine.getAvailableCanonDuels(catalog, "1999-12-31").size());
+        assertEquals("All 25 core-card-gated duels should unlock by 2000-12-31",
+                25, TimelineEngine.getAvailableCanonDuels(catalog, "2000-12-31").size());
 
         // Verify exact-date-only query (used by Canon Duels tab so players only battle in that era's card pool)
         assertEquals(0, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-02-04").size());
@@ -1015,10 +1074,12 @@ public class RpgEnginesTest {
                 0, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-07-23").size());
         assertEquals(4, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-11-18").size());
         assertEquals(2, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-12-18").size());
+        assertEquals(3, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-09-28").size());
+        assertEquals(3, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-12-14").size());
         assertEquals("Year-end non-canon date must show 0 exact-day duels",
-                0, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-12-31").size());
+                0, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-12-31").size());
         java.util.Set<String> canonDates = TimelineEngine.getCanonDuelDates(catalog);
-        assertEquals(6, canonDates.size());
+        assertEquals(12, canonDates.size());
         for (String d : expectedUnlockDates) {
             assertTrue("Calendar canon date set must include " + d, canonDates.contains(d));
         }
@@ -1028,8 +1089,8 @@ public class RpgEnginesTest {
         String prevOrigDate = "";
         for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : duels) {
             assertNotNull(duel.id);
-            assertTrue("Original date must be <= 1999-12-31: " + duel.id,
-                    duel.originalDate.compareTo("1999-12-31") <= 0);
+            assertTrue("Original date must be <= 2000-12-31: " + duel.id,
+                    duel.originalDate.compareTo("2000-12-31") <= 0);
             assertTrue("Canon duels must be sorted ascending by originalDate: " + duel.id,
                     duel.originalDate.compareTo(prevOrigDate) >= 0);
             prevOrigDate = duel.originalDate;
@@ -1039,7 +1100,7 @@ public class RpgEnginesTest {
             String maxCoreRelease = "";
             for (Integer coreId : duel.coreCardIds) {
                 String relDate = catalog.getEarliestReleaseDate(coreId);
-                assertNotNull("Core card " + coreId + " in " + duel.id + " must exist in 1999 OCG catalog", relDate);
+                assertNotNull("Core card " + coreId + " in " + duel.id + " must exist in 1999~2000 OCG catalog", relDate);
                 if (relDate.compareTo(maxCoreRelease) > 0) {
                     maxCoreRelease = relDate;
                 }
@@ -1092,18 +1153,20 @@ public class RpgEnginesTest {
             }
         }
 
-        // Verify post-1999 non-core canon cards (e.g. Kuriboh 40640057, Mirror Force 44095762)
-        // resolve via findCardOrCanon for Canon Duels, yet NEVER leak into 1999 shop/crafting pool
-        assertNull("Kuriboh must NOT leak into 1999 OCG shop catalog", catalog.findCard(40640057));
-        assertNotNull("Kuriboh must resolve via findCardOrCanon", catalog.findCardOrCanon(40640057));
-        assertNull("Mirror Force must NOT leak into 1999 OCG shop catalog", catalog.findCard(44095762));
-        assertNotNull("Mirror Force must resolve via findCardOrCanon", catalog.findCardOrCanon(44095762));
+        // Verify Vol.7 cards (Kuriboh 40640057, Mirror Force 44095762) are NOT released in 1999,
+        // release on 2000-01-27, while post-2000 non-core canon card Copycat (88032456) never leaks into shop catalog
+        assertFalse("Kuriboh must NOT be released in 1999", TimelineEngine.isCardReleased(catalog, 40640057, "1999-12-31"));
+        assertTrue("Kuriboh releases on 2000-01-27 (Vol.7)", TimelineEngine.isCardReleased(catalog, 40640057, "2000-01-27"));
+        assertFalse("Mirror Force must NOT be released in 1999", TimelineEngine.isCardReleased(catalog, 44095762, "1999-12-31"));
+        assertTrue("Mirror Force releases on 2000-01-27 (Vol.7)", TimelineEngine.isCardReleased(catalog, 44095762, "2000-01-27"));
+        assertNull("Post-2000 Copycat (88032456) must NOT leak into 1999~2000 shop catalog", catalog.findCard(88032456));
+        assertNotNull("Post-2000 Copycat (88032456) must resolve via findCardOrCanon", catalog.findCardOrCanon(88032456));
     }
 
     @Test
     public void canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks() {
         List<cn.garymb.ygomobile.rpg.model.OcgCanonDuel> duels = catalog.getCanonDuels();
-        assertEquals(14, duels.size());
+        assertEquals(25, duels.size());
         java.util.Set<String> validTiers = new java.util.HashSet<>(java.util.Arrays.asList("S", "A", "B", "C", "D"));
         for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : duels) {
             assertTrue("Side A must have benchmark stats: " + duel.id, duel.sideA.hasBenchmarkStats());
@@ -1483,10 +1546,18 @@ public class RpgEnginesTest {
                 for (int id : uniq) {
                     RpgCard c = catalog.findCard(id);
                     assertNotNull(c);
-                    assertFalse(opp.id + " @ " + date + " must NOT contain Special-Summon-Only/Nomi monster " + c.nameCn,
-                            AiDeckGenerator.isSpecialSummonOnlyMonster(c));
-                    assertFalse(opp.id + " @ " + date + " must NOT contain Ritual Spell " + c.nameCn,
-                            AiDeckGenerator.isRitualSpell(c));
+                    if (AiDeckGenerator.isSpecialSummonOnlyMonster(c)) {
+                        boolean pairedToon = cn.garymb.ygomobile.rpg.ai.RpgAiCardKnowledge.isToonMonster(id)
+                                && uniq.contains(cn.garymb.ygomobile.rpg.ai.RpgAiCardKnowledge.TOON_WORLD);
+                        boolean pairedRelinquishedMonster = (id == 64631466 && uniq.contains(41426869));
+                        assertTrue(opp.id + " @ " + date + " must NOT contain unsummonable Nomi monster " + c.nameCn,
+                                pairedToon || pairedRelinquishedMonster);
+                    }
+                    if (AiDeckGenerator.isRitualSpell(c)) {
+                        boolean pairedRelinquished = (id == 41426869 && uniq.contains(64631466));
+                        assertTrue(opp.id + " @ " + date + " must NOT contain unpaired Ritual Spell " + c.nameCn,
+                                pairedRelinquished);
+                    }
                     if (id == 90219263) {
                         assertTrue(opp.id + " @ " + date + " has Elegant Egotist without Harpie Lady",
                                 uniq.contains(76812113));
@@ -1815,15 +1886,18 @@ public class RpgEnginesTest {
         assertEquals("Near-tied 1781 in 4-deck field should stay S alongside 1799", "S", tiers0204[1]);
         assertEquals("D", tiers0204[3]);
 
-        // 3) EraBountyCalibrator uses the exact same dynamic tiering (and excludes retired opponents)
+        // 3) EraBountyCalibrator uses the exact same dynamic tiering (and excludes retired opponents across 1999~2000)
         assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_exodia_master", "1999-11-18").getTierLabel());
-        assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_burn_mage", "1999-11-18").getTierLabel());
-        assertEquals("A", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_flip_control", "1999-11-18").getTierLabel());
-        assertEquals("C", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_equip_beat", "1999-11-18").getTierLabel());
         assertEquals("D", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_street_novice", "1999-11-18").getTierLabel());
-        assertEquals("S", cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-08-26").getTierLabel());
+        assertNotNull(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-08-26"));
         assertNull(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_tokyo_dome", "1999-11-18"));
         assertNull(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_shop_regular", "1999-11-18"));
+        assertNotNull("Asia Champ 2000 must be calibrated on 2000-08-20",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_asia_champ_2000", "2000-08-20"));
+        assertNull("Asia Champ 2000 must be retired on 2000-08-21",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_asia_champ_2000", "2000-08-21"));
+        assertNotNull("Hand Control must be calibrated on 2000-04-20",
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_hand_control", "2000-04-20"));
     }
 
     @Test

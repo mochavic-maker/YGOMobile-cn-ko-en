@@ -304,6 +304,7 @@ public class RpgAiDuelState {
     public boolean lastWillActivatedThisTurn = false;
     public boolean changeOfHeartUsedThisTurn = false;
     public boolean wabokuActivatedThisTurn = false;
+    public boolean oppWabokuActivatedThisTurn = false;
     public int lastSummonedCodeThisTurn = 0;
     public int lastOppSummonedCode = 0;
     public int lastOppSummonedAtk = 0;
@@ -313,7 +314,7 @@ public class RpgAiDuelState {
     public RpgAiDuelState(RpgCatalog catalog, OcgRuleSet ruleSet, String currentTimelineDate) {
         this.catalog = catalog;
         this.ruleSet = ruleSet;
-        this.currentTimelineDate = currentTimelineDate != null ? currentTimelineDate : "1999-12-31";
+        this.currentTimelineDate = currentTimelineDate != null ? currentTimelineDate : "2000-12-31";
         int[] bench = computeEraBenchmarks(catalog, this.currentTimelineDate);
         this.eraTypicalLowerAtk = bench[0];
         this.eraTopLowerAtk = bench[1];
@@ -435,6 +436,7 @@ public class RpgAiDuelState {
         lastWillActivatedThisTurn = false;
         changeOfHeartUsedThisTurn = false;
         wabokuActivatedThisTurn = false;
+        oppWabokuActivatedThisTurn = false;
         lastSummonedCodeThisTurn = 0;
         lastOppSummonedCode = 0;
         lastOppSummonedAtk = 0;
@@ -1038,6 +1040,8 @@ public class RpgAiDuelState {
                 changeOfHeartUsedThisTurn = true;
             }
             if (code == RpgAiCardKnowledge.WABOKU) wabokuActivatedThisTurn = true;
+        } else {
+            if (code == RpgAiCardKnowledge.WABOKU) oppWabokuActivatedThisTurn = true;
         }
         CardSlot src = getCard(pcc, pcl, pcs);
         if (src != null && code != 0) {

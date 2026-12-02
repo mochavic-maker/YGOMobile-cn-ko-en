@@ -21,7 +21,7 @@ public final class RpgHistoricalLuaBuilder {
     public static String buildScript(OcgRuleSet rule, String timelineDate) {
         String date = (timelineDate != null && !timelineDate.trim().isEmpty())
                 ? timelineDate.trim()
-                : "1999-12-31";
+                : "2000-12-31";
         StringBuilder lua = new StringBuilder(2048);
         lua.append("-- Auto-generated OCG Timeline RPG rule & pre-errata override: ")
                 .append(rule != null ? rule.id : "default")
@@ -91,9 +91,21 @@ public final class RpgHistoricalLuaBuilder {
             boolean anyLocation = date.compareTo("1999-12-20") < 0;
             appendWitchPreErrata(lua, anyLocation);
         }
-        // 4) Catapult Turtle (95727991): 1999-07-08 original (no Once Per Turn) until 2014-03-21 errata
+        // 4) Catapult Turtle (95727991): 2000-01-27 original (no Once Per Turn) until 2014-03-21 errata
         if (date.compareTo("2014-03-21") < 0) {
             appendCatapultTurtlePreErrata(lua);
+        }
+        // 5) Sinister Serpent (8131171): 2000-07-13 DM3 original (unlimited Standby Phase return, no banish) until 2015-01-01
+        if (date.compareTo("2015-01-01") < 0) {
+            appendSinisterSerpentPreErrata(lua);
+        }
+        // 6) Imperial Order (61740673): 2000-09-28 CA original (optional 700 LP upkeep only in controller's Standby Phase) until 2017-01-01
+        if (date.compareTo("2017-01-01") < 0) {
+            appendImperialOrderPreErrata(lua);
+        }
+        // 7) Ring of Destruction (83555666): 2000-12-07 DM4 original (any turn, any face-up monster, simultaneous damage, no LP cap) until 2015-01-01
+        if (date.compareTo("2015-01-01") < 0) {
+            appendRingOfDestructionPreErrata(lua);
         }
     }
 
@@ -315,6 +327,143 @@ public final class RpgHistoricalLuaBuilder {
         lua.append("function c95727991.operation(e,tp,eg,ep,ev,re,r,rp)\n");
         lua.append("\tlocal p,d=Duel.GetChainInfo(0,CHAININFO_TARGET_PLAYER,CHAININFO_TARGET_PARAM)\n");
         lua.append("\tDuel.Damage(p,d,REASON_EFFECT)\n");
+        lua.append("end\n");
+    }
+
+    /**
+     * 2000-07-13 Pre-2015 Original Sinister Serpent (キラー・スネーク, 8131171):
+     * During your Standby Phase, if this card is in your GY, you can return it to your hand
+     * with NO once-per-turn lock and NO End Phase banish cost.
+     */
+    private static void appendSinisterSerpentPreErrata(StringBuilder lua) {
+        lua.append("\n-- Pre-2015 Original Sinister Serpent (8131171)\n");
+        lua.append("c8131171={}\n");
+        lua.append("c8131171.__index=c8131171\n");
+        lua.append("if Card then setmetatable(c8131171,Card) end\n");
+        lua.append("function c8131171.initial_effect(c)\n");
+        lua.append("\tlocal e1=Effect.CreateEffect(c)\n");
+        lua.append("\te1:SetDescription(aux.Stringid(8131171,0))\n");
+        lua.append("\te1:SetType(EFFECT_TYPE_TRIGGER_O+EFFECT_TYPE_FIELD)\n");
+        lua.append("\te1:SetCategory(CATEGORY_TOHAND)\n");
+        lua.append("\te1:SetCode(EVENT_PHASE+PHASE_STANDBY)\n");
+        lua.append("\te1:SetRange(LOCATION_GRAVE)\n");
+        lua.append("\te1:SetCountLimit(1)\n");
+        lua.append("\te1:SetCondition(c8131171.condition)\n");
+        lua.append("\te1:SetTarget(c8131171.target)\n");
+        lua.append("\te1:SetOperation(c8131171.operation)\n");
+        lua.append("\tc:RegisterEffect(e1)\n");
+        lua.append("end\n");
+        lua.append("function c8131171.condition(e,tp,eg,ep,ev,re,r,rp)\n");
+        lua.append("\treturn Duel.GetTurnPlayer()==tp\n");
+        lua.append("end\n");
+        lua.append("function c8131171.target(e,tp,eg,ep,ev,re,r,rp,chk)\n");
+        lua.append("\tif chk==0 then return e:GetHandler():IsAbleToHand() end\n");
+        lua.append("\tDuel.SetOperationInfo(0,CATEGORY_TOHAND,e:GetHandler(),1,0,0)\n");
+        lua.append("end\n");
+        lua.append("function c8131171.operation(e,tp,eg,ep,ev,re,r,rp)\n");
+        lua.append("\tif e:GetHandler():IsRelateToEffect(e) then\n");
+        lua.append("\t\tDuel.SendtoHand(e:GetHandler(),nil,REASON_EFFECT)\n");
+        lua.append("\tend\n");
+        lua.append("end\n");
+    }
+
+    /**
+     * 2000-09-28 Pre-2017 Original Imperial Order (王宮の勅命, 61740673):
+     * Negates all Spell effects on the field; during YOUR Standby Phase ONLY, you may pay 700 LP
+     * or choose to destroy this card (allowing controller to turn it off before playing own Spells).
+     */
+    private static void appendImperialOrderPreErrata(StringBuilder lua) {
+        lua.append("\n-- Pre-2017 Original Imperial Order (61740673)\n");
+        lua.append("c61740673={}\n");
+        lua.append("c61740673.__index=c61740673\n");
+        lua.append("if Card then setmetatable(c61740673,Card) end\n");
+        lua.append("function c61740673.initial_effect(c)\n");
+        lua.append("\tlocal e1=Effect.CreateEffect(c)\n");
+        lua.append("\te1:SetType(EFFECT_TYPE_ACTIVATE)\n");
+        lua.append("\te1:SetCode(EVENT_FREE_CHAIN)\n");
+        lua.append("\tc:RegisterEffect(e1)\n");
+        lua.append("\tlocal e2=Effect.CreateEffect(c)\n");
+        lua.append("\te2:SetType(EFFECT_TYPE_FIELD)\n");
+        lua.append("\te2:SetCode(EFFECT_DISABLE)\n");
+        lua.append("\te2:SetRange(LOCATION_SZONE)\n");
+        lua.append("\te2:SetTargetRange(LOCATION_SZONE,LOCATION_SZONE)\n");
+        lua.append("\te2:SetTarget(c61740673.distarget)\n");
+        lua.append("\tc:RegisterEffect(e2)\n");
+        lua.append("\tlocal e3=Effect.CreateEffect(c)\n");
+        lua.append("\te3:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)\n");
+        lua.append("\te3:SetCode(EVENT_CHAIN_SOLVING)\n");
+        lua.append("\te3:SetRange(LOCATION_SZONE)\n");
+        lua.append("\te3:SetOperation(c61740673.disoperation)\n");
+        lua.append("\tc:RegisterEffect(e3)\n");
+        lua.append("\tlocal e4=Effect.CreateEffect(c)\n");
+        lua.append("\te4:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)\n");
+        lua.append("\te4:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)\n");
+        lua.append("\te4:SetCode(EVENT_PHASE+PHASE_STANDBY)\n");
+        lua.append("\te4:SetRange(LOCATION_SZONE)\n");
+        lua.append("\te4:SetCountLimit(1)\n");
+        lua.append("\te4:SetCondition(c61740673.mtcon)\n");
+        lua.append("\te4:SetOperation(c61740673.mtop)\n");
+        lua.append("\tc:RegisterEffect(e4)\n");
+        lua.append("end\n");
+        lua.append("function c61740673.distarget(e,c)\n");
+        lua.append("\treturn c~=e:GetHandler() and c:IsType(TYPE_SPELL)\n");
+        lua.append("end\n");
+        lua.append("function c61740673.disoperation(e,tp,eg,ep,ev,re,r,rp)\n");
+        lua.append("\tlocal tl=Duel.GetChainInfo(ev,CHAININFO_TRIGGERING_LOCATION)\n");
+        lua.append("\tif bit.band(tl,LOCATION_SZONE)~=0 and re:IsActiveType(TYPE_SPELL) then\n");
+        lua.append("\t\tDuel.NegateEffect(ev)\n");
+        lua.append("\tend\n");
+        lua.append("end\n");
+        lua.append("function c61740673.mtcon(e,tp,eg,ep,ev,re,r,rp)\n");
+        lua.append("\treturn Duel.GetTurnPlayer()==tp\n");
+        lua.append("end\n");
+        lua.append("function c61740673.mtop(e,tp,eg,ep,ev,re,r,rp)\n");
+        lua.append("\tif Duel.CheckLPCost(tp,700) and Duel.SelectYesNo(tp,aux.Stringid(61740673,0)) then\n");
+        lua.append("\t\tDuel.PayLPCost(tp,700)\n");
+        lua.append("\telse\n");
+        lua.append("\t\tDuel.Destroy(e:GetHandler(),REASON_COST)\n");
+        lua.append("\tend\n");
+        lua.append("end\n");
+    }
+
+    /**
+     * 2000-12-07 Pre-2015 Original Ring of Destruction (破壊輪, 83555666):
+     * Activatable on either player's turn (no HOPT), targets ANY face-up monster on either side
+     * (no ATK <= LP limit), destroys it, and inflicts its ATK simultaneously to BOTH players.
+     */
+    private static void appendRingOfDestructionPreErrata(StringBuilder lua) {
+        lua.append("\n-- Pre-2015 Original Ring of Destruction (83555666)\n");
+        lua.append("c83555666={}\n");
+        lua.append("c83555666.__index=c83555666\n");
+        lua.append("if Card then setmetatable(c83555666,Card) end\n");
+        lua.append("function c83555666.initial_effect(c)\n");
+        lua.append("\tlocal e1=Effect.CreateEffect(c)\n");
+        lua.append("\te1:SetCategory(CATEGORY_DESTROY+CATEGORY_DAMAGE)\n");
+        lua.append("\te1:SetType(EFFECT_TYPE_ACTIVATE)\n");
+        lua.append("\te1:SetProperty(EFFECT_FLAG_CARD_TARGET)\n");
+        lua.append("\te1:SetCode(EVENT_FREE_CHAIN)\n");
+        lua.append("\te1:SetHintTiming(0,TIMINGS_CHECK_MONSTER+TIMING_END_PHASE)\n");
+        lua.append("\te1:SetTarget(c83555666.target)\n");
+        lua.append("\te1:SetOperation(c83555666.activate)\n");
+        lua.append("\tc:RegisterEffect(e1)\n");
+        lua.append("end\n");
+        lua.append("function c83555666.target(e,tp,eg,ep,ev,re,r,rp,chk,chkc)\n");
+        lua.append("\tif chkc then return chkc:IsLocation(LOCATION_MZONE) and chkc:IsFaceup() end\n");
+        lua.append("\tif chk==0 then return Duel.IsExistingTarget(Card.IsFaceup,tp,LOCATION_MZONE,LOCATION_MZONE,1,nil) end\n");
+        lua.append("\tDuel.Hint(HINT_SELECTMSG,tp,HINTMSG_DESTROY)\n");
+        lua.append("\tlocal g=Duel.SelectTarget(tp,Card.IsFaceup,tp,LOCATION_MZONE,LOCATION_MZONE,1,1,nil)\n");
+        lua.append("\tDuel.SetOperationInfo(0,CATEGORY_DESTROY,g,1,0,0)\n");
+        lua.append("\tDuel.SetOperationInfo(0,CATEGORY_DAMAGE,nil,0,PLAYER_ALL,0)\n");
+        lua.append("end\n");
+        lua.append("function c83555666.activate(e,tp,eg,ep,ev,re,r,rp)\n");
+        lua.append("\tlocal tc=Duel.GetFirstTarget()\n");
+        lua.append("\tif tc:IsRelateToEffect(e) and tc:IsFaceup() and Duel.Destroy(tc,REASON_EFFECT)~=0 then\n");
+        lua.append("\t\tlocal atk=tc:GetAttack()\n");
+        lua.append("\t\tif atk<0 then atk=0 end\n");
+        lua.append("\t\tDuel.Damage(tp,atk,REASON_EFFECT,true)\n");
+        lua.append("\t\tDuel.Damage(1-tp,atk,REASON_EFFECT,true)\n");
+        lua.append("\t\tDuel.RDComplete()\n");
+        lua.append("\tend\n");
         lua.append("end\n");
     }
 }

@@ -2565,6 +2565,82 @@ public class RpgAiStrategyTest {
                 6, strat5.chooseIdleCmd(swordsStolenPrompt));
     }
 
+    @Test
+    public void year2000PreErrataLuaAndAiDecisionsWorkProperly() {
+        // 1) Pre-errata Lua patches for Year 2000 staples (Sinister Serpent 8131171, Imperial Order 61740673, Ring of Destruction 83555666)
+        String lua2000 = cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder.buildScript(
+                catalog.rules.get(catalog.rules.size() - 1), "2000-12-31");
+        assertTrue("2000-12-31 Lua must patch pre-errata Sinister Serpent (8131171)", lua2000.contains("8131171"));
+        assertTrue("2000-12-31 Lua must patch pre-errata Imperial Order (61740673)", lua2000.contains("61740673"));
+        assertTrue("2000-12-31 Lua must patch pre-errata Ring of Destruction (83555666)", lua2000.contains("83555666"));
+
+        // 2) Megamorph (22046459) must NOT be equipped to own monster when AI LP > Opponent LP (would halve ATK!)
+        RpgAiDuelState s1 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        s1.myProtocolPlayer = 0;
+        s1.turnPlayer = 0;
+        s1.turnCount = 4;
+        s1.phase = RpgAiDuelState.PHASE_MAIN1;
+        s1.lp[0] = 8000;
+        s1.lp[1] = 4000;
+        placeMonster(s1, 0, 2, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        addHandCard(s1, RpgAiCardKnowledge.MEGAMORPH);
+        RpgAiStrategy strat1 = new RpgAiStrategy(s1, null, "HAND_CONTROL_GOODSTUFF");
+        RpgAiStrategy.IdleCmdPrompt megaPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        megaPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MEGAMORPH, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        megaPrompt.canBattle = true;
+        megaPrompt.canEnd = true;
+        assertEquals("When AI LP (8000) > Opp LP (4000), MUST NOT equip Megamorph to own monster (enter Battle = 6)!",
+                6, strat1.chooseIdleCmd(megaPrompt));
+
+        // When AI LP < Opp LP -> Megamorph DOUBLES ATK -> MUST activate Megamorph (5)!
+        s1.lp[0] = 3000;
+        s1.lp[1] = 8000;
+        assertEquals("When AI LP (3000) < Opp LP (8000), SHOULD activate Megamorph (5) to double ATK!",
+                5, strat1.chooseIdleCmd(megaPrompt));
+
+        // 3) Imperial Order (61740673) Standby Phase upkeep (chooseYesNo): pay 700 LP when healthy & no power spells in hand, drop when low LP
+        RpgAiDuelState s2 = new RpgAiDuelState(catalog, tributeRule, "2000-09-28");
+        s2.myProtocolPlayer = 0;
+        s2.turnPlayer = 0;
+        s2.phase = RpgAiDuelState.PHASE_STANDBY;
+        s2.lp[0] = 6000;
+        s2.szone[0][2] = new RpgAiDuelState.CardSlot();
+        s2.szone[0][2].code = RpgAiCardKnowledge.IMPERIAL_ORDER;
+        s2.szone[0][2].position = RpgAiDuelState.POS_FACEUP;
+        s2.szone[0][2].controller = 0;
+        RpgAiStrategy strat2 = new RpgAiStrategy(s2, null, "HAND_CONTROL_GOODSTUFF");
+        ByteBuffer ioBuf1 = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
+                .put((byte) 0).putInt(RpgAiCardKnowledge.IMPERIAL_ORDER << 4);
+        ioBuf1.flip();
+        assertEquals("Should pay 700 LP to maintain Imperial Order at 6000 LP with no power spells in hand",
+                1, strat2.chooseYesNo(ioBuf1));
+        s2.lp[0] = 1200;
+        ByteBuffer ioBuf2 = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
+                .put((byte) 0).putInt(RpgAiCardKnowledge.IMPERIAL_ORDER << 4);
+        ioBuf2.flip();
+        assertEquals("Should NOT pay 700 LP for Imperial Order when LP is critically low (1200)",
+                0, strat2.chooseYesNo(ioBuf2));
+
+        // 4) Sinister Serpent (8131171) must be strongly preferred as discard fodder for Graceful Charity
+        RpgAiDuelState s3 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        s3.myProtocolPlayer = 0;
+        s3.turnPlayer = 0;
+        s3.phase = RpgAiDuelState.PHASE_MAIN1;
+        s3.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        s3.lastSelectHint = 501; // HINTMSG_DISCARD
+        RpgAiStrategy strat3 = new RpgAiStrategy(s3, null, "HAND_CONTROL_GOODSTUFF");
+        ByteBuffer selBuf = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        selBuf.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        selBuf.putInt(RpgAiCardKnowledge.RAIGEKI).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) 0).put((byte) 0);
+        selBuf.putInt(RpgAiCardKnowledge.SINISTER_SERPENT).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) 1).put((byte) 0);
+        selBuf.putInt(69140098).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) 2).put((byte) 0);
+        selBuf.flip();
+        byte[] picked = strat3.chooseSelectCard(selBuf);
+        assertEquals("Must pick 1 discard card", 1, picked[0]);
+        assertEquals("Sinister Serpent (idx 1) must be chosen first as discard fodder!", 1, picked[1]);
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

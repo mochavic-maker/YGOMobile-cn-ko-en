@@ -1,6 +1,6 @@
 {
-  "version": "1999-canon-core-gated-full-cards-v3",
-  "maxOriginalDate": "1999-12-31",
+  "version": "2000-canon-core-gated-full-cards-v4",
+  "maxOriginalDate": "2000-12-31",
   "canonCardCatalog": [
     {
       "id": 2906250,
@@ -183,6 +183,24 @@
       "descCn": "这张卡的发动时，场上的场地魔法卡全部破坏。此外，双方的准备阶段时，回合玩家受到500分伤害。"
     },
     {
+      "id": 26376390,
+      "setCode": "CANON",
+      "rarity": "SR",
+      "quantity": 1,
+      "nameCn": "模仿的幻想师",
+      "nameJp": "模仿的幻想师",
+      "nameEn": "Copycat",
+      "frameType": "effect",
+      "cardType": "Flip Effect Monster",
+      "typesCn": "[怪兽|效果|反转]",
+      "attribute": "LIGHT",
+      "race": "Spellcaster",
+      "level": 1,
+      "atk": 0,
+      "def": 0,
+      "descCn": "这张卡召唤·反转召唤·特殊召唤成功时，选择对方场上表侧表示存在的1只怪兽发动。这张卡的攻击力·守备力变成和选择的怪兽的原本的攻击力·守备力相同数值。"
+    },
+    {
       "id": 27827272,
       "setCode": "CANON",
       "rarity": "UR",
@@ -343,6 +361,24 @@
       "atk": 0,
       "def": 0,
       "descCn": "这张卡的发动时场上表侧表示存在的全部怪兽的原本攻击力与原本守备力直到结束阶段时交换。"
+    },
+    {
+      "id": 52648457,
+      "setCode": "CANON",
+      "rarity": "SR",
+      "quantity": 1,
+      "nameCn": "戈耳工之眼",
+      "nameJp": "戈耳工之眼",
+      "nameEn": "Gorgon's Eye",
+      "frameType": "trap",
+      "cardType": "Trap Card",
+      "typesCn": "[陷阱]",
+      "attribute": "",
+      "race": "",
+      "level": 0,
+      "atk": 0,
+      "def": 0,
+      "descCn": "结束阶段结束前，场上存在的守备表示的怪兽的效果无效化。"
     },
     {
       "id": 58621589,
@@ -597,6 +633,24 @@
       "descCn": "①：支付800基本分，以对方场上1只可以通常召唤的表侧表示怪兽为对象才能发动。那只表侧表示怪兽的控制权直到结束阶段得到。"
     },
     {
+      "id": 88032456,
+      "setCode": "CANON",
+      "rarity": "SR",
+      "quantity": 1,
+      "nameCn": "复制猫",
+      "nameJp": "复制猫",
+      "nameEn": "Mimicat",
+      "frameType": "spell",
+      "cardType": "Spell Card",
+      "typesCn": "[魔法]",
+      "attribute": "",
+      "race": "",
+      "level": 0,
+      "atk": 0,
+      "def": 0,
+      "descCn": "「复制猫」在1回合只能发动1张。\r\n①：自己场上有「卡通世界」以及卡通怪兽存在的场合，以对方墓地1张卡为对象才能发动。那张卡是怪兽的场合，那只怪兽在自己场上特殊召唤。那张卡是魔法·陷阱卡的场合，那张卡在自己场上盖放。"
+    },
+    {
       "id": 93108433,
       "setCode": "CANON",
       "rarity": "UR",
@@ -828,9 +882,9 @@
           72302403,
           4206964
         ],
-        "headToHeadWinRate": 61.0,
-        "eraBenchmarkElo": 1504,
-        "eraBenchmarkTier": "B"
+        "headToHeadWinRate": 43.0,
+        "eraBenchmarkElo": 1361,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -855,10 +909,47 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Classic Kaiba (1999蓝本)",
-        "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 39.0,
-        "eraBenchmarkElo": 1325,
-        "eraBenchmarkTier": "C"
+        "lotdEraPaddingIds": [
+          89631139,
+          89631139,
+          85639257,
+          85639257,
+          85639257,
+          91939608,
+          91939608,
+          91939608,
+          10202894,
+          10202894,
+          10202894,
+          1184620,
+          1184620,
+          1184620,
+          54652250,
+          54652250,
+          54652250,
+          31560081,
+          31560081,
+          55144522,
+          55144522,
+          55144522,
+          83764718,
+          83764718,
+          12580477,
+          53129443,
+          66788016,
+          66788016,
+          66788016,
+          72302403,
+          4206964,
+          4206964,
+          4206964,
+          41356845,
+          41356845,
+          44209392
+        ],
+        "headToHeadWinRate": 57.0,
+        "eraBenchmarkElo": 1459,
+        "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
         89631139,
@@ -1041,9 +1132,9 @@
           66788016,
           4206964
         ],
-        "headToHeadWinRate": 62.0,
-        "eraBenchmarkElo": 1295,
-        "eraBenchmarkTier": "C"
+        "headToHeadWinRate": 52.0,
+        "eraBenchmarkElo": 1462,
+        "eraBenchmarkTier": "B"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -1106,8 +1197,8 @@
           17814387,
           17814387
         ],
-        "headToHeadWinRate": 38.0,
-        "eraBenchmarkElo": 1281,
+        "headToHeadWinRate": 48.0,
+        "eraBenchmarkElo": 1209,
         "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
@@ -1241,6 +1332,234 @@
       ]
     },
     {
+      "id": "canon_1997_12_22_manga_yugi_pegasus_tv",
+      "title": "录像带暗黑决斗：千年眼初现",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘61~62（WSJ 1998年4・5合并号）",
+      "originalDate": "1997-12-22",
+      "timelineDate": "2000-01-27",
+      "summary": "工业幻象社长贝卡斯寄来一盘神秘录像带，透过屏幕开启15分钟限时暗黑决斗！贝卡斯凭借千年眼洞悉暗游戏全部手牌与盖卡，以无脸幻想师、暗黑兔与定时炸弹步步紧逼，夺走爷爷武藤双六的灵魂！",
+      "sideA": {
+        "characterId": "yami_yugi",
+        "characterName": "暗游戏",
+        "avatarId": "ai_vol1_yugi",
+        "deckName": "暗游戏 · 录像带黑魔迎击",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Spellcaster",
+          "Fiend",
+          "Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          46986414,
+          70781052,
+          91152256,
+          15025844,
+          90357090,
+          29491031,
+          66672569,
+          32452818,
+          83764718
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Duelist Kingdom Prologue Yugi（2000.01适配）",
+        "lotdEraPaddingIds": [
+          70781052,
+          50930991,
+          50930991,
+          50930991,
+          87796900,
+          87796900,
+          13945283,
+          13945283,
+          13039848,
+          13039848,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          54652250,
+          54652250,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          4031928,
+          4031928,
+          72302403,
+          72302403,
+          12580477,
+          53129443,
+          66788016,
+          44095762,
+          4206964
+        ],
+        "headToHeadWinRate": 44.0,
+        "eraBenchmarkElo": 1416,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "pegasus",
+        "characterName": "贝卡斯·J·克劳佛多",
+        "avatarId": "char_pegasus",
+        "deckName": "贝卡斯 · 千年眼幻想师",
+        "fillStyle": "PEGASUS_TOON_ILLUSION",
+        "preferredRaces": [
+          "Spellcaster",
+          "Dragon",
+          "Beast"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          28546905,
+          99261403,
+          62762898,
+          50045299,
+          55763552,
+          90020065,
+          52648457
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Millennium Eye Tape（2000.01适配）",
+        "lotdEraPaddingIds": [
+          69140098,
+          69140098,
+          69140098,
+          21417692,
+          44095762,
+          21417692,
+          21417692,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          54652250,
+          54652250,
+          93920745,
+          93920745,
+          55144522,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          83764718,
+          83764718,
+          4031928,
+          4031928,
+          12580477,
+          53129443,
+          72302403,
+          44095762,
+          44095762,
+          41420027
+        ],
+        "headToHeadWinRate": 56.0,
+        "eraBenchmarkElo": 1490,
+        "eraBenchmarkTier": "B"
+      },
+      "coreCardIds": [
+        46986414,
+        70781052,
+        50045299,
+        28546905,
+        62762898
+      ],
+      "coreUnlockNote": "核心卡：黑魔术师、恶魔召唤、龙族封印之壶、鹦鹉龙、无脸幻想师（Vol.7 首发）",
+      "canonWinnerSide": "B",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "寄往武藤游戏家的神秘录像带突然启动！电视屏幕中浮现出决斗怪兽之父——贝卡斯·J·克劳佛多的身影！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "你好呀，游戏 Boy！听说你打败了海马 Boy，真是精彩。就让我用左眼的「千年眼」来亲自检验你的实力吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "fierce",
+          "text": "千年神器？！时间被凝固了……无论你有什么阴谋，决斗者只会用卡牌回应！来吧，贝卡斯！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "哦嚯嚯嚯！你的每一张手牌、每一次战术布局，在我的千年眼面前都一览无余！时间到了，双六老先生的灵魂我就收下了。"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "shock",
+          "text": "可恶……竟然彻底看穿了我的盖卡与王牌！贝卡斯，我一定会踏上决斗者王国，把爷爷的灵魂夺回来！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "录像带暗黑决斗落幕，武藤双六的灵魂被封印进灵魂卡片中，决斗者王国篇的壮阔冒险由此拉开序幕！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "黑魔术师、恶魔召唤，全力进攻！就算你的千年眼能看穿手牌，也无法阻挡我相信卡组的信念！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "shock",
+          "text": "Oh no！我的无脸幻想师和定时炸弹竟然被强行突破了？！游戏 Boy，你比我想象的还要危险……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "【IF 分支】暗游戏在15分钟暗黑决斗中顶住千年眼读心术的压迫反杀贝卡斯，成功守住了爷爷双六的灵魂！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "哦嚯嚯嚯！你的每一张手牌、每一次战术布局，在我的千年眼面前都一览无余！时间到了，双六老先生的灵魂我就收下了。"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "shock",
+          "text": "可恶……竟然彻底看穿了我的盖卡与王牌！贝卡斯，我一定会踏上决斗者王国，把爷爷的灵魂夺回来！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "录像带暗黑决斗落幕，武藤双六的灵魂被封印进灵魂卡片中，决斗者王国篇的壮阔冒险由此拉开序幕！"
+        }
+      ]
+    },
+    {
       "id": "canon_1998_02_10_manga_yugi_weevil",
       "title": "王国初战：究极完全态大飞蛾",
       "mediaType": "MANGA",
@@ -1281,8 +1600,8 @@
         ],
         "lotdDeckName": "The Wasteland（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 36.0,
-        "eraBenchmarkElo": 1179,
+        "headToHeadWinRate": 41.0,
+        "eraBenchmarkElo": 1230,
         "eraBenchmarkTier": "D"
       },
       "sideB": {
@@ -1344,8 +1663,8 @@
           83764718,
           12580477
         ],
-        "headToHeadWinRate": 64.0,
-        "eraBenchmarkElo": 1411,
+        "headToHeadWinRate": 59.0,
+        "eraBenchmarkElo": 1370,
         "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
@@ -1523,9 +1842,9 @@
           72302403,
           4206964
         ],
-        "headToHeadWinRate": 53.0,
-        "eraBenchmarkElo": 1245,
-        "eraBenchmarkTier": "C"
+        "headToHeadWinRate": 58.0,
+        "eraBenchmarkElo": 1196,
+        "eraBenchmarkTier": "D"
       },
       "sideB": {
         "characterId": "mai",
@@ -1553,8 +1872,8 @@
         "canonExtraIds": [],
         "lotdDeckName": "Harpie Lady（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 47.0,
-        "eraBenchmarkElo": 1131,
+        "headToHeadWinRate": 42.0,
+        "eraBenchmarkElo": 1248,
         "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
@@ -1696,8 +2015,8 @@
         "canonExtraIds": [],
         "lotdDeckName": "Attack the Moon（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 52.0,
-        "eraBenchmarkElo": 1236,
+        "headToHeadWinRate": 42.0,
+        "eraBenchmarkElo": 1275,
         "eraBenchmarkTier": "D"
       },
       "sideB": {
@@ -1760,9 +2079,9 @@
           66788016,
           4206964
         ],
-        "headToHeadWinRate": 48.0,
-        "eraBenchmarkElo": 1290,
-        "eraBenchmarkTier": "D"
+        "headToHeadWinRate": 58.0,
+        "eraBenchmarkElo": 1349,
+        "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
         13039848,
@@ -1867,6 +2186,234 @@
       ]
     },
     {
+      "id": "canon_1998_04_07_manga_yugi_puppeteer",
+      "title": "死之腹语师：被窃取的青眼卡组",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘79~81（WSJ 1998年19~21号）",
+      "originalDate": "1998-04-07",
+      "timelineDate": "2000-09-28",
+      "summary": "贝卡斯手下的死之腹语师盗走海马的卡组与青眼白龙，操纵海马人偶向暗游戏复仇！暗游戏用「魔术礼帽」躲避猛攻，最终引爆「神圣防护罩 -反射镜力-」与死者苏生粉碎了毫无灵魂的傀儡！",
+      "sideA": {
+        "characterId": "yami_yugi",
+        "characterName": "暗游戏",
+        "avatarId": "ai_vol1_yugi",
+        "deckName": "暗游戏 · 魔术礼帽＆反射镜力",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Spellcaster",
+          "Fiend",
+          "Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          46986414,
+          28279543,
+          91152256,
+          15025844,
+          41392891,
+          83764718,
+          81210420,
+          44095762,
+          18807108
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Yugi vs Mimic of Doom（2000.09适配）",
+        "lotdEraPaddingIds": [
+          70781052,
+          70781052,
+          50930991,
+          55144522,
+          67284908,
+          67284908,
+          79571449,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          40619825,
+          40619825,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          45986603,
+          45986603,
+          44763025,
+          44763025,
+          42829885,
+          18144506,
+          12580477,
+          53129443,
+          44095762,
+          61740673
+        ],
+        "headToHeadWinRate": 48.0,
+        "eraBenchmarkElo": 1552,
+        "eraBenchmarkTier": "B"
+      },
+      "sideB": {
+        "characterId": "puppeteer",
+        "characterName": "死之腹语师",
+        "avatarId": "char_puppeteer",
+        "deckName": "死之腹语师 · 盗窃青眼卡组",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Dragon",
+          "Fiend",
+          "Beast-Warrior"
+        ],
+        "preferredAttributes": [
+          "LIGHT",
+          "DARK",
+          "EARTH"
+        ],
+        "canonCardIds": [
+          89631139,
+          89631139,
+          89631139,
+          5053103,
+          2906250,
+          63102017,
+          14315573
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Mimic of Doom Stolen Blue-Eyes（2000.09适配）",
+        "lotdEraPaddingIds": [
+          97590747,
+          97590747,
+          97590747,
+          7359741,
+          7359741,
+          7359741,
+          5053103,
+          5053103,
+          24611934,
+          24611934,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          45986603,
+          45986603,
+          5318639,
+          5318639,
+          77754944,
+          77754944,
+          79571449,
+          79571449,
+          83764718,
+          55144522,
+          4031928
+        ],
+        "headToHeadWinRate": 52.0,
+        "eraBenchmarkElo": 1478,
+        "eraBenchmarkTier": "C"
+      },
+      "coreCardIds": [
+        46986414,
+        89631139,
+        44095762,
+        81210420
+      ],
+      "coreUnlockNote": "核心卡：黑魔术师、青眼白龙、神圣防护罩 -反射镜力-（Vol.7）、魔术礼帽（Curse of Anubis 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗者王国密林中竟出现了「海马濑人」的身影！然而那不过是偷走海马卡组的贝卡斯刺客——死之腹语师操控的木偶！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "死之腹语师",
+          "emotion": "smirk",
+          "text": "嘻嘻嘻……武藤游戏，看看我手里的是什么——海马濑人最强的三只「青眼白龙」！就让你死在宿敌的卡组之下吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "fierce",
+          "text": "竟敢亵渎海马的灵魂和卡组！没有羁绊的盗贼根本驾驭不了青眼白龙！决斗！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "发动陷阱「神圣防护罩 -反射镜力-」！青眼白龙正在哭泣，它们绝不承认你这个卑鄙的傀儡师！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "死之腹语师",
+          "emotion": "shock",
+          "text": "咿呀啊啊啊！青眼白龙的攻击全部反弹回来了……人偶烧起来了……！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "暗游戏击败死之腹语师，替尚未苏醒的海马守护住了青眼白龙的尊严！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "发动陷阱「神圣防护罩 -反射镜力-」！青眼白龙正在哭泣，它们绝不承认你这个卑鄙的傀儡师！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "死之腹语师",
+          "emotion": "shock",
+          "text": "咿呀啊啊啊！青眼白龙的攻击全部反弹回来了……人偶烧起来了……！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "暗游戏击败死之腹语师，替尚未苏醒的海马守护住了青眼白龙的尊严！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "死之腹语师",
+          "emotion": "smirk",
+          "text": "嘻嘻嘻！就算只是借来的力量，三只青眼白龙的毁灭喷射白光依然无人能挡！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "shock",
+          "text": "可恶……魔术礼帽没能拖住三只青眼白龙的猛攻……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】死之腹语师凭借盗窃来的青眼白龙军团击倒了暗游戏，暗影笼罩了整座王国岛！"
+        }
+      ]
+    },
+    {
       "id": "canon_1998_04_18_toei_ep03_yugi_kaiba",
       "title": "东映版初战：最强怪兽激突",
       "mediaType": "TOEI_ANIME",
@@ -1934,9 +2481,9 @@
           4206964,
           4206964
         ],
-        "headToHeadWinRate": 53.0,
-        "eraBenchmarkElo": 1301,
-        "eraBenchmarkTier": "C"
+        "headToHeadWinRate": 56.0,
+        "eraBenchmarkElo": 1270,
+        "eraBenchmarkTier": "D"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -1963,10 +2510,45 @@
         ],
         "canonExtraIds": [],
         "lotdDeckName": "Toei Classic Kaiba（1999适配）",
-        "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 47.0,
-        "eraBenchmarkElo": 1348,
-        "eraBenchmarkTier": "C"
+        "lotdEraPaddingIds": [
+          89631139,
+          54652250,
+          54652250,
+          85639257,
+          85639257,
+          85639257,
+          91939608,
+          91939608,
+          10202894,
+          10202894,
+          10202894,
+          54652250,
+          31560081,
+          31560081,
+          31560081,
+          55144522,
+          55144522,
+          83764718,
+          53129443,
+          66788016,
+          66788016,
+          66788016,
+          72302403,
+          50913601,
+          50913601,
+          1435851,
+          1435851,
+          4206964,
+          4206964,
+          41356845,
+          41356845,
+          44209392,
+          44209392,
+          41356845
+        ],
+        "headToHeadWinRate": 44.0,
+        "eraBenchmarkElo": 1252,
+        "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
         46986414,
@@ -2117,9 +2699,9 @@
           72302403,
           4206964
         ],
-        "headToHeadWinRate": 59.0,
-        "eraBenchmarkElo": 1241,
-        "eraBenchmarkTier": "C"
+        "headToHeadWinRate": 45.0,
+        "eraBenchmarkElo": 1203,
+        "eraBenchmarkTier": "D"
       },
       "sideB": {
         "characterId": "rex",
@@ -2149,8 +2731,8 @@
         "canonExtraIds": [],
         "lotdDeckName": "Red-Eyed Dinosaurs（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 41.0,
-        "eraBenchmarkElo": 1074,
+        "headToHeadWinRate": 55.0,
+        "eraBenchmarkElo": 1121,
         "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
@@ -2250,6 +2832,235 @@
       ]
     },
     {
+      "id": "canon_1998_06_02_manga_yugi_panik",
+      "title": "暗晦之城：光之护封剑与弹射龟",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘85~88（WSJ 1998年27~30号）",
+      "originalDate": "1998-06-02",
+      "timelineDate": "2000-03-01",
+      "summary": "星数猎人「暗黑玩家杀手」以暗晦之城隐藏全军并放出火焰喷射装置威胁游戏！暗游戏祭出光之护封剑撕碎黑暗，融合龙骑士盖亚并以弹射龟击碎暗晦之城的浮游环，给予邪恶猎人「心灵粉碎」制裁！",
+      "sideA": {
+        "characterId": "yami_yugi",
+        "characterName": "暗游戏",
+        "avatarId": "ai_vol1_yugi",
+        "deckName": "暗游戏 · 龙骑士盖亚＆弹射龟",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Spellcaster",
+          "Dragon",
+          "Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          6368038,
+          28279543,
+          95727991,
+          91152256,
+          32452818,
+          72302403,
+          24094653,
+          18807108
+        ],
+        "canonExtraIds": [
+          66889139
+        ],
+        "lotdDeckName": "Yugi vs PaniK（2000.03适配）",
+        "lotdEraPaddingIds": [
+          46986414,
+          70781052,
+          70781052,
+          50930991,
+          50930991,
+          50930991,
+          87796900,
+          87796900,
+          13039848,
+          13039848,
+          13945283,
+          13945283,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          54652250,
+          54652250,
+          24094653,
+          72302403,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          83764718,
+          83764718,
+          4031928,
+          44095762,
+          12580477,
+          53129443
+        ],
+        "headToHeadWinRate": 34.0,
+        "eraBenchmarkElo": 1393,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "panik",
+        "characterName": "暗黑玩家杀手",
+        "avatarId": "char_panik",
+        "deckName": "玩家杀手 · 暗晦之城恶魔军团",
+        "fillStyle": "DARK_VIRUS",
+        "preferredRaces": [
+          "Fiend"
+        ],
+        "preferredAttributes": [
+          "DARK"
+        ],
+        "canonCardIds": [
+          62121,
+          33066139,
+          69455834,
+          32344688,
+          68339286,
+          59197169
+        ],
+        "canonExtraIds": [
+          6840573
+        ],
+        "lotdDeckName": "PaniK's Castle of Dark Illusions（2000.03适配）",
+        "lotdEraPaddingIds": [
+          69140098,
+          94773007,
+          94773007,
+          21417692,
+          21417692,
+          21417692,
+          69140098,
+          69140098,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          28933734,
+          28933734,
+          54652250,
+          54652250,
+          31560081,
+          31560081,
+          94773007,
+          31560081,
+          55144522,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          83764718,
+          83764718,
+          4031928,
+          12580477,
+          53129443,
+          44095762,
+          44095762,
+          41420027
+        ],
+        "headToHeadWinRate": 66.0,
+        "eraBenchmarkElo": 1505,
+        "eraBenchmarkTier": "B"
+      },
+      "coreCardIds": [
+        72302403,
+        66889139,
+        95727991,
+        62121
+      ],
+      "coreUnlockNote": "核心卡：光之护封剑、龙骑士盖亚、弹射龟（Vol.7）、暗晦之城（Booster 7 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗者王国的黑夜中，专门掠夺弱者星数的星数猎人「暗黑玩家杀手」拦住了暗游戏一行！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "暗黑玩家杀手",
+          "emotion": "smirk",
+          "text": "哼哼哼，小鬼！在我的「暗晦之城」笼罩的漆黑领域里，你连怪兽的影子都看不到，乖乖把星数交出来吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "fierce",
+          "text": "靠卑劣恐惧威胁决斗者的渣滓……我要用「光之护封剑」彻底照穿你的黑暗！暗黑决斗开始！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "就是现在！用「弹射龟」射出「龙骑士 盖亚」，击碎暗晦之城的浮游环！然后接受惩罚吧——心灵粉碎！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "暗黑玩家杀手",
+          "emotion": "shock",
+          "text": "呜哇啊啊啊！我的暗晦之城崩塌了……全军覆没了……不要、不要过来啊！！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "暗晦之城化为灰烬，暗游戏夺回孔雀舞的星数，黑暗星数猎人彻底伏诛！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "就是现在！用「弹射龟」射出「龙骑士 盖亚」，击碎暗晦之城的浮游环！然后接受惩罚吧——心灵粉碎！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "暗黑玩家杀手",
+          "emotion": "shock",
+          "text": "呜哇啊啊啊！我的暗晦之城崩塌了……全军覆没了……不要、不要过来啊！！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "暗晦之城化为灰烬，暗游戏夺回孔雀舞的星数，黑暗星数猎人彻底伏诛！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "暗黑玩家杀手",
+          "emotion": "smirk",
+          "text": "哈哈哈！就算点亮了光之护封剑，也挡不住暗晦之城与暗魔界霸王的围攻！你的星数归我了！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "shock",
+          "text": "可恶……暗晦之城强化后的恶魔军团比预想的更加棘手……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】暗黑玩家杀手在黑夜中守住了暗晦之城，暗游戏的王国之路陷入空前危机！"
+        }
+      ]
+    },
+    {
       "id": "canon_1998_06_30_manga_kaiba_joey",
       "title": "决斗盘初阵：海马试剑城之内",
       "mediaType": "MANGA",
@@ -2288,10 +3099,41 @@
           94905343
         ],
         "lotdDeckName": "Duel Disk Kaiba（1999适配）",
-        "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 36.0,
-        "eraBenchmarkElo": 1291,
-        "eraBenchmarkTier": "D"
+        "lotdEraPaddingIds": [
+          97590747,
+          97590747,
+          7359741,
+          7359741,
+          69140098,
+          5053103,
+          7359741,
+          31560081,
+          85639257,
+          85639257,
+          26202165,
+          26202165,
+          78010363,
+          31560081,
+          31560081,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          4031928,
+          4031928,
+          83764718,
+          83764718,
+          12580477,
+          53129443,
+          66788016,
+          4206964,
+          4206964,
+          41356845,
+          41420027
+        ],
+        "headToHeadWinRate": 65.0,
+        "eraBenchmarkElo": 1405,
+        "eraBenchmarkTier": "C"
       },
       "sideB": {
         "characterId": "joey",
@@ -2356,8 +3198,8 @@
           53129443,
           41420027
         ],
-        "headToHeadWinRate": 64.0,
-        "eraBenchmarkElo": 1404,
+        "headToHeadWinRate": 35.0,
+        "eraBenchmarkElo": 1405,
         "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
@@ -2463,6 +3305,233 @@
       ]
     },
     {
+      "id": "canon_1998_07_28_manga_joey_bonz",
+      "title": "墓场不死狂潮：活死人的呼声 vs 盾与剑",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘94~98（WSJ 1998年35~39号）",
+      "originalDate": "1998-07-28",
+      "timelineDate": "2000-09-28",
+      "summary": "在盗贼基斯的幕后指使下，鬼骨冢在荒野洞窟伏击城之内！鬼骨冢发动「活死人的呼声」将击破的怪兽化作不死军团并由「幽灵王-南瓜王-」不断强化，城之内凭借「右手持盾左手持剑」与真红眼黑龙一举逆转！",
+      "sideA": {
+        "characterId": "joey",
+        "characterName": "城之内克也",
+        "avatarId": "ai_weekend_challenger",
+        "deckName": "城之内 · 盾剑反转＆炎之剑士",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Warrior",
+          "Dragon"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH",
+          "FIRE"
+        ],
+        "canonCardIds": [
+          74677422,
+          48305365,
+          55550921,
+          49791927,
+          37390589,
+          52097679
+        ],
+        "canonExtraIds": [
+          45231177,
+          51828629
+        ],
+        "lotdDeckName": "Joey vs Bonz（2000.09适配）",
+        "lotdEraPaddingIds": [
+          74677422,
+          42035044,
+          42035044,
+          48305365,
+          48305365,
+          16899564,
+          16899564,
+          44287299,
+          34460851,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          24094653,
+          52097679,
+          37390589,
+          37390589,
+          68540058,
+          68540058,
+          70828912,
+          70828912,
+          45986603,
+          5318639,
+          5318639,
+          77754944,
+          77754944,
+          79571449,
+          79571449,
+          83764718,
+          55144522,
+          4031928
+        ],
+        "headToHeadWinRate": 45.0,
+        "eraBenchmarkElo": 1340,
+        "eraBenchmarkTier": "D"
+      },
+      "sideB": {
+        "characterId": "bonz",
+        "characterName": "鬼骨冢",
+        "avatarId": "char_bonz",
+        "deckName": "鬼骨冢 · 幽灵王＆活死人的呼声",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Zombie"
+        ],
+        "preferredAttributes": [
+          "DARK"
+        ],
+        "canonCardIds": [
+          29155212,
+          97077563,
+          66672569,
+          20277860,
+          92667214,
+          30090452,
+          93889755,
+          67494157,
+          15052462
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Bonz Zombie Horde（2000.09适配）",
+        "lotdEraPaddingIds": [
+          69140098,
+          69140098,
+          69140098,
+          21417692,
+          21417692,
+          21417692,
+          83011277,
+          83011277,
+          83011277,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          97077563,
+          97077563,
+          70828912,
+          70828912,
+          40619825,
+          40619825,
+          45986603,
+          44763025,
+          42829885,
+          12580477,
+          53129443,
+          44095762,
+          61740673,
+          79571449,
+          55144522
+        ],
+        "headToHeadWinRate": 55.0,
+        "eraBenchmarkElo": 1400,
+        "eraBenchmarkTier": "C"
+      },
+      "coreCardIds": [
+        74677422,
+        52097679,
+        29155212,
+        97077563
+      ],
+      "coreUnlockNote": "核心卡：真红眼黑龙、右手持盾左手持剑（Vol.7）、幽灵王-南瓜王-（B7）、活死人的呼声（Curse of Anubis 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "荒野洞窟深处！盗贼基斯的部下鬼骨冢拦住城之内克也，打算用墓场不死族战术一举吞并他的星数！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "鬼骨冢",
+          "emotion": "smirk",
+          "text": "嘻嘻嘻……在「活死人的呼声」和「幽灵王-南瓜王-」面前，倒下的怪兽只会变成更恐怖的不死军团爬起来！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "fierce",
+          "text": "什、什么僵尸军团啊！看我用「真红眼黑龙」和秘密王牌把你们一口气净化掉！来吧！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "发动魔法「右手持盾左手持剑」！防守力 0 的僵尸们攻守反转全变 0 了！真红眼黑龙，一击终结！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "鬼骨冢",
+          "emotion": "shock",
+          "text": "呜哇！龙僵尸和铠武者僵尸的攻击力全变成 0 了……基斯老大对不起，我输了……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内机智看破僵尸军团低守备的致命弱点，以「右手持盾左手持剑」完胜鬼骨冢！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "发动魔法「右手持盾左手持剑」！防守力 0 的僵尸们攻守反转全变 0 了！真红眼黑龙，一击终结！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "鬼骨冢",
+          "emotion": "shock",
+          "text": "呜哇！龙僵尸和铠武者僵尸的攻击力全变成 0 了……基斯老大对不起，我输了……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内机智看破僵尸军团低守备的致命弱点，以「右手持盾左手持剑」完胜鬼骨冢！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "鬼骨冢",
+          "emotion": "smirk",
+          "text": "嘻嘻嘻！从墓地源源不断爬起来的活死人军团终于吞没了你！星数我就交给基斯老大了！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "shock",
+          "text": "可恶……不管打倒几只，活死人的呼声和幽灵王都在不断复活强化……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】鬼骨冢的不死族狂潮吞没了城之内，城之内在洞窟中惨遭伏击落败！"
+        }
+      ]
+    },
+    {
       "id": "canon_1998_09_12_toei_ep24_yugi_kaiba",
       "title": "东映版 DEATH-T：奇迹的友情",
       "mediaType": "TOEI_ANIME",
@@ -2530,9 +3599,9 @@
           66788016,
           4206964
         ],
-        "headToHeadWinRate": 56.0,
-        "eraBenchmarkElo": 1401,
-        "eraBenchmarkTier": "C"
+        "headToHeadWinRate": 55.0,
+        "eraBenchmarkElo": 1450,
+        "eraBenchmarkTier": "B"
       },
       "sideB": {
         "characterId": "seto_kaiba",
@@ -2594,8 +3663,8 @@
           17814387,
           4206964
         ],
-        "headToHeadWinRate": 44.0,
-        "eraBenchmarkElo": 1401,
+        "headToHeadWinRate": 45.0,
+        "eraBenchmarkElo": 1295,
         "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
@@ -2724,8 +3793,8 @@
         ],
         "lotdDeckName": "Yugi & Joey Tag Fusion（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 53.0,
-        "eraBenchmarkElo": 1200,
+        "headToHeadWinRate": 51.0,
+        "eraBenchmarkElo": 1146,
         "eraBenchmarkTier": "D"
       },
       "sideB": {
@@ -2793,8 +3862,8 @@
           72302403,
           23424603
         ],
-        "headToHeadWinRate": 47.0,
-        "eraBenchmarkElo": 1220,
+        "headToHeadWinRate": 49.0,
+        "eraBenchmarkElo": 1146,
         "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
@@ -2944,8 +4013,8 @@
         ],
         "lotdDeckName": "Kuriboh Power（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 45.0,
-        "eraBenchmarkElo": 1128,
+        "headToHeadWinRate": 46.0,
+        "eraBenchmarkElo": 1170,
         "eraBenchmarkTier": "D"
       },
       "sideB": {
@@ -2984,8 +4053,8 @@
         ],
         "lotdDeckName": "The Ultimate Dragon（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 55.0,
-        "eraBenchmarkElo": 1128,
+        "headToHeadWinRate": 54.0,
+        "eraBenchmarkElo": 1222,
         "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
@@ -3096,6 +4165,239 @@
       ]
     },
     {
+      "id": "canon_1999_01_12_manga_kaiba_pegasus",
+      "title": "卡通世界初降临：海马 vs 贝卡斯",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘114~118（WSJ 1999年7~11号）",
+      "originalDate": "1999-01-12",
+      "timelineDate": "2000-07-13",
+      "summary": "为了救出弟弟圭平，海马濑人单枪匹马闯入贝卡斯城堡！尽管海马引爆「死之卡组破坏病毒」并融合出青眼究极龙，却仍被贝卡斯的千年眼与「卡通世界」——特别是「青眼卡通龙」彻底戏耍击败！",
+      "sideA": {
+        "characterId": "seto_kaiba",
+        "characterName": "海马濑人",
+        "avatarId": "ai_starter_kaiba",
+        "deckName": "海马濑人 · 青眼究极龙＆死毒",
+        "fillStyle": "DARK_VIRUS",
+        "preferredRaces": [
+          "Dragon",
+          "Fiend",
+          "Machine"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          89631139,
+          89631139,
+          89631139,
+          66602787,
+          57728570,
+          24611934,
+          97590747,
+          5053103,
+          50005633,
+          30113682,
+          24094653,
+          4614116,
+          29267084
+        ],
+        "canonExtraIds": [
+          23995346
+        ],
+        "lotdDeckName": "Kaiba vs Pegasus（2000.07适配）",
+        "lotdEraPaddingIds": [
+          7359741,
+          7359741,
+          7359741,
+          97590747,
+          97590747,
+          24611934,
+          24611934,
+          83011277,
+          83011277,
+          26202165,
+          26202165,
+          26202165,
+          28933734,
+          28933734,
+          24094653,
+          45986603,
+          44763025,
+          5318639,
+          5318639,
+          77754944,
+          77754944,
+          79571449,
+          79571449,
+          83764718,
+          55144522,
+          4031928,
+          66788016
+        ],
+        "headToHeadWinRate": 55.0,
+        "eraBenchmarkElo": 1383,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "pegasus",
+        "characterName": "贝卡斯·J·克劳佛多",
+        "avatarId": "char_pegasus",
+        "deckName": "贝卡斯 · 卡通世界＆青眼卡通龙",
+        "fillStyle": "PEGASUS_TOON_ILLUSION",
+        "preferredRaces": [
+          "Spellcaster",
+          "Dragon",
+          "Aqua"
+        ],
+        "preferredAttributes": [
+          "LIGHT",
+          "DARK",
+          "WATER"
+        ],
+        "canonCardIds": [
+          15259703,
+          15259703,
+          53183600,
+          65458948,
+          38369349,
+          2964201,
+          59383041,
+          99261403,
+          62762898,
+          88032456,
+          50045299
+        ],
+        "canonExtraIds": [
+          25655502
+        ],
+        "lotdDeckName": "Pegasus Toon World（2000.07适配）",
+        "lotdEraPaddingIds": [
+          69140098,
+          69140098,
+          69140098,
+          21417692,
+          67284908,
+          21417692,
+          21417692,
+          34124316,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          40619825,
+          40619825,
+          45986603,
+          45986603,
+          44763025,
+          44763025,
+          42829885,
+          18144506,
+          12580477,
+          53129443,
+          44095762,
+          79571449,
+          55144522,
+          55144522
+        ],
+        "headToHeadWinRate": 45.0,
+        "eraBenchmarkElo": 1408,
+        "eraBenchmarkTier": "C"
+      },
+      "coreCardIds": [
+        89631139,
+        23995346,
+        57728570,
+        15259703,
+        53183600
+      ],
+      "coreUnlockNote": "核心卡：青眼白龙、青眼究极龙、死之卡组破坏病毒、卡通世界、青眼卡通龙（Pharaoh's Servant 首发）",
+      "canonWinnerSide": "B",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗者王国城堡大厅！为夺回被囚禁的弟弟圭平，海马濑人与决斗怪兽创始人贝卡斯正面交锋！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "海马濑人",
+          "emotion": "fierce",
+          "text": "贝卡斯！把圭平还给我！无论你有什么把戏，在我的3只「青眼白龙」和「死之卡组破坏病毒」面前都将被彻底粉碎！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "真是暴躁的海马 Boy 呀！既然你这么喜欢青眼白龙，那就让你见识一下我最钟爱的奇幻魔法——「卡通世界」吧！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "哈哈哈！多么可爱的「青眼卡通龙」呀！被自己的王牌击败的滋味如何，海马 Boy？你的灵魂就陪圭平一起睡吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "海马濑人",
+          "emotion": "shock",
+          "text": "不可能……我的青眼白龙竟然被变成了滑稽的卡通怪物……圭平……游戏，剩下的交给你了……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "海马濑人败于贝卡斯与千年眼之手，灵魂被封印进卡片中，击败贝卡斯的最后希望全部寄托在暗游戏身上！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "海马濑人",
+          "emotion": "victory",
+          "text": "哼！什么荒唐的「卡通世界」，在真正的「青眼究极龙」与死之卡组破坏病毒面前不过是儿童涂鸦！圭平，我来接你了！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "shock",
+          "text": "Oh no！我的卡通军团和青眼卡通龙全被病毒与究极龙摧毁了？！海马 Boy 竟然突破了千年眼？！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "【IF 分支】海马濑人以绝对力量轰碎了卡通世界，提前击败贝卡斯并救回弟弟圭平！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "哈哈哈！多么可爱的「青眼卡通龙」呀！被自己的王牌击败的滋味如何，海马 Boy？你的灵魂就陪圭平一起睡吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "海马濑人",
+          "emotion": "shock",
+          "text": "不可能……我的青眼白龙竟然被变成了滑稽的卡通怪物……圭平……游戏，剩下的交给你了……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "海马濑人败于贝卡斯与千年眼之手，灵魂被封印进卡片中，击败贝卡斯的最后希望全部寄托在暗游戏身上！"
+        }
+      ]
+    },
+    {
       "id": "canon_1999_03_02_manga_yugi_mai",
       "title": "王国半决赛①：银幕镜壁 vs 混沌战士",
       "mediaType": "MANGA",
@@ -3139,8 +4441,8 @@
         "canonExtraIds": [],
         "lotdDeckName": "Black Luster Soldier（1999适配）",
         "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 54.0,
-        "eraBenchmarkElo": 1318,
+        "headToHeadWinRate": 51.0,
+        "eraBenchmarkElo": 1278,
         "eraBenchmarkTier": "D"
       },
       "sideB": {
@@ -3202,9 +4504,9 @@
           66788016,
           72302403
         ],
-        "headToHeadWinRate": 46.0,
-        "eraBenchmarkElo": 1363,
-        "eraBenchmarkTier": "C"
+        "headToHeadWinRate": 49.0,
+        "eraBenchmarkElo": 1316,
+        "eraBenchmarkTier": "D"
       },
       "coreCardIds": [
         12206212,
@@ -3362,8 +4664,8 @@
           66788016,
           72302403
         ],
-        "headToHeadWinRate": 59.0,
-        "eraBenchmarkElo": 1279,
+        "headToHeadWinRate": 42.0,
+        "eraBenchmarkElo": 1269,
         "eraBenchmarkTier": "C"
       },
       "sideB": {
@@ -3395,9 +4697,42 @@
           23995346
         ],
         "lotdDeckName": "1999 Movie Blue-Eyes Fusion（1999适配）",
-        "lotdEraPaddingIds": [],
-        "headToHeadWinRate": 41.0,
-        "eraBenchmarkElo": 1263,
+        "lotdEraPaddingIds": [
+          97590747,
+          97590747,
+          7359741,
+          7359741,
+          85639257,
+          85639257,
+          85639257,
+          10202894,
+          10202894,
+          10202894,
+          54652250,
+          54652250,
+          31560081,
+          31560081,
+          55144522,
+          55144522,
+          79571449,
+          83764718,
+          53129443,
+          66788016,
+          66788016,
+          66788016,
+          72302403,
+          50913601,
+          1435851,
+          1435851,
+          4206964,
+          4206964,
+          41356845,
+          41356845,
+          41356845,
+          44209392
+        ],
+        "headToHeadWinRate": 58.0,
+        "eraBenchmarkElo": 1344,
         "eraBenchmarkTier": "C"
       },
       "coreCardIds": [
@@ -3496,6 +4831,466 @@
       ]
     },
     {
+      "id": "canon_1999_03_30_manga_joey_keith",
+      "title": "王国半决赛②：重金属机械 vs 真红眼黑铁龙",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘125~129（WSJ 1999年18~23号）",
+      "originalDate": "1999-03-30",
+      "timelineDate": "2000-01-27",
+      "summary": "决斗者王国半决赛第二场！全美冠军盗贼基斯亮出免疫魔法的机械军团与左轮手枪龙，甚至暗藏「7卡」作弊；城之内靠盗墓者夺来金属化，让真红眼黑龙进化为「真红眼黑铁龙」并借盾与剑逆袭晋级决赛！",
+      "sideA": {
+        "characterId": "joey",
+        "characterName": "城之内克也",
+        "avatarId": "ai_weekend_challenger",
+        "deckName": "城之内 · 真红眼黑铁龙＆盾剑",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Warrior",
+          "Dragon"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH",
+          "FIRE"
+        ],
+        "canonCardIds": [
+          74677422,
+          64335804,
+          68540058,
+          88819587,
+          71625222,
+          48305365,
+          14977074,
+          37390589,
+          52097679,
+          61705417,
+          26376390
+        ],
+        "canonExtraIds": [
+          45231177,
+          41462083
+        ],
+        "lotdDeckName": "Joey vs Bandit Keith（2000.01适配）",
+        "lotdEraPaddingIds": [
+          74677422,
+          48305365,
+          48305365,
+          16899564,
+          16899564,
+          16899564,
+          1184620,
+          1184620,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          68540058,
+          37390589,
+          37390589,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          83764718,
+          83764718,
+          4031928,
+          4031928,
+          44095762,
+          12580477,
+          53129443
+        ],
+        "headToHeadWinRate": 48.0,
+        "eraBenchmarkElo": 1399,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "keith",
+        "characterName": "盗贼基斯",
+        "avatarId": "char_keith",
+        "deckName": "盗贼基斯 · 左轮枪龙重金属机械",
+        "fillStyle": "KEITH_MACHINE_COIN",
+        "preferredRaces": [
+          "Machine"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH"
+        ],
+        "canonCardIds": [
+          81480460,
+          3797883,
+          24311372,
+          50705071,
+          68540058,
+          24433920,
+          7359741,
+          87322377,
+          26302522,
+          86198326,
+          86198326,
+          86198326,
+          25769732,
+          80987696
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Bandit Keith Machines（2000.01适配）",
+        "lotdEraPaddingIds": [
+          21417692,
+          21417692,
+          69140098,
+          69140098,
+          69140098,
+          46700124,
+          46700124,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          55144522,
+          55144522,
+          55144522,
+          79571449,
+          79571449,
+          83764718,
+          4031928,
+          12580477,
+          53129443,
+          44095762,
+          44095762,
+          41420027
+        ],
+        "headToHeadWinRate": 52.0,
+        "eraBenchmarkElo": 1359,
+        "eraBenchmarkTier": "C"
+      },
+      "coreCardIds": [
+        64335804,
+        68540058,
+        50705071,
+        81480460,
+        52097679
+      ],
+      "coreUnlockNote": "核心卡：真红眼黑钢龙、金属化·魔法反射装甲、钢铁恶魔兽灵、左轮手枪龙、右手持盾左手持剑（Vol.7 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗者王国半决赛第二战！为了妹妹静香的手术费，城之内克也迎战曾称霸全美的冷酷机械使——盗贼基斯！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "盗贼基斯",
+          "emotion": "smirk",
+          "text": "哼，一个三流新手也敢站到半决赛舞台？我的机械族军团和「左轮手枪龙」三发子弹就能把你轰成碎片！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "fierce",
+          "text": "少瞧不起人了！我可是背负着伙伴和妹妹的心愿走到这里的！来吧，用我的真红眼黑龙打碎你的钢铁防线！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "赢了！你的「金属化」我也收下了，看我用「真红眼黑铁龙」和「右手持盾左手持剑」把你彻底打飞！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "盗贼基斯",
+          "emotion": "shock",
+          "text": "混账！我明明还藏了「7卡」……我的左轮手枪龙和角子老虎机竟然输给了一个菜鸟？！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内克服作弊与重金属机械的重重绝境逆转取胜，昂首踏入决斗者王国决赛舞台！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "赢了！你的「金属化」我也收下了，看我用「真红眼黑铁龙」和「右手持盾左手持剑」把你彻底打飞！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "盗贼基斯",
+          "emotion": "shock",
+          "text": "混账！我明明还藏了「7卡」……我的左轮手枪龙和角子老虎机竟然输给了一个菜鸟？！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内克服作弊与重金属机械的重重绝境逆转取胜，昂首踏入决斗者王国决赛舞台！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "盗贼基斯",
+          "emotion": "smirk",
+          "text": "哈哈哈！全美冠军的重金属机械军团岂是凭运气就能赢的？左轮手枪龙，开火收割！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "shock",
+          "text": "可恶……钢铁恶魔兽灵和左轮手枪龙的火力太强了，对不起游戏、静香……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】盗贼基斯的机械族攻势压垮了城之内，全美冠军冷笑着挺进决斗者王国决赛！"
+        }
+      ]
+    },
+    {
+      "id": "canon_1999_06_08_manga_yugi_pegasus_final",
+      "title": "决斗者王国决赛：千眼纳祭神 vs 黑混沌魔术师",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘130~139（WSJ 1999年24~34号）",
+      "originalDate": "1999-06-08",
+      "timelineDate": "2000-12-14",
+      "summary": "决斗者王国终极决赛！表里双游戏以「心灵洗牌」联手破解千年眼读心术，仪式召唤「黑混沌之魔术师」并祭出「栗子球＋增殖」化解终极王牌「千眼纳祭神」，救回爷爷与海马兄弟的灵魂！",
+      "sideA": {
+        "characterId": "yami_yugi",
+        "characterName": "暗游戏",
+        "avatarId": "ai_vol1_yugi",
+        "deckName": "暗游戏 · 黑混沌魔术师＆栗子球增殖",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Spellcaster",
+          "Fiend",
+          "Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          30208479,
+          76792184,
+          46986414,
+          70781052,
+          6368038,
+          28279543,
+          91152256,
+          15025844,
+          41392891,
+          40640057,
+          40703222,
+          95727991,
+          83764718,
+          81210420,
+          25774450,
+          87910978,
+          44095762,
+          18807108,
+          19159413
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Yugi Kingdom Final（2000.12适配）",
+        "lotdEraPaddingIds": [
+          30208479,
+          76792184,
+          57617178,
+          57617178,
+          23401839,
+          23401839,
+          50930991,
+          50930991,
+          39256679,
+          39256679,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          70828912,
+          97077563,
+          5318639,
+          79571449,
+          55144522,
+          4031928
+        ],
+        "headToHeadWinRate": 49.0,
+        "eraBenchmarkElo": 1382,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "pegasus",
+        "characterName": "贝卡斯·J·克劳佛多",
+        "avatarId": "char_pegasus",
+        "deckName": "贝卡斯 · 千眼纳祭神＆卡通完全体",
+        "fillStyle": "PEGASUS_TOON_ILLUSION",
+        "preferredRaces": [
+          "Spellcaster",
+          "Dragon"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          64631466,
+          41426869,
+          27125110,
+          38247752,
+          15259703,
+          15259703,
+          53183600,
+          91842653,
+          65458948,
+          38369349,
+          28546905,
+          88032456,
+          52648457,
+          24094653
+        ],
+        "canonExtraIds": [
+          63519819,
+          25655502
+        ],
+        "lotdDeckName": "Pegasus Thousand-Eyes Final（2000.12适配）",
+        "lotdEraPaddingIds": [
+          64631466,
+          41426869,
+          57617178,
+          57617178,
+          23401839,
+          23401839,
+          69140098,
+          69140098,
+          69140098,
+          65458948,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          70828912,
+          45986603,
+          44763025,
+          42829885,
+          12580477,
+          53129443,
+          44095762,
+          83555666,
+          61740673,
+          79571449,
+          55144522
+        ],
+        "headToHeadWinRate": 51.0,
+        "eraBenchmarkElo": 1301,
+        "eraBenchmarkTier": "D"
+      },
+      "coreCardIds": [
+        30208479,
+        76792184,
+        40640057,
+        64631466,
+        15259703,
+        63519819
+      ],
+      "coreUnlockNote": "核心卡：黑混沌之魔术师、混沌-黑魔术的仪式、栗子球、纳祭之魔、卡通世界、千眼纳祭神（Thousand Eyes Bible 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗者王国最终决战！在伙伴们的祈祷下，武藤游戏与暗游戏并肩踏上城堡之巅，迎战决斗怪兽之父贝卡斯！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "欢迎来到最后的暗黑舞台，游戏 Boy！这次我不只用卡通军团，还将献上禁忌的终极杰作——「纳祭之魔」与「千眼纳祭神」！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "determined",
+          "text": "另一个我，就用我们的「心灵洗牌」粉碎千年眼的束缚吧！仪式召唤「黑混沌之魔术师」，一决胜负！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "「栗子球」加上「增殖」堵住了千眼纳祭神的全部眼睛！上吧「黑混沌之魔术师」，终结这场漫长的暗黑决斗！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "shock",
+          "text": "不、不可能……我的千眼纳祭神竟然败给了最弱小的栗子球与你们双魂的羁绊……我输了，游戏 Boy……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "决斗者王国篇圆满落幕！武藤双六、海马濑人与圭平的灵魂尽数归来，决斗王的传奇永载史册！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "「栗子球」加上「增殖」堵住了千眼纳祭神的全部眼睛！上吧「黑混沌之魔术师」，终结这场漫长的暗黑决斗！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "shock",
+          "text": "不、不可能……我的千眼纳祭神竟然败给了最弱小的栗子球与你们双魂的羁绊……我输了，游戏 Boy……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "决斗者王国篇圆满落幕！武藤双六、海马濑人与圭平的灵魂尽数归来，决斗王的传奇永载史册！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "贝卡斯·J·克劳佛多",
+          "emotion": "smirk",
+          "text": "真是令人陶醉的胜利！在「千眼纳祭神」的凝视下，连黑混沌之魔术师也动弹不得，成为我的藏品吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "shock",
+          "text": "可恶……千眼纳祭神的吸收与封锁太强了……爷爷、伙伴们，对不起……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】贝卡斯凭借千眼纳祭神夺得决斗者王国终极胜利，千年眼的统治笼罩了决斗界！"
+        }
+      ]
+    },
+    {
       "id": "canon_1999_11_09_manga_joey_rarehunter",
       "title": "决斗都市前哨：古鲁斯伪艾克佐迪亚",
       "mediaType": "MANGA",
@@ -3567,8 +5362,8 @@
           12580477,
           83764718
         ],
-        "headToHeadWinRate": 49.0,
-        "eraBenchmarkElo": 1336,
+        "headToHeadWinRate": 52.0,
+        "eraBenchmarkElo": 1324,
         "eraBenchmarkTier": "C"
       },
       "sideB": {
@@ -3630,8 +5425,8 @@
           4206964,
           66788016
         ],
-        "headToHeadWinRate": 51.0,
-        "eraBenchmarkElo": 1477,
+        "headToHeadWinRate": 48.0,
+        "eraBenchmarkElo": 1442,
         "eraBenchmarkTier": "B"
       },
       "coreCardIds": [
@@ -3727,6 +5522,909 @@
           "speakerName": "旁白",
           "emotion": "normal",
           "text": "古鲁斯组织的阴影正式笼罩童实野市，波澜壮阔的「决斗都市」大赛即将拉开帷幕！"
+        }
+      ]
+    },
+    {
+      "id": "canon_2000_02_22_manga_joey_espa_roba",
+      "title": "决斗都市初战：人造人-念力震慑者降临",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘162~166（WSJ 2000年12~16号）",
+      "originalDate": "2000-02-22",
+      "timelineDate": "2000-09-28",
+      "summary": "决斗都市开幕！城之内克也迎战号称拥有透视超能力的「超能力者 絽场」。絽场靠弟弟暗中窥牌并召唤封杀全陷阱的王牌「人造人-念力震慑者」，城之内以轮盘蜘蛛与漆黑之豹战士破局，赢下决斗并继承了人造人！",
+      "sideA": {
+        "characterId": "joey",
+        "characterName": "城之内克也",
+        "avatarId": "ai_weekend_challenger",
+        "deckName": "城之内 · 决斗都市 漆黑豹战士轴",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Warrior",
+          "Beast-Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH"
+        ],
+        "canonCardIds": [
+          42035044,
+          71625222,
+          88819587,
+          48305365,
+          14977074,
+          37390589,
+          52097679,
+          42703248,
+          83764718
+        ],
+        "canonExtraIds": [
+          41462083
+        ],
+        "lotdDeckName": "Joey vs Espa Roba（2000.09适配）",
+        "lotdEraPaddingIds": [
+          21417692,
+          21417692,
+          21417692,
+          67284908,
+          67284908,
+          67284908,
+          23771716,
+          23771716,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          40619825,
+          40619825,
+          70828912,
+          70828912,
+          45986603,
+          45986603,
+          4031928,
+          44763025,
+          44763025,
+          42829885,
+          12580477,
+          53129443,
+          66788016,
+          79571449,
+          55144522
+        ],
+        "headToHeadWinRate": 41.0,
+        "eraBenchmarkElo": 1447,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "espa_roba",
+        "characterName": "超能力者 絽场",
+        "avatarId": "char_espa_roba",
+        "deckName": "超能力者 絽场 · 人造人封锁机械",
+        "fillStyle": "KEITH_MACHINE_COIN",
+        "preferredRaces": [
+          "Machine"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH"
+        ],
+        "canonCardIds": [
+          77585513,
+          66362965,
+          47879985,
+          60806437,
+          46700124,
+          45986603,
+          70828912,
+          83764718
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Espa Roba Jinzo Psycho（2000.09适配）",
+        "lotdEraPaddingIds": [
+          47879985,
+          47879985,
+          60806437,
+          60806437,
+          69140098,
+          69140098,
+          83011277,
+          83011277,
+          95956346,
+          95956346,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          54652250,
+          54652250,
+          93920745,
+          93920745,
+          25769732,
+          25769732,
+          69140098,
+          70828912,
+          5318639,
+          5318639,
+          66788016,
+          66788016,
+          72302403,
+          53129443,
+          79571449,
+          55144522
+        ],
+        "headToHeadWinRate": 59.0,
+        "eraBenchmarkElo": 1492,
+        "eraBenchmarkTier": "B"
+      },
+      "coreCardIds": [
+        77585513,
+        42035044,
+        42703248
+      ],
+      "coreUnlockNote": "核心卡：漆黑之豹战士（DM3）、飓风（MR）、人造人-念力震慑者（Curse of Anubis 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗都市大赛正式打响！失去真红眼黑龙的城之内克也，首战遭遇号称「宇宙超能力者」的神秘决斗者——絽场！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "超能力者 絽场",
+          "emotion": "smirk",
+          "text": "哼哼……透过宇宙电波，我已经看穿你手里的每一张卡片！在我的王牌「人造人-念力震慑者」面前，所有陷阱都将化为废纸！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "fierce",
+          "text": "少装神弄鬼了！就算没有真红眼黑龙，就算陷阱全被封住，我也要用堂堂正正的决斗击败你！上吧，漆黑之豹战士！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "赢了！你的把戏我早就看穿了，但你为了弟弟拼命的心情我能理解！按照赌注，这张「人造人-念力震慑者」我就怀着敬意收下了！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "超能力者 絽场",
+          "emotion": "shock",
+          "text": "我……竟然输给了真正的决斗者……城之内，请替我和弟弟们带着人造人赢到最后吧！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内首战告捷并收获决斗都市最强王牌「人造人-念力震慑者」，热血逆袭正式开启！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "赢了！你的把戏我早就看穿了，但你为了弟弟拼命的心情我能理解！按照赌注，这张「人造人-念力震慑者」我就怀着敬意收下了！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "超能力者 絽场",
+          "emotion": "shock",
+          "text": "我……竟然输给了真正的决斗者……城之内，请替我和弟弟们带着人造人赢到最后吧！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内首战告捷并收获决斗都市最强王牌「人造人-念力震慑者」，热血逆袭正式开启！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "超能力者 絽场",
+          "emotion": "smirk",
+          "text": "人造人-念力震慑者，念力冲击波！你的陷阱卡一张也发动不了，拼图卡归我了！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "shock",
+          "text": "可恶……陷阱全被封锁，连附锁链的回力镖都用不出来……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】超能力者絽场凭借「人造人-念力震慑者」压制了城之内，城之内遗憾止步决斗都市初战！"
+        }
+      ]
+    },
+    {
+      "id": "canon_2000_04_04_manga_yugi_arkana",
+      "title": "决斗都市：黑魔术师宿命对决（暗游戏 vs 潘多拉）",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘167~171（WSJ 2000年18~22号）",
+      "originalDate": "2000-04-04",
+      "timelineDate": "2000-12-23",
+      "summary": "古鲁斯王牌魔术师「潘多拉」设下死亡锯轮陷阱，亮出赤红黑魔术师、黑魔术的幕帘、千把刀与死之魔术箱！绝境之中，暗游戏召唤黑魔术师的高徒「黑魔术少女」，借双方墓地黑魔术师之力一举击溃潘多拉！",
+      "sideA": {
+        "characterId": "yami_yugi",
+        "characterName": "暗游戏",
+        "avatarId": "ai_vol1_yugi",
+        "deckName": "暗游戏 · 黑魔术师徒＆魔法筒",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Spellcaster",
+          "Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "LIGHT"
+        ],
+        "canonCardIds": [
+          46986414,
+          38033121,
+          99789342,
+          62279055,
+          18807108,
+          83764718,
+          91152256,
+          99785935,
+          39256679,
+          11549357
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Yugi vs Arkana（2000.12适配）",
+        "lotdEraPaddingIds": [
+          46986414,
+          38033121,
+          38033121,
+          70781052,
+          50930991,
+          50930991,
+          50930991,
+          39256679,
+          39256679,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          8131171,
+          63391643,
+          63391643,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          62279055,
+          5318639,
+          5318639,
+          79571449,
+          79571449,
+          55144522
+        ],
+        "headToHeadWinRate": 53.0,
+        "eraBenchmarkElo": 1455,
+        "eraBenchmarkTier": "C"
+      },
+      "sideB": {
+        "characterId": "arkana",
+        "characterName": "魔术师 潘多拉",
+        "avatarId": "char_arkana",
+        "deckName": "潘多拉 · 赤红黑魔＆千把刀魔术箱",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Spellcaster"
+        ],
+        "preferredAttributes": [
+          "DARK"
+        ],
+        "canonCardIds": [
+          46986414,
+          46986414,
+          46986414,
+          99789342,
+          99789342,
+          63391643,
+          63391643,
+          25774450,
+          25774450,
+          58775978,
+          83764718
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Arkana Dark Magician（2000.12适配）",
+        "lotdEraPaddingIds": [
+          50930991,
+          50930991,
+          50930991,
+          13723605,
+          13723605,
+          13945283,
+          13945283,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          8131171,
+          40619825,
+          40619825,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          71044499,
+          5318639,
+          5318639,
+          61740673,
+          44095762,
+          79571449,
+          55144522
+        ],
+        "headToHeadWinRate": 47.0,
+        "eraBenchmarkElo": 1409,
+        "eraBenchmarkTier": "D"
+      },
+      "coreCardIds": [
+        46986414,
+        38033121,
+        99789342,
+        63391643,
+        25774450,
+        62279055
+      ],
+      "coreUnlockNote": "核心卡：黑魔术师、黑魔术少女（DM3大会）、黑魔术的幕帘＆千把刀＆死之魔术箱＆魔法筒（PP4 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗都市地下暗室！古鲁斯魔术师潘多拉以锯轮锁住双脚，向暗游戏发起一场赌上「黑魔术师」宿命的生死决斗！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "魔术师 潘多拉",
+          "emotion": "smirk",
+          "text": "哈哈哈！同为「黑魔术师」的操纵者，但我的卡组里藏着「黑魔术的幕帘」、「千把刀」与「死之魔术箱」！谁才是真正的魔术之王，一试便知！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "fierce",
+          "text": "把魔术师当作弃子甚至削减卡边作弊的人，根本不配谈论黑魔术师！就让我用师徒羁绊来终结你的疯狂演出！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "这就是黑魔术师的继承者——「黑魔术少女」！吸收墓地全部黑魔术师的魔力，黑魔导爆裂破！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "魔术师 潘多拉",
+          "emotion": "shock",
+          "text": "不、不可能！我的「黑魔术师」竟然在墓地里给了你的少女力量？！马利克大人，请再给我一次机会……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "黑魔术少女惊艳初登场！暗游戏打破锯轮死局，正面对古鲁斯军团吹响了反击号角！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "victory",
+          "text": "这就是黑魔术师的继承者——「黑魔术少女」！吸收墓地全部黑魔术师的魔力，黑魔导爆裂破！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "魔术师 潘多拉",
+          "emotion": "shock",
+          "text": "不、不可能！我的「黑魔术师」竟然在墓地里给了你的少女力量？！马利克大人，请再给我一次机会……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "黑魔术少女惊艳初登场！暗游戏打破锯轮死局，正面对古鲁斯军团吹响了反击号角！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "魔术师 潘多拉",
+          "emotion": "smirk",
+          "text": "哈哈哈！黑魔术的幕帘、千把刀加上死之魔术箱的完美连击！真正的黑魔术师之王是我潘多拉！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "暗游戏",
+          "emotion": "shock",
+          "text": "可恶……潘多拉的赤红黑魔术师攻势太快了，黑魔术少女没来得及扭转局势……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】潘多拉凭借黑魔术连击压制了暗游戏，古鲁斯军团在决斗都市掀起恐怖风暴！"
+        }
+      ]
+    },
+    {
+      "id": "canon_2000_05_02_manga_joey_weevil_bc",
+      "title": "决斗都市：昆虫女王＆寄生虫 vs 铁骑士",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘172~176（WSJ 2000年23~27号）",
+      "originalDate": "2000-05-02",
+      "timelineDate": "2000-12-14",
+      "summary": "决斗都市街道战！昆虫羽蛾暗中在城之内卡组里偷塞「寄生虫 帕拉赛德」，再以「除虫网」封锁攻击并召唤「昆虫女王」；城之内凭借「铁骑士 基亚·弗里德」、「漆黑之豹战士」与「人造人」粉碎虫海夺下昆虫女王！",
+      "sideA": {
+        "characterId": "joey",
+        "characterName": "城之内克也",
+        "avatarId": "ai_weekend_challenger",
+        "deckName": "城之内 · 铁骑士＆人造人战士轴",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Warrior",
+          "Beast-Warrior"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH"
+        ],
+        "canonCardIds": [
+          423705,
+          77585513,
+          42035044,
+          48305365,
+          71625222,
+          88819587,
+          37390589,
+          52097679,
+          83764718
+        ],
+        "canonExtraIds": [
+          41462083
+        ],
+        "lotdDeckName": "Joey vs Weevil Battle City（2000.12适配）",
+        "lotdEraPaddingIds": [
+          423705,
+          423705,
+          78658564,
+          78658564,
+          42035044,
+          48305365,
+          48305365,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          8131171,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          71044499,
+          71044499,
+          5318639,
+          5318639,
+          19613556,
+          77754944,
+          77754944,
+          79571449,
+          79571449,
+          55144522,
+          4031928
+        ],
+        "headToHeadWinRate": 57.0,
+        "eraBenchmarkElo": 1538,
+        "eraBenchmarkTier": "B"
+      },
+      "sideB": {
+        "characterId": "weevil",
+        "characterName": "昆虫羽蛾",
+        "avatarId": "char_weevil",
+        "deckName": "昆虫羽蛾 · 昆虫女王＆寄生虫封锁",
+        "fillStyle": "EQUIP_LIGHT_EARTH",
+        "preferredRaces": [
+          "Insect"
+        ],
+        "preferredAttributes": [
+          "EARTH",
+          "WIND"
+        ],
+        "canonCardIds": [
+          91512835,
+          27911549,
+          27911549,
+          23615409,
+          23615409,
+          22959079,
+          84834865,
+          84834865,
+          54652250,
+          3492538,
+          87430998
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Weevil Insect Queen（2000.12适配）",
+        "lotdEraPaddingIds": [
+          94773007,
+          94773007,
+          94773007,
+          84834865,
+          84834865,
+          69140098,
+          69140098,
+          69140098,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          34124316,
+          40619825,
+          40619825,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          83555666,
+          83555666,
+          44095762,
+          61740673,
+          12580477,
+          53129443,
+          18144506,
+          44763025,
+          45986603,
+          55144522
+        ],
+        "headToHeadWinRate": 43.0,
+        "eraBenchmarkElo": 1380,
+        "eraBenchmarkTier": "D"
+      },
+      "coreCardIds": [
+        91512835,
+        27911549,
+        23615409,
+        423705,
+        77585513
+      ],
+      "coreUnlockNote": "核心卡：昆虫女王（DM3）、寄生虫帕拉赛德（CA）、人造人（CA）、除虫网＆铁骑士基亚·弗里德（Thousand Eyes Bible 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "决斗都市街头！阴险的昆虫羽蛾偷偷指使小孩在城之内卡组中塞入「寄生虫 帕拉赛德」，设下卑劣陷阱！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "昆虫羽蛾",
+          "emotion": "smirk",
+          "text": "嘻嘻嘻！你的卡组早就成了我虫子们的巢穴！只要「寄生虫」加上「除虫网」，你连攻击都做不到，乖乖成为「昆虫女王」的食粮吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "fierce",
+          "text": "你这家伙又耍阴招？！不管你塞进多少恶心虫子，我都要用「铁骑士 基亚·弗里德」和「人造人」把你彻底揍飞！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "喝啊！铁骑士基亚·弗里德一剑斩碎「昆虫女王」！你的阴谋破产了，拼图卡和昆虫女王我就收下了！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "昆虫羽蛾",
+          "emotion": "shock",
+          "text": "呜哇啊啊啊！我的昆虫女王和除虫网防御阵竟然被强行攻破了……我的决斗都市完了！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内再度粉碎昆虫羽蛾的卑劣算计，豪取第二张拼图卡与稀有卡「昆虫女王」！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "喝啊！铁骑士基亚·弗里德一剑斩碎「昆虫女王」！你的阴谋破产了，拼图卡和昆虫女王我就收下了！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "昆虫羽蛾",
+          "emotion": "shock",
+          "text": "呜哇啊啊啊！我的昆虫女王和除虫网防御阵竟然被强行攻破了……我的决斗都市完了！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "城之内再度粉碎昆虫羽蛾的卑劣算计，豪取第二张拼图卡与稀有卡「昆虫女王」！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "昆虫羽蛾",
+          "emotion": "smirk",
+          "text": "嘻嘻嘻！在寄生虫、除虫网与昆虫女王的虫海战术面前，你连反抗的力气都没有了！人造人归我啦！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "shock",
+          "text": "可恶……竟然中了寄生虫的诡计，连进攻都被除虫网锁死了……"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】昆虫羽蛾的寄生虫封锁战术得逞，城之内在决斗都市惨遭淘汰！"
+        }
+      ]
+    },
+    {
+      "id": "canon_2000_06_27_manga_joey_mako_bc",
+      "title": "决斗都市：传说的渔人＆要塞鲸 vs 魔导电子巨人",
+      "mediaType": "MANGA",
+      "episodeLabel": "原作漫画 遊闘180~184（WSJ 2000年31~35号）",
+      "originalDate": "2000-06-27",
+      "timelineDate": "2000-12-14",
+      "summary": "童实野港决斗都市热战！梶木渔太以对大海的信念召唤继承自父亲的魂卡「传说的渔人」与仪式巨兽「要塞鲸」，配合「海＋龙卷海流壁」铁壁防守；城之内以「魔导电子巨人」、「铁骑士」与「人造人」堂堂正正赢下这场男子汉之战！",
+      "sideA": {
+        "characterId": "joey",
+        "characterName": "城之内克也",
+        "avatarId": "ai_weekend_challenger",
+        "deckName": "城之内 · 魔导电子巨人＆人造人",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Warrior",
+          "Machine"
+        ],
+        "preferredAttributes": [
+          "DARK",
+          "EARTH"
+        ],
+        "canonCardIds": [
+          66362965,
+          423705,
+          77585513,
+          42035044,
+          48305365,
+          71625222,
+          37390589,
+          52097679,
+          83764718
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Joey vs Mako Battle City（2000.12适配）",
+        "lotdEraPaddingIds": [
+          66362965,
+          423705,
+          423705,
+          78658564,
+          78658564,
+          42035044,
+          48305365,
+          26202165,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          31560081,
+          31560081,
+          34124316,
+          8131171,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          71044499,
+          5318639,
+          5318639,
+          19613556,
+          19613556,
+          77754944,
+          77754944,
+          79571449,
+          79571449,
+          55144522,
+          4031928
+        ],
+        "headToHeadWinRate": 58.0,
+        "eraBenchmarkElo": 1522,
+        "eraBenchmarkTier": "B"
+      },
+      "sideB": {
+        "characterId": "mako",
+        "characterName": "梶木渔太",
+        "avatarId": "char_mako",
+        "deckName": "梶木渔太 · 传说的渔人＆要塞鲸",
+        "fillStyle": "GOOD_STUFF",
+        "preferredRaces": [
+          "Fish",
+          "Aqua",
+          "Sea Serpent",
+          "Warrior"
+        ],
+        "preferredAttributes": [
+          "WATER"
+        ],
+        "canonCardIds": [
+          3643300,
+          3643300,
+          62337487,
+          77454922,
+          22702055,
+          22702055,
+          18605135,
+          18605135,
+          23771716,
+          58831685,
+          76634149
+        ],
+        "canonExtraIds": [],
+        "lotdDeckName": "Mako Legendary Fisherman（2000.12适配）",
+        "lotdEraPaddingIds": [
+          23771716,
+          23771716,
+          69140098,
+          69140098,
+          69140098,
+          78658564,
+          78658564,
+          26202165,
+          26202165,
+          78010363,
+          78010363,
+          34124316,
+          8131171,
+          40619825,
+          40619825,
+          70828912,
+          70828912,
+          97077563,
+          97077563,
+          83555666,
+          83555666,
+          44095762,
+          61740673,
+          12580477,
+          53129443,
+          18144506,
+          44763025,
+          45986603,
+          55144522
+        ],
+        "headToHeadWinRate": 42.0,
+        "eraBenchmarkElo": 1522,
+        "eraBenchmarkTier": "B"
+      },
+      "coreCardIds": [
+        3643300,
+        62337487,
+        77454922,
+        66362965
+      ],
+      "coreUnlockNote": "核心卡：要塞鲸＆要塞鲸的誓言（Dark Ceremony）、传说的渔人＆魔导电子巨人（Thousand Eyes Bible 首发）",
+      "canonWinnerSide": "A",
+      "introDialogue": [
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "童实野市海港码头！怀揣大海梦想的男子汉梶木渔太与城之内克也相约展开堂堂正正的决斗都市硬碰硬！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "梶木渔太",
+          "emotion": "determined",
+          "text": "城之内！这张「传说的渔人」寄托着我父亲的灵魂！加上「海」、「龙卷海流壁」和「要塞鲸」，来尝尝大海的怒涛吧！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "fierce",
+          "text": "真是一场痛快的决斗！我也不会输的，魔导电子巨人、铁骑士、人造人，全军突击！"
+        }
+      ],
+      "outroDialogue": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "呼……真是场畅快淋漓的好决斗！梶木，你的「传说的渔人」和「要塞鲸」我会连同你的梦想一起带进决赛！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "梶木渔太",
+          "emotion": "determined",
+          "text": "哈哈，输得心服口服！城之内，把「传说的渔人」托付给你这个真正的决斗者，我父亲也会感到欣慰的！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "两位热血决斗者惺惺相惜，城之内带着「传说的渔人」与「要塞鲸」向决斗都市八强高歌猛进！"
+        }
+      ],
+      "outroSideAWin": [
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "victory",
+          "text": "呼……真是场畅快淋漓的好决斗！梶木，你的「传说的渔人」和「要塞鲸」我会连同你的梦想一起带进决赛！"
+        },
+        {
+          "speakerSide": "B",
+          "speakerName": "梶木渔太",
+          "emotion": "determined",
+          "text": "哈哈，输得心服口服！城之内，把「传说的渔人」托付给你这个真正的决斗者，我父亲也会感到欣慰的！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "victory",
+          "text": "两位热血决斗者惺惺相惜，城之内带着「传说的渔人」与「要塞鲸」向决斗都市八强高歌猛进！"
+        }
+      ],
+      "outroSideBWin": [
+        {
+          "speakerSide": "B",
+          "speakerName": "梶木渔太",
+          "emotion": "victory",
+          "text": "大海是不败的！「传说的渔人」与「要塞鲸」冲破了一切阻碍！感谢你带来这么热血的对决，城之内！"
+        },
+        {
+          "speakerSide": "A",
+          "speakerName": "城之内克也",
+          "emotion": "shock",
+          "text": "可恶……海加上龙卷海流壁的铁壁实在太难突破了，输给你我心服口服！"
+        },
+        {
+          "speakerSide": "NARRATOR",
+          "speakerName": "旁白",
+          "emotion": "normal",
+          "text": "【IF 分支】梶木渔太以海之铁壁与要塞鲸力克城之内，带着父亲的信念扬帆挺进决斗都市决赛圈！"
         }
       ]
     }

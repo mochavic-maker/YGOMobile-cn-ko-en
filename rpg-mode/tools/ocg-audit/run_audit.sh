@@ -292,7 +292,7 @@ case "$CMD" in
     benchmark)
         build_native_lib
         compile_java_runners
-        java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgCanonBenchmark "$REPO_ROOT" "${1:-100}" "${2:-6}" "${3:-20261130}"
+        java -Djava.library.path="$WORK_DIR" -cp "$(get_cp)" RpgCanonBenchmark "$REPO_ROOT" "${1:-100}" "${2:-6}" "${3:-20261130}" "${4:-}"
         ;;
     inject_benchmark)
         inject_benchmark

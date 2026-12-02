@@ -27,7 +27,7 @@ public final class TimelineEngine {
     /** Clamps a YYYY-MM-DD date string into the catalog's supported timeline range. */
     public static String clampDate(RpgCatalog catalog, String date) {
         String minD = (catalog != null && catalog.minTimelineDate != null) ? catalog.minTimelineDate : "1999-02-04";
-        String maxD = (catalog != null && catalog.maxTimelineDate != null) ? catalog.maxTimelineDate : "1999-12-31";
+        String maxD = (catalog != null && catalog.maxTimelineDate != null) ? catalog.maxTimelineDate : "2000-12-31";
         if (date == null || date.length() != 10) return minD;
         if (date.compareTo(minD) < 0) return minD;
         if (date.compareTo(maxD) > 0) return maxD;

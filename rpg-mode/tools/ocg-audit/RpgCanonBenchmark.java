@@ -117,6 +117,12 @@ public class RpgCanonBenchmark {
         int h2hGames = args.length > 1 ? Integer.parseInt(args[1]) : 100;
         int rrGamesPerPair = args.length > 2 ? Integer.parseInt(args[2]) : 6;
         long seedBase = args.length > 3 ? Long.parseLong(args[3]) : 20261130L;
+        Set<String> idFilter = new HashSet<>();
+        if (args.length > 4 && args[4] != null && !args[4].trim().isEmpty()) {
+            for (String s : args[4].split(",")) {
+                if (!s.trim().isEmpty()) idFilter.add(s.trim());
+            }
+        }
 
         if (!OcgDuelEngine.isAvailable()) throw new IllegalStateException("libygoengine.so unavailable");
         if (!OcgDuelEngine.init(RES_ROOT, new String[]{RES_ROOT + "/cards.cdb"}, false)) {
@@ -133,15 +139,33 @@ public class RpgCanonBenchmark {
         List<OcgCanonDuel> canonDuels = catalog.canonDuels != null ? catalog.canonDuels : Collections.emptyList();
         List<AiOpponent> allOpponents = AiDeckGenerator.getDemoOpponents();
         Random masterRng = new Random(seedBase);
+        Map<String, DuelBenchmarkOut> existingById = new LinkedHashMap<>();
+        File outFile = new File("/tmp/ocg_linux/canon_benchmark_results.json");
+        if (!idFilter.isEmpty() && outFile.exists()) {
+            try (Reader r = new InputStreamReader(new FileInputStream(outFile), StandardCharsets.UTF_8)) {
+                DuelBenchmarkOut[] prev = new Gson().fromJson(r, DuelBenchmarkOut[].class);
+                if (prev != null) {
+                    for (DuelBenchmarkOut item : prev) {
+                        if (item != null && item.id != null) existingById.put(item.id, item);
+                    }
+                }
+            }
+        }
         List<DuelBenchmarkOut> results = new ArrayList<>();
         long t0 = System.currentTimeMillis();
         int grandTotalDuels = 0;
 
-        System.out.printf("Canon Benchmark | Duels=%d | H2H=%d games | RR=%d games/pair | Seed=%d%n",
-                canonDuels.size(), h2hGames, rrGamesPerPair, seedBase);
+        System.out.printf("Canon Benchmark | Duels=%d | H2H=%d games | RR=%d games/pair | Seed=%d%s%n",
+                canonDuels.size(), h2hGames, rrGamesPerPair, seedBase,
+                idFilter.isEmpty() ? "" : (" | Filter=" + idFilter.size()));
 
         for (int idx = 0; idx < canonDuels.size(); idx++) {
             OcgCanonDuel cd = canonDuels.get(idx);
+            if (!idFilter.isEmpty() && !idFilter.contains(cd.id)) {
+                DuelBenchmarkOut kept = existingById.get(cd.id);
+                if (kept != null) results.add(kept);
+                continue;
+            }
             OcgRuleSet ruleSet = TimelineEngine.getActiveRuleSet(catalog, cd.timelineDate);
             writeRuleScript(ruleSet, cd.timelineDate);
 
@@ -254,8 +278,8 @@ public class RpgCanonBenchmark {
             out.rankB = rankB;
             results.add(out);
 
-            System.out.printf("[%2d/14] %-44s (%s, N=%2d) | H2H: %4.1f%%-%4.1f%% | A(%s): %s级 Elo %4d (±%2d, #%2d/%2d) | B(%s): %s级 Elo %4d (±%2d, #%2d/%2d)%n",
-                    idx + 1, cd.id, cd.timelineDate, n,
+            System.out.printf("[%2d/%2d] %-44s (%s, N=%2d) | H2H: %4.1f%%-%4.1f%% | A(%s): %s级 Elo %4d (±%2d, #%2d/%2d) | B(%s): %s级 Elo %4d (±%2d, #%2d/%2d)%n",
+                    idx + 1, canonDuels.size(), cd.id, cd.timelineDate, n,
                     wrA, wrB,
                     out.nameA, out.tierA, out.eloA, out.eloSeA, rankA, n,
                     out.nameB, out.tierB, out.eloB, out.eloSeB, rankB, n);

@@ -22,10 +22,34 @@ public final class RpgAiCardKnowledge {
     public static final int POLYMERIZATION = 24094653;         // 融合
     public static final int MONSTER_REBORN = 83764718;         // 死者苏生
     public static final int SWORDS_OF_REVEALING_LIGHT = 72302403; // 光之护封剑
+    public static final int CONFISCATION = 17375316;           // 押收 (MR 2000-04-20)
+    public static final int DELINQUENT_DUO = 44763025;         // 恶作剧的双子恶魔 (MR)
+    public static final int FORCEFUL_SENTRY = 42829885;        // 强引的番兵 (MR)
+    public static final int SNATCH_STEAL = 45986603;           // 强夺 (MR)
+    public static final int PAINFUL_CHOICE = 74191942;         // 苦涩的选择 (MR)
+    public static final int UPSTART_GOBLIN = 70368879;         // 成金哥布林 (MR)
+    public static final int PREMATURE_BURIAL = 70828912;       // 过早的埋葬 (CA 2000-09-28)
+    public static final int THE_SHALLOW_GRAVE = 43434803;      // 过浅的墓穴 (CA)
+    public static final int CARD_DESTRUCTION = 72892473;       // 手札抹杀 (EX-R 2000-11-23)
+    public static final int SOUL_EXCHANGE = 68005187;          // 灵魂交错 (EX-R)
+    public static final int DARK_MAGIC_CURTAIN = 99789342;     // 黑魔术的幕帘 (PP4 2000-12-23)
+    public static final int THOUSAND_KNIVES = 63391643;        // 千把刀 (PP4)
+    public static final int MYSTIC_BOX = 25774450;             // 死之魔术箱 (PP4)
+    public static final int RIRYOKU = 34016756;                // 原力 (DM4 2000-12-07)
 
     // ===== Removal & Board Control Spells =====
     public static final int HARPIES_FEATHER_DUSTER = 18144506; // 鹰身女妖的羽毛扫
-    public static final int HEAVY_STORM = 19613556;            // 大岚
+    public static final int HEAVY_STORM = 19613556;            // 大风暴 (Booster 7)
+    public static final int GIANT_TRUNADE = 42703248;          // 飓风 (MR)
+    public static final int MYSTICAL_SPACE_TYPHOON = 5318639;  // 旋风 (MR)
+    public static final int NOBLEMAN_OF_CROSSOUT = 71044499;   // 抹杀之使徒 (CA)
+    public static final int NOBLEMAN_OF_EXTERMINATION = 17449108; // 扑灭之使徒 (CA)
+    public static final int RUSH_RECKLESSLY = 70046172;        // 突进 (MR)
+    public static final int LIMITER_REMOVAL = 23171610;        // 限制解除 (TB 2000-12-14)
+    public static final int COLD_WAVE = 60682203;              // 大寒波 (TB)
+    public static final int MESSENGER_OF_PEACE = 44656491;     // 和平使者 (PS 2000-07-13)
+    public static final int NIGHTMARES_STEELCAGE = 58775978;   // 噩梦之铁槛 (VB3 2000-12-21)
+    public static final int INSECT_BARRIER = 23615409;         // 昆虫障壁 (TB)
     public static final int RAIGEKI = 12580477;                // 雷击
     public static final int DARK_HOLE = 53129443;              // 黑洞
     public static final int CHANGE_OF_HEART = 4031928;         // 心变
@@ -34,6 +58,7 @@ public final class RpgAiCardKnowledge {
     public static final int STOP_DEFENSE = 63102017;           // 『守备』封禁
 
     // ===== Burn & LP Spells =====
+    public static final int TREMENDOUS_FIRE = 46918794;        // 火炎地狱 (B7: 1000 opp / 500 self)
     public static final int OOKAZI = 19523799;                 // 昼夜的大火灾 (800)
     public static final int FINAL_FLAME = 73134081;            // 火刑 (600)
     public static final int HINOTAMA = 46130346;               // 火球 (500)
@@ -51,6 +76,10 @@ public final class RpgAiCardKnowledge {
     public static final int FLUTE_OF_SUMMONING_DRAGON = 43973174; // 呼龙笛 (EX)
 
     // ===== Equip Spells =====
+    public static final int AXE_OF_DESPAIR = 40619825;         // 恶魔之斧 (MR, +1000)
+    public static final int MALEVOLENT_NUZZLER = 99597615;     // 恶魔之吻 (MR, +700)
+    public static final int MEGAMORPH = 22046459;              // 巨大化 (PS, 2x if lower LP)
+    public static final int SWORD_OF_DRAGONS_SOUL = 61405855;  // 龙魂之剑 (DM4, Warrior +700)
     public static final int SWORD_OF_DARK_DESTRUCTION = 37120512; // 暗之破神剑 (DARK +400/-200)
     public static final int ELFS_LIGHT = 39897277;             // 精灵之光 (LIGHT +400/-200)
     public static final int INVIGORATION = 98374133;           // 觉醒 (EARTH +400/-200)
@@ -132,6 +161,19 @@ public final class RpgAiCardKnowledge {
     public static final int TORNADO_WALL = 18605135;           // 龙卷海流壁
     public static final int SHADOW_OF_EYES = 58621589;         // 诱惑之影
     public static final int GIFT_OF_THE_MYSTICAL_ELF = 98299011; // 圣精灵的祝福
+    public static final int IMPERIAL_ORDER = 61740673;         // 王宫的敕命 (CA)
+    public static final int RING_OF_DESTRUCTION = 83555666;    // 破坏轮 (DM4)
+    public static final int MAGIC_CYLINDER = 62279055;         // 魔法筒 (PP4)
+    public static final int WIDESPREAD_RUIN = 77754944;        // 万能地雷 阔剑式 (DM3)
+    public static final int CEASEFIRE = 36468556;              // 停战协定 (CA)
+    public static final int BACKUP_SOLDIER = 36280194;         // 补充要员 (CA)
+    public static final int GRAVITY_BIND = 85742772;           // 超重力网 (TB)
+    public static final int DUST_TORNADO = 60082869;           // 沙尘大龙卷 (CA)
+    public static final int WINDSTORM_OF_ETAQUA = 59744639;    // 伊塔库亚的暴风 (DM4)
+    public static final int ANTI_SPELL_FRAGRANCE = 58921041;   // 魔封的芳香 (DM4)
+    public static final int TIME_MACHINE = 80987696;           // 时间机械 (DM3 Guide2)
+    public static final int MAGICAL_ARM_SHIELD = 96008713;     // 魔术臂盾 (DM4)
+    public static final int TIME_SEAL = 35316708;              // 刻之封印 (PS)
 
     // ===== Key Monsters =====
     public static final int EXODIA_HEAD = 33396948;            // 被封印的艾克佐迪亚
@@ -152,6 +194,8 @@ public final class RpgAiCardKnowledge {
     public static final int REAPER_OF_THE_CARDS = 33066139;    // 猎卡死神 (Vol.3)
     public static final int TRAP_MASTER = 46461247;            // 陷阱大师 (Booster 5)
     public static final int MORPHING_JAR = 33508719;           // 变形壶
+    public static final int CYBER_JAR = 34124316;              // 电子壶 (PS)
+    public static final int MORPHING_JAR_2 = 79106360;         // 混沌壶 (CA)
     public static final int NEEDLE_WORM = 81843628;            // 针虫
     public static final int WALL_OF_ILLUSION = 13945283;       // 幻影壁
     public static final int LORD_OF_D = 17985575;              // 龙之支配者 (EX)
@@ -172,10 +216,33 @@ public final class RpgAiCardKnowledge {
     public static final int MILLENNIUM_SHIELD = 32012841;      // 千年盾
     public static final int HARPIE_LADY = 76812113;            // 鹰身女郎
     public static final int HARPIE_LADY_SISTERS = 12206212;    // 鹰身女郎三姐妹
+    public static final int JINZO = 77585513;                  // 人造人-念力震慑者 (CA)
+    public static final int SINISTER_SERPENT = 8131171;        // 杀人蛇 (DM3)
+    public static final int GOBLIN_ATTACK_FORCE = 78658564;    // 哥布林突击部队 (TB)
+    public static final int VORSE_RAIDER = 14898066;           // 血腥魔兽人 (DM4)
+    public static final int MAHA_VAILO = 93013676;             // 魔导战士 马哈·瓦伊洛 (MR)
+    public static final int THUNDER_DRAGON = 31786629;         // 雷龙 (Vol.7)
+    public static final int SONIC_BIRD = 57617178;             // 音速鸟 (MR)
+    public static final int SENJU_THOUSAND_HANDS = 23401839;   // 千手神 (MR)
+    public static final int MYSTIC_TOMATO = 83011277;          // 杀手番茄 (PS)
+    public static final int GIANT_RAT = 97017120;              // 巨大老鼠 (PS)
+    public static final int SHINING_ANGEL = 95956346;          // 闪光天使 (PS)
+    public static final int MOTHER_GRIZZLY = 57839750;         // 母灰熊 (PS)
+    public static final int UFO_TURTLE = 60806437;             // UFO龟 (PS)
+    public static final int FLYING_KAMAKIRI = 84834865;        // 飞螳螂 (PS)
+    public static final int GEARFRIED_IRON_KNIGHT = 423705;    // 铁骑士 基亚·弗里德 (TB)
+    public static final int DARK_MAGICIAN_GIRL = 38033121;     // 黑魔术少女 (DM3 Tourney)
+    public static final int BUSTER_BLADER = 78193831;          // 破坏剑士 (CA)
+    public static final int FIEND_MEGACYBER = 66362965;        // 魔导电子巨人 (TB)
+    public static final int LEGENDARY_FISHERMAN = 3643300;     // 传说之渔人 (TB)
+    public static final int INSECT_QUEEN = 91512835;           // 昆虫女王 (DM3)
+    public static final int PARASITE_PARACIDE = 27911549;      // 寄生虫 帕拉赛德 (CA)
+    public static final int WHITE_MAGICAL_HAT = 15150365;      // 白魔导士 绒儿 (PS)
 
     public static final int BLUE_EYES_ULTIMATE = 23995346;     // 青眼究极龙
     public static final int METEOR_BLACK_DRAGON = 90660762;    // 陨石黑龙
     public static final int BLACK_SKULL_DRAGON = 11901678;     // 暗黑魔龙
+    public static final int TWIN_HEADED_THUNDER_DRAGON = 54752875; // 双头雷龙
     public static final int BLUE_EYES = 89631139;              // 青眼白龙
     public static final int SUMMONED_SKULL = 70781052;         // 恶魔召唤
     public static final int DARK_MAGICIAN = 46986414;          // 黑魔术师
@@ -193,11 +260,13 @@ public final class RpgAiCardKnowledge {
 
     public static final Set<Integer> FLIP_MONSTERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             MAGICIAN_OF_FAITH, MASK_OF_DARKNESS, MAN_EATER_BUG, HANE_HANE, PENGUIN_SOLDIER,
-            SKELENGEL, ARMED_NINJA, REAPER_OF_THE_CARDS, TRAP_MASTER, MORPHING_JAR, NEEDLE_WORM
+            SKELENGEL, ARMED_NINJA, REAPER_OF_THE_CARDS, TRAP_MASTER, MORPHING_JAR,
+            CYBER_JAR, MORPHING_JAR_2, NEEDLE_WORM, PARASITE_PARACIDE
     )));
 
     public static final Set<Integer> SEARCHER_MONSTERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            SANGAN, WITCH_OF_BLACK_FOREST
+            SANGAN, WITCH_OF_BLACK_FOREST, MYSTIC_TOMATO, GIANT_RAT, SHINING_ANGEL,
+            MOTHER_GRIZZLY, UFO_TURTLE, FLYING_KAMAKIRI
     )));
 
     public static final Set<Integer> FUSION_SUBS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
@@ -205,6 +274,7 @@ public final class RpgAiCardKnowledge {
     )));
 
     public static final Set<Integer> EQUIP_SPELLS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            AXE_OF_DESPAIR, MALEVOLENT_NUZZLER, MEGAMORPH, SWORD_OF_DRAGONS_SOUL,
             SWORD_OF_DARK_DESTRUCTION, ELFS_LIGHT, INVIGORATION, BURNING_SPEAR, STEEL_SHELL, GUST_FAN,
             LEGENDARY_SWORD, BEAST_FANGS, BOOK_OF_SECRET_ARTS, DARK_ENERGY, VIOLET_CRYSTAL,
             LASER_CANNON_ARMOR, VILE_GERMS, POWER_OF_KAISHIN, MACHINE_CONVERSION_FACTORY,
@@ -214,10 +284,13 @@ public final class RpgAiCardKnowledge {
     )));
 
     public static final Set<Integer> HIGH_THREAT_SPELLS_TO_NEGATE = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            RAIGEKI, DARK_HOLE, HARPIES_FEATHER_DUSTER, HEAVY_STORM, MONSTER_REBORN,
+            RAIGEKI, DARK_HOLE, HARPIES_FEATHER_DUSTER, HEAVY_STORM, GIANT_TRUNADE, MONSTER_REBORN,
+            PREMATURE_BURIAL, SNATCH_STEAL, CONFISCATION, DELINQUENT_DUO, FORCEFUL_SENTRY, PAINFUL_CHOICE,
+            CARD_DESTRUCTION, NOBLEMAN_OF_CROSSOUT, LIMITER_REMOVAL, DARK_MAGIC_CURTAIN, THOUSAND_KNIVES,
             CHANGE_OF_HEART, BRAIN_CONTROL, POT_OF_GREED, GRACEFUL_CHARITY, LAST_WILL, POLYMERIZATION,
             TRIBUTE_TO_THE_DOOMED, SWORDS_OF_REVEALING_LIGHT, CRUSH_CARD_VIRUS, MIRROR_FORCE,
-            MIRROR_WALL, CALL_OF_THE_HAUNTED, TOON_WORLD, SOLEMN_JUDGMENT, TRAP_HOLE, ROYAL_DECREE
+            MIRROR_WALL, CALL_OF_THE_HAUNTED, TOON_WORLD, SOLEMN_JUDGMENT, TRAP_HOLE, ROYAL_DECREE,
+            IMPERIAL_ORDER, RING_OF_DESTRUCTION, MAGIC_CYLINDER, WIDESPREAD_RUIN, CEASEFIRE
     )));
 
     private static final Map<Integer, Integer> BURN_DAMAGE = new HashMap<>();
@@ -225,6 +298,7 @@ public final class RpgAiCardKnowledge {
     private static final Map<Integer, Integer> TRAP_RECOVERY_PRIORITY = new HashMap<>();
 
     static {
+        BURN_DAMAGE.put(TREMENDOUS_FIRE, 1000);
         BURN_DAMAGE.put(OOKAZI, 800);
         BURN_DAMAGE.put(FINAL_FLAME, 600);
         BURN_DAMAGE.put(HINOTAMA, 500);
@@ -234,16 +308,27 @@ public final class RpgAiCardKnowledge {
         // Magician of Faith priority
         SPELL_RECOVERY_PRIORITY.put(POT_OF_GREED, 100);
         SPELL_RECOVERY_PRIORITY.put(RAIGEKI, 95);
+        SPELL_RECOVERY_PRIORITY.put(DELINQUENT_DUO, 94);
         SPELL_RECOVERY_PRIORITY.put(GRACEFUL_CHARITY, 92);
+        SPELL_RECOVERY_PRIORITY.put(SNATCH_STEAL, 91);
         SPELL_RECOVERY_PRIORITY.put(MONSTER_REBORN, 90);
+        SPELL_RECOVERY_PRIORITY.put(PREMATURE_BURIAL, 89);
         SPELL_RECOVERY_PRIORITY.put(CHANGE_OF_HEART, 88);
+        SPELL_RECOVERY_PRIORITY.put(FORCEFUL_SENTRY, 87);
+        SPELL_RECOVERY_PRIORITY.put(CONFISCATION, 86);
         SPELL_RECOVERY_PRIORITY.put(BRAIN_CONTROL, 86);
         SPELL_RECOVERY_PRIORITY.put(HARPIES_FEATHER_DUSTER, 84);
+        SPELL_RECOVERY_PRIORITY.put(HEAVY_STORM, 83);
         SPELL_RECOVERY_PRIORITY.put(DARK_HOLE, 82);
+        SPELL_RECOVERY_PRIORITY.put(PAINFUL_CHOICE, 81);
         SPELL_RECOVERY_PRIORITY.put(LAST_WILL, 80);
+        SPELL_RECOVERY_PRIORITY.put(NOBLEMAN_OF_CROSSOUT, 78);
+        SPELL_RECOVERY_PRIORITY.put(CARD_DESTRUCTION, 77);
         SPELL_RECOVERY_PRIORITY.put(SWORDS_OF_REVEALING_LIGHT, 75);
+        SPELL_RECOVERY_PRIORITY.put(MYSTICAL_SPACE_TYPHOON, 74);
         SPELL_RECOVERY_PRIORITY.put(TOON_WORLD, 72);
         SPELL_RECOVERY_PRIORITY.put(TRIBUTE_TO_THE_DOOMED, 70);
+        SPELL_RECOVERY_PRIORITY.put(AXE_OF_DESPAIR, 69);
         SPELL_RECOVERY_PRIORITY.put(FISSURE, 68);
         SPELL_RECOVERY_PRIORITY.put(OOKAZI, 65);
         SPELL_RECOVERY_PRIORITY.put(FINAL_FLAME, 60);
@@ -252,18 +337,26 @@ public final class RpgAiCardKnowledge {
 
         // Mask of Darkness priority
         TRAP_RECOVERY_PRIORITY.put(CRUSH_CARD_VIRUS, 100);
+        TRAP_RECOVERY_PRIORITY.put(IMPERIAL_ORDER, 98);
+        TRAP_RECOVERY_PRIORITY.put(RING_OF_DESTRUCTION, 96);
         TRAP_RECOVERY_PRIORITY.put(MIRROR_FORCE, 95);
+        TRAP_RECOVERY_PRIORITY.put(MAGIC_CYLINDER, 93);
         TRAP_RECOVERY_PRIORITY.put(MIRROR_WALL, 92);
         TRAP_RECOVERY_PRIORITY.put(SOLEMN_JUDGMENT, 90);
-        TRAP_RECOVERY_PRIORITY.put(CALL_OF_THE_HAUNTED, 88);
+        TRAP_RECOVERY_PRIORITY.put(CALL_OF_THE_HAUNTED, 89);
+        TRAP_RECOVERY_PRIORITY.put(WIDESPREAD_RUIN, 87);
+        TRAP_RECOVERY_PRIORITY.put(CEASEFIRE, 86);
         TRAP_RECOVERY_PRIORITY.put(TRAP_HOLE, 85);
         TRAP_RECOVERY_PRIORITY.put(KUNAI_WITH_CHAIN, 83);
         TRAP_RECOVERY_PRIORITY.put(NEGATE_ATTACK, 82);
+        TRAP_RECOVERY_PRIORITY.put(DUST_TORNADO, 81);
         TRAP_RECOVERY_PRIORITY.put(WABOKU, 80);
         TRAP_RECOVERY_PRIORITY.put(SHADOW_SPELL, 79);
         TRAP_RECOVERY_PRIORITY.put(METALMORPH, 78);
         TRAP_RECOVERY_PRIORITY.put(SPELLBINDING_CIRCLE, 77);
         TRAP_RECOVERY_PRIORITY.put(HORN_OF_HEAVEN, 76);
+        TRAP_RECOVERY_PRIORITY.put(BACKUP_SOLDIER, 75);
+        TRAP_RECOVERY_PRIORITY.put(GRAVITY_BIND, 74);
         TRAP_RECOVERY_PRIORITY.put(ROYAL_DECREE, 72);
         TRAP_RECOVERY_PRIORITY.put(SEVEN_TOOLS, 70);
         TRAP_RECOVERY_PRIORITY.put(JUST_DESSERTS, 68);
@@ -338,8 +431,11 @@ public final class RpgAiCardKnowledge {
         return canEquipTarget(equipCode, 0, attribute, race);
     }
 
-    /** Returns true if the given 1999 equip spell can legally equip the specific face-up monster. */
+    /** Returns true if the given equip spell can legally equip the specific face-up monster. */
     public static boolean canEquipTarget(int equipCode, int monsterCode, int attribute, int race) {
+        if (monsterCode == GEARFRIED_IRON_KNIGHT) {
+            return false; // Gearfried immediately destroys any Equip Card equipped to it!
+        }
         // YGOPro attribute bitmasks: EARTH=0x1, WATER=0x2, FIRE=0x4, WIND=0x8, LIGHT=0x10, DARK=0x20
         // YGOPro race bitmasks: Warrior=0x1, Spellcaster=0x2, Fairy=0x4, Fiend=0x8, Zombie=0x10,
         // Machine=0x20, Aqua=0x40, Pyro=0x80, Rock=0x100, WingedBeast=0x200, Plant=0x400,
@@ -348,6 +444,7 @@ public final class RpgAiCardKnowledge {
             case CYBER_SHIELD:
                 return monsterCode == HARPIE_LADY || monsterCode == HARPIE_LADY_SISTERS;
             case SEVEN_COMPLETED:                return (race & 0x20) != 0;
+            case SWORD_OF_DRAGONS_SOUL:          return (race & 0x01) != 0;
             case SWORD_OF_DARK_DESTRUCTION:      return (attribute & 0x20) != 0;
             case ELFS_LIGHT:
             case 82878489:                       return (attribute & 0x10) != 0; // 光之城
@@ -376,9 +473,12 @@ public final class RpgAiCardKnowledge {
         }
     }
 
-    /** Returns ATK bonus granted by a known 1999 equip spell (used for summoning & combat planning). */
+    /** Returns ATK bonus granted by a known equip spell (used for summoning & combat planning). */
     public static int getEquipAtkBonus(int equipCode) {
         switch (equipCode) {
+            case AXE_OF_DESPAIR: return 1000;
+            case MALEVOLENT_NUZZLER:
+            case SWORD_OF_DRAGONS_SOUL:
             case SALAMANDRA:
             case 82878489:
             case SEVEN_COMPLETED:
@@ -411,12 +511,52 @@ public final class RpgAiCardKnowledge {
         }
     }
 
+    public static final int COPYCAT = 88032456;                // 复制猫 (0/0 copies opp ATK/DEF)
+    public static final int BLAST_SPHERE = 26302522;           // 球体时限炸弹 (equips to opp attacker)
+    public static final int DRAGON_CAPTURE_JAR = 50045299;     // 龙族封印之壶
+    public static final int TOON_MERMAID = 65458948;           // 卡通人鱼
+    public static final int MANGA_RYU_RAN = 38369349;          // 卡通蛋龙
+    public static final int BLUE_EYES_TOON_DRAGON = 53183600;  // 青眼卡通龙
+    public static final int TOON_SUMMONED_SKULL = 91842653;    // 卡通恶魔
+    public static final int GREAT_MOTH = 14141448;             // 大飞蛾
+    public static final int PERFECTLY_ULTIMATE_GREAT_MOTH = 48579379; // 究极完全态大飞蛾
+    public static final int LARVAE_MOTH = 87756343;            // 飞蛾幼虫
+    public static final int GATE_GUARDIAN = 25833572;          // 门之守护神
+    public static final int METALZOA = 50705071;               // 钢铁恶魔兽灵
+    public static final int RED_EYES_BLACK_METAL_DRAGON = 64335804; // 真红眼黑铁龙
+
+    public static boolean isToonMonster(int code) {
+        return code == TOON_MERMAID
+                || code == MANGA_RYU_RAN
+                || code == BLUE_EYES_TOON_DRAGON
+                || code == TOON_SUMMONED_SKULL;
+    }
+
+    /** Monsters that CANNOT be Normal Summoned / Tribute Summoned (Special Summon only). */
+    public static boolean isCannotNormalSummon(int code) {
+        return isToonMonster(code)
+                || code == GREAT_MOTH
+                || code == PERFECTLY_ULTIMATE_GREAT_MOTH
+                || code == LARVAE_MOTH
+                || code == GATE_GUARDIAN
+                || code == WALL_SHADOW
+                || code == METALZOA
+                || code == RED_EYES_BLACK_METAL_DRAGON
+                || code == 75347539 // Valkyrion
+                || code == 49064413 // The Masked Beast
+                || code == 31829185; // Dark Necrofear
+    }
+
     /**
      * Returns true if this Spell is low-opportunity-cost enough to Set face-down as a 1-card
      * Trap Hole bluff ("ブラフ伏せ") when we have 0 Traps set. High-value core Spells (Dark Hole,
-     * Raigeki, Fissure, Monster Reborn, Change of Heart, Pot of Greed, etc.) are NEVER bluffed.
+     * Raigeki, Fissure, Monster Reborn, Change of Heart, Pot of Greed, Axe of Despair, Megamorph, etc.) are NEVER bluffed.
      */
     public static boolean isSafeBluffSpell(int code) {
+        if (code == AXE_OF_DESPAIR || code == MALEVOLENT_NUZZLER || code == MEGAMORPH
+                || code == SNATCH_STEAL || code == PREMATURE_BURIAL || code == BLACK_PENDANT) {
+            return false;
+        }
         return isEquipSpell(code)
                 || code == STOP_DEFENSE
                 || code == DE_SPELL
@@ -447,7 +587,7 @@ public final class RpgAiCardKnowledge {
                 return (raceMask & (0x2000 | 0x200 | 0x1000)) != 0 ? 200 : 0; // Dragon/Winged Beast/Thunder
             case YAMI:
                 if ((raceMask & (0x08 | 0x02)) != 0) return 200; // Fiend/Spellcaster
-                if ((raceMask & 0x04) != 0) return -200; // Fairy
+                if ((raceMask & (0x04)) != 0) return -200; // Fairy
                 return 0;
             case WASTELAND:
                 return (raceMask & (0x10000 | 0x10 | 0x100)) != 0 ? 200 : 0; // Dinosaur/Zombie/Rock

@@ -721,7 +721,9 @@ public class RpgRoundRobinAudit {
                     }
                 } else if (code == RpgAiCardKnowledge.STOP_DEFENSE) {
                     stopDefUsed[p] = true;
-                } else if (RpgAiCardKnowledge.isEquipSpell(code)) {
+                } else if (loc == 8 && RpgAiCardKnowledge.isEquipSpell(code)
+                        && code != RpgAiCardKnowledge.SNATCH_STEAL
+                        && code != RpgAiCardKnowledge.PREMATURE_BURIAL) {
                     equipUsed[p] = true;
                     if (turn == 1 || curPhase == RpgAiDuelState.PHASE_MAIN2) {
                         recordAnomaly("WASTED_EQUIP_IN_M2_OR_T1", date, match, turn,
@@ -779,14 +781,20 @@ public class RpgRoundRobinAudit {
             }
             case MSG_EQUIP: {
                 if (body.length < 8) return;
-                int c1 = b.get() & 1; b.get(); b.get(); b.get();
+                int c1 = b.get() & 1; int l1 = b.get() & 0xFF; int s1 = b.get() & 0xFF; b.get();
                 int c2 = b.get() & 1; int l2 = b.get() & 0xFF; int s2 = b.get() & 0xFF; b.get();
+                RpgAiDuelState.CardSlot eqCard = states[c1].getCard(0, l1, s1);
                 RpgAiDuelState.CardSlot target = states[c1].getCard(states[c1].localPlayer(c2), l2, s2);
                 log.append("    装备 -> ").append(pNames[c2]).append(" ")
                         .append(target != null ? cardName(catalog, target.code) : "M" + (s2 + 1)).append("\n");
-                if (c1 != c2) {
+                boolean isLegitOppEquip = (eqCard != null && (eqCard.code == RpgAiCardKnowledge.BLAST_SPHERE
+                        || eqCard.code == RpgAiCardKnowledge.SNATCH_STEAL
+                        || eqCard.code == 40240595)) // Cocoon of Evolution
+                        || (target != null && (target.code == RpgAiCardKnowledge.RELINQUISHED
+                        || target.code == RpgAiCardKnowledge.THOUSAND_EYES_RESTRICT));
+                if (c1 != c2 && !isLegitOppEquip) {
                     recordAnomaly("SELF_EQUIP_OPP_MONSTER", date, match, turn,
-                            pNames[c1] + " equipped OPPONENT's monster!", logPath);
+                            pNames[c1] + " equipped OPPONENT's monster with " + (eqCard != null ? cardName(catalog, eqCard.code) : "?") + "!", logPath);
                 }
                 break;
             }
@@ -828,7 +836,9 @@ public class RpgRoundRobinAudit {
                     String why = (reason & 0x20) != 0 ? "战破" : ((reason & 0x02) != 0 ? "解放" : ((reason & 0x40) != 0 ? "效破" : "送墓"));
                     log.append("    ").append(pNames[oc]).append("「").append(cardName(catalog, code)).append("」").append(why).append("\n");
                 } else if (ol == 4 && nl == 4 && oc != nc) {
-                    if (nc == curTurnProto && curPhase != RpgAiDuelState.PHASE_END) {
+                    if (nc == curTurnProto && curPhase != RpgAiDuelState.PHASE_END
+                            && (states[nc].lastActivatingCode == RpgAiCardKnowledge.CHANGE_OF_HEART
+                            || states[nc].lastActivatingCode == RpgAiCardKnowledge.BRAIN_CONTROL)) {
                         cohUsed[nc] = true;
                     }
                     log.append("    「").append(cardName(catalog, code)).append("」控制权转移 ").append(pNames[oc]).append("->").append(pNames[nc]).append("\n");
@@ -838,11 +848,15 @@ public class RpgRoundRobinAudit {
                             && states[oc].getUniqueExodiaPiecesInHand().size() >= 2) {
                         boolean forcedDiscard = states[oc].lastActivatingCode == RpgAiCardKnowledge.MORPHING_JAR
                                 || states[oc].lastActivatingCode == 72892473 // Card Destruction
-                                || states[oc].lastActivatingCode == RpgAiCardKnowledge.CRUSH_CARD_VIRUS;
+                                || states[oc].lastActivatingCode == RpgAiCardKnowledge.CRUSH_CARD_VIRUS
+                                || states[oc].lastActivatingCode == RpgAiCardKnowledge.DELINQUENT_DUO
+                                || states[oc].lastActivatingCode == RpgAiCardKnowledge.CONFISCATION;
                         for (RpgAiDuelState.ChainLink cl : states[oc].currentChain) {
                             if (cl.code == RpgAiCardKnowledge.MORPHING_JAR
                                     || cl.code == 72892473 // Card Destruction
-                                    || cl.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                                    || cl.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS
+                                    || cl.code == RpgAiCardKnowledge.DELINQUENT_DUO
+                                    || cl.code == RpgAiCardKnowledge.CONFISCATION) {
                                 forcedDiscard = true;
                                 break;
                             }
@@ -923,9 +937,21 @@ public class RpgRoundRobinAudit {
                 RpgAiStrategy.BattleCmdPrompt p = strat.parseBattleCmd(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN));
                 if (!p.attackable.isEmpty()) {
                     int sumAtk = 0;
+                    int pantherCount = 0;
+                    int minPantherAtk = Integer.MAX_VALUE;
+                    int totalMons = st.getMonsters(0).size();
                     for (RpgAiStrategy.CmdEntry a : p.attackable) {
                         RpgAiDuelState.CardSlot sl = st.getCard(0, RpgAiDuelState.LOC_MZONE, a.sequence);
-                        sumAtk += sl != null ? Math.max(0, sl.atk) : st.getCardBaseAtk(a.code);
+                        int aAtk = sl != null ? Math.max(0, sl.atk) : st.getCardBaseAtk(a.code);
+                        sumAtk += aAtk;
+                        if (a.code == RpgAiCardKnowledge.PANTHER_WARRIOR) {
+                            pantherCount++;
+                            minPantherAtk = Math.min(minPantherAtk, aAtk);
+                        }
+                    }
+                    // Each Panther Warrior attack consumes 1 other monster as tribute!
+                    if (pantherCount > 0 && pantherCount == totalMons && totalMons >= 2) {
+                        sumAtk -= minPantherAtk;
                     }
                     if (sumAtk >= st.lp[1]) {
                         recordAnomaly("MISSED_BATTLE_LETHAL", date, match, turn,

@@ -14,7 +14,7 @@ public class RpgCatalog {
     public String format = "OCG";
     public String version = "1999-full-v1";
     public String minTimelineDate = "1999-02-04";
-    public String maxTimelineDate = "1999-12-31";
+    public String maxTimelineDate = "2000-12-31";
     public CraftingRules craftingRules = new CraftingRules();
     public List<OcgRuleSet> rules = new ArrayList<>();
     public List<OcgBanlist> banlists = new ArrayList<>();

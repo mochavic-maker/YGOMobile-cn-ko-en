@@ -1277,8 +1277,8 @@
       "revisions": [
         {
           "versionIndex": 1,
-          "effectiveDate": "2000-04-20",
-          "sourceLabel": "2000-04-20 勘误前初版",
+          "effectiveDate": "2000-12-23",
+          "sourceLabel": "PP4 初版",
           "summary": "初版",
           "descCn": "【2000-04-20 勘误前初版】初版（参考现行版区别：BE1：明确发动回合召唤/反转召唤/特殊召唤限制）",
           "flags": [
@@ -1711,8 +1711,8 @@
       "revisions": [
         {
           "versionIndex": 1,
-          "effectiveDate": "2000-07-07",
-          "sourceLabel": "2000-07-07 勘误前初版",
+          "effectiveDate": "2000-07-13",
+          "sourceLabel": "DM3 三圣战神降临 初版无限回收",
           "summary": "GB3 初版无限回收",
           "descCn": "【2000-07-07 勘误前初版】GB3 初版无限回收（参考现行版区别：2015.01.01 禁止解除勘误（1回合1次且下次对方结束阶段除外墓地1只杀人蛇））",
           "flags": [
@@ -2145,8 +2145,8 @@
       "revisions": [
         {
           "versionIndex": 1,
-          "effectiveDate": "2000-07-13",
-          "sourceLabel": "2000-07-13 勘误前初版",
+          "effectiveDate": "2000-09-28",
+          "sourceLabel": "CA 阿努比斯的诅咒 初版自己准备阶段可选付700",
           "summary": "PS 初版自己准备阶段可选付700",
           "descCn": "【2000-07-13 勘误前初版】PS 初版自己准备阶段可选付700（参考现行版区别：2017.01.01 禁止解除勘误（双方准备阶段强制支付700））",
           "flags": [
@@ -2393,8 +2393,8 @@
       "revisions": [
         {
           "versionIndex": 1,
-          "effectiveDate": "2001-07-12",
-          "sourceLabel": "2001-07-12 勘误前初版",
+          "effectiveDate": "2000-04-20",
+          "sourceLabel": "MR 魔法支配者 初版（可变为里侧攻击表示）",
           "summary": "LN 初版",
           "descCn": "【2001-07-12 勘误前初版】LN 初版（参考现行版区别：MR4 勘误：改为变里侧守备（不可变里侧攻击表示））",
           "flags": [
@@ -2517,8 +2517,8 @@
       "revisions": [
         {
           "versionIndex": 1,
-          "effectiveDate": "2000-09-21",
-          "sourceLabel": "2000-09-21 勘误前初版",
+          "effectiveDate": "2000-12-14",
+          "sourceLabel": "TB 千眼圣经 初版",
           "summary": "MR 初版",
           "descCn": "【2000-09-21 勘误前初版】MR 初版（参考现行版区别：TP17：发动条件整理）",
           "flags": [
@@ -2610,8 +2610,8 @@
       "revisions": [
         {
           "versionIndex": 1,
-          "effectiveDate": "2000-07-13",
-          "sourceLabel": "2000-07-13 勘误前初版",
+          "effectiveDate": "2000-09-28",
+          "sourceLabel": "CA 阿努比斯的诅咒 初版",
           "summary": "PS 初版",
           "descCn": "【2000-07-13 勘误前初版】PS 初版（参考现行版区别：SR06：禁止令已存在卡的适用范围重写）",
           "flags": [

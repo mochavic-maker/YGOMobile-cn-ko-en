@@ -33,6 +33,9 @@ public class RpgAiStrategy {
             "NO_TRIBUTE_BEAT",
             "LOWER_BEAT",
             "GOOD_STUFF",
+            "HAND_CONTROL_GOODSTUFF",
+            "PEGASUS_TOON_ILLUSION",
+            "KEITH_MACHINE_COIN",
             "BURN_WALL",
             "EQUIP_LIGHT_EARTH",
             "FLIP_CONTROL",
@@ -45,11 +48,14 @@ public class RpgAiStrategy {
     /** Ordered AI strategies exposed to the player when manually assigning a strategy to custom decks. */
     public static final List<String> PLAYER_SELECTABLE_STYLES = Collections.unmodifiableList(java.util.Arrays.asList(
             "GOOD_STUFF",
+            "HAND_CONTROL_GOODSTUFF",
             "NO_TRIBUTE_BEAT",
             "FLIP_CONTROL",
             "DARK_VIRUS",
             "EXODIA_DRAW",
             "FUSION_COMBO",
+            "PEGASUS_TOON_ILLUSION",
+            "KEITH_MACHINE_COIN",
             "BURN_WALL",
             "MILL_MORPHING",
             "EQUIP_LIGHT_EARTH",
@@ -203,6 +209,9 @@ public class RpgAiStrategy {
         int millCore = 0;
         int flipCount = 0;
         int equipCount = 0;
+        int handControlCount = 0;
+        int pegasusCore = 0;
+        int keithCore = 0;
 
         for (Integer idObj : main) {
             if (idObj == null) continue;
@@ -212,16 +221,26 @@ public class RpgAiStrategy {
             if (id == RpgAiCardKnowledge.CYBER_STEIN || id == RpgAiCardKnowledge.POLYMERIZATION) fusionCore++;
             if (id == RpgAiCardKnowledge.CANNON_SOLDIER) cannonCount++;
             if (RpgAiCardKnowledge.getBurnDamage(id) > 0) burnSpellCount++;
-            if (id == RpgAiCardKnowledge.NEEDLE_WORM || id == RpgAiCardKnowledge.MORPHING_JAR) millCore++;
+            if (id == RpgAiCardKnowledge.NEEDLE_WORM || id == RpgAiCardKnowledge.MORPHING_JAR
+                    || id == RpgAiCardKnowledge.MORPHING_JAR_2 || id == RpgAiCardKnowledge.CARD_DESTRUCTION) millCore++;
             if (RpgAiCardKnowledge.isFlipMonster(id)) flipCount++;
             if (RpgAiCardKnowledge.isEquipSpell(id) || id == RpgAiCardKnowledge.METALMORPH) equipCount++;
+            if (id == RpgAiCardKnowledge.CONFISCATION || id == RpgAiCardKnowledge.DELINQUENT_DUO
+                    || id == RpgAiCardKnowledge.FORCEFUL_SENTRY) handControlCount++;
+            if (id == RpgAiCardKnowledge.TOON_WORLD || id == RpgAiCardKnowledge.RELINQUISHED
+                    || id == RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL) pegasusCore++;
+            if (id == RpgAiCardKnowledge.BARREL_DRAGON || id == RpgAiCardKnowledge.LIMITER_REMOVAL
+                    || id == RpgAiCardKnowledge.SEVEN_COMPLETED) keithCore++;
         }
 
         if (exodiaDistinct.size() >= 4) return "EXODIA_DRAW";
         if (ccvCount >= 1) return "DARK_VIRUS";
+        if (pegasusCore >= 2) return "PEGASUS_TOON_ILLUSION";
+        if (keithCore >= 2) return "KEITH_MACHINE_COIN";
         if (fusionCore >= 2 && extra != null && !extra.isEmpty()) return "FUSION_COMBO";
         if (cannonCount >= 1 || burnSpellCount >= 5) return "BURN_WALL";
         if (millCore >= 4) return "MILL_MORPHING";
+        if (handControlCount >= 3) return "HAND_CONTROL_GOODSTUFF";
         if (flipCount >= 6) return "FLIP_CONTROL";
         if (equipCount >= 4) return "EQUIP_LIGHT_EARTH";
         if (ruleSet != null && !ruleSet.tributeSummonEnabled) return "NO_TRIBUTE_BEAT";
@@ -231,20 +250,23 @@ public class RpgAiStrategy {
     public static String getStyleDisplayName(String fillStyle) {
         if (fillStyle == null) return "Good Stuff 竞技强攻";
         switch (fillStyle) {
-            case "EXODIA_DRAW":       return "艾克佐迪亚抽滤";
-            case "DARK_VIRUS":        return "死毒暗控";
-            case "FUSION_COMBO":      return "融合＆科学怪人";
-            case "BURN_WALL":         return "烧血射出壁垒";
-            case "MILL_MORPHING":     return "变形壶＆卡组破坏";
-            case "FLIP_CONTROL":      return "反转控制";
-            case "EQUIP_LIGHT_EARTH": return "装备重击流";
-            case "NO_TRIBUTE_BEAT":   return "免祭品高攻强攻";
-            case "LOWER_BEAT":        return "下级重击";
-            case "NOVICE_NR":         return "新手凡骨";
-            case "CASUAL_MID":        return "休闲中游";
-            case "MID_TIER_THEME":    return "主题中坚";
+            case "EXODIA_DRAW":            return "艾克佐迪亚抽滤";
+            case "DARK_VIRUS":             return "死毒暗控";
+            case "FUSION_COMBO":           return "融合＆科学怪人";
+            case "HAND_CONTROL_GOODSTUFF": return "三神器削手标准";
+            case "PEGASUS_TOON_ILLUSION":  return "卡通＆纳祭魔幻想";
+            case "KEITH_MACHINE_COIN":     return "机械族＆限解枪龙";
+            case "BURN_WALL":              return "烧血射出壁垒";
+            case "MILL_MORPHING":          return "变形壶＆卡组破坏";
+            case "FLIP_CONTROL":           return "反转控制";
+            case "EQUIP_LIGHT_EARTH":      return "装备重击流";
+            case "NO_TRIBUTE_BEAT":        return "免祭品高攻强攻";
+            case "LOWER_BEAT":             return "下级重击";
+            case "NOVICE_NR":              return "新手凡骨";
+            case "CASUAL_MID":             return "休闲中游";
+            case "MID_TIER_THEME":         return "主题中坚";
             case "GOOD_STUFF":
-            default:                  return "Good Stuff 竞技强攻";
+            default:                       return "Good Stuff 竞技强攻";
         }
     }
 
@@ -274,6 +296,18 @@ public class RpgAiStrategy {
 
     private boolean isEquipStyle() {
         return "EQUIP_LIGHT_EARTH".equals(style);
+    }
+
+    private boolean isHandControlStyle() {
+        return "HAND_CONTROL_GOODSTUFF".equals(style);
+    }
+
+    private boolean isPegasusStyle() {
+        return "PEGASUS_TOON_ILLUSION".equals(style);
+    }
+
+    private boolean isKeithStyle() {
+        return "KEITH_MACHINE_COIN".equals(style);
     }
 
     private boolean isNoviceStyle() {
@@ -359,6 +393,31 @@ public class RpgAiStrategy {
 
         if (idleActionsThisTurn++ >= 35) {
             return finishMainPhase(p);
+        }
+
+        // If Imperial Order is face-up on EITHER field, Spell effects on the field are negated —
+        // filter out Spell activations from p.activatable so AI never wastes Raigeki, Change of Heart,
+        // Equip Spells, or Pot of Greed into Imperial Order!
+        boolean imperialOrderActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.IMPERIAL_ORDER)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.IMPERIAL_ORDER);
+        if (imperialOrderActive && !p.activatable.isEmpty()) {
+            IdleCmdPrompt filtered = new IdleCmdPrompt();
+            filtered.summonable.addAll(p.summonable);
+            filtered.spSummonable.addAll(p.spSummonable);
+            filtered.reposable.addAll(p.reposable);
+            filtered.msetable.addAll(p.msetable);
+            filtered.ssetable.addAll(p.ssetable);
+            filtered.canBattle = p.canBattle;
+            filtered.canEnd = p.canEnd;
+            for (CmdEntry e : p.activatable) {
+                RpgCard meta = state.lookupCard(e.code);
+                boolean isSpell = meta != null ? "spell".equalsIgnoreCase(meta.frameType)
+                        : (e.location == RpgAiDuelState.LOC_HAND || e.location == RpgAiDuelState.LOC_SZONE) && !isKnownTrap(e.code);
+                if (!isSpell || e.location == RpgAiDuelState.LOC_MZONE || e.location == RpgAiDuelState.LOC_GRAVE) {
+                    filtered.activatable.add(e);
+                }
+            }
+            p = filtered;
         }
 
         // 0. Check immediate burn / Cannon Soldier lethal
@@ -510,24 +569,73 @@ public class RpgAiStrategy {
         CmdEntry pot = findActivatable(p, RpgAiCardKnowledge.POT_OF_GREED);
         if (pot != null && state.deckCount[0] >= 2) return activateIdle(pot);
 
+        // Upstart Goblin: free 1-card deck thin (avoid if Burn deck and opponent is near lethal!)
+        CmdEntry upstart = findActivatable(p, RpgAiCardKnowledge.UPSTART_GOBLIN);
+        if (upstart != null && state.deckCount[0] >= 2
+                && !(isBurnStyle() && state.lp[1] <= 1500)) {
+            return activateIdle(upstart);
+        }
+
+        // Thunder Dragon: free +1 hand advantage & 2-card deck thin from hand (Vol.7 2000-01-27)!
+        CmdEntry thunderDragon = findActivatable(p, RpgAiCardKnowledge.THUNDER_DRAGON);
+        if (thunderDragon != null && thunderDragon.location == RpgAiDuelState.LOC_HAND) {
+            return activateIdle(thunderDragon);
+        }
+
         CmdEntry grace = findActivatable(p, RpgAiCardKnowledge.GRACEFUL_CHARITY);
         if (grace != null && state.deckCount[0] >= 3) {
             boolean deferGrace = false;
-            if (isExodiaStyle()) {
-                int uniqueExodia = state.getUniqueExodiaPiecesInHand().size();
+            int uniqueExodia = state.getUniqueExodiaPiecesInHand().size();
+            if (uniqueExodia >= 1) {
                 boolean facingLethalNow = state.getMonsters(0).isEmpty()
                         && state.getTotalFaceUpAtk(1) >= state.lp[0]
                         && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
                         && !hasSetTrapInSzone(RpgAiCardKnowledge.WABOKU);
-                // Exodia does not win mid-resolution of Graceful Charity: drawing 3 unique pieces while
-                // holding 2 unique + 1 non-Exodia forces discarding 1 unique piece! Require >= 2 safe
-                // non-Exodia fodder whenever holding >= 2 unique pieces (unless facing lethal right now).
-                if (uniqueExodia >= 2 && !canSafelyDiscardExcluding(2, RpgAiCardKnowledge.GRACEFUL_CHARITY) && !facingLethalNow) {
+                // Exodia does not win mid-resolution of Graceful Charity: drawing 2-3 unique pieces while
+                // holding < 2 safe non-Exodia cards forces discarding a unique piece! Require >= 2 safe
+                // non-Exodia fodder whenever holding any unique piece (unless facing lethal right now).
+                if (!canSafelyDiscardExcluding(2, RpgAiCardKnowledge.GRACEFUL_CHARITY) && !facingLethalNow) {
                     deferGrace = true;
                 }
             }
             if (!deferGrace) {
                 return activateIdle(grace);
+            }
+        }
+
+        // 2000 Hand Control Trio ("三神器"): Forceful Sentry -> Delinquent Duo -> Confiscation!
+        // Fire early in M1 while opponent has cards in hand to strip key threats and gain full information.
+        int oppHandSize = state.hand[1].size();
+        if (oppHandSize >= 1) {
+            CmdEntry sentry = findActivatable(p, RpgAiCardKnowledge.FORCEFUL_SENTRY);
+            if (sentry != null) return activateIdle(sentry);
+
+            CmdEntry duo = findActivatable(p, RpgAiCardKnowledge.DELINQUENT_DUO);
+            if (duo != null && state.lp[0] > 1500 && (oppHandSize >= 2 || isHandControlStyle())) {
+                return activateIdle(duo);
+            }
+
+            CmdEntry confisc = findActivatable(p, RpgAiCardKnowledge.CONFISCATION);
+            if (confisc != null && state.lp[0] > 1500) {
+                return activateIdle(confisc);
+            }
+        }
+
+        // Painful Choice (苦涩的选择, MR): massive 5-card deck thin + GY setup (Backup Soldier Exodia / Reborn / Serpent)
+        CmdEntry painful = findActivatable(p, RpgAiCardKnowledge.PAINFUL_CHOICE);
+        if (painful != null && state.deckCount[0] >= 5) {
+            return activateIdle(painful);
+        }
+
+        // Card Destruction (手札抹杀, EX-R): core weapon for Mill, NEVER waste in Exodia!
+        CmdEntry cardDest = findActivatable(p, RpgAiCardKnowledge.CARD_DESTRUCTION);
+        if (cardDest != null && !isExodiaStyle()) {
+            boolean oppHasHand = oppHandSize >= 2;
+            boolean millGo = isMillStyle() && oppHandSize >= 1 && state.deckCount[1] <= state.deckCount[0] + 6;
+            boolean brickedHand = oppHasHand && state.hand[0].size() >= 2 && !hasPowerSpellInHand()
+                    && getBestPlayableSummonAtk(p) < state.eraTypicalLowerAtk;
+            if (millGo || brickedHand) {
+                return activateIdle(cardDest);
             }
         }
 
@@ -561,11 +669,14 @@ public class RpgAiStrategy {
     private Integer tryBackrowWipe(IdleCmdPrompt p) {
         int oppBackrow = state.getSpellTraps(1).size();
         int myBackrow = state.getSpellTraps(0).size();
+        int oppFaceDownBackrow = countFaceDownBackrow(1);
 
         CmdEntry deSpell = findActivatable(p, RpgAiCardKnowledge.DE_SPELL);
         CmdEntry removeTrap = findActivatable(p, RpgAiCardKnowledge.REMOVE_TRAP);
         CmdEntry spellArrow = findActivatable(p, RpgAiCardKnowledge.SPELL_SHATTERING_ARROW);
         CmdEntry hannibal = findActivatable(p, RpgAiCardKnowledge.HANNIBAL_NECROMANCER);
+        CmdEntry mst = findActivatable(p, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON);
+        CmdEntry nobleExt = findActivatable(p, RpgAiCardKnowledge.NOBLEMAN_OF_EXTERMINATION);
 
         // Spell Shattering Arrow: destroys ALL opponent face-up Spells + 500 burn per destroyed Spell!
         if (spellArrow != null && hasFaceUpSpellOnField(1)) {
@@ -583,13 +694,19 @@ public class RpgAiStrategy {
         }
 
         // Conserve Harpie's Feather Duster / Heavy Storm when opponent has ONLY 1 backrow card
-        // and a cheaper single-target face-up removal (De-Spell / Remove Trap) solves it identically!
+        // and a cheaper single-target removal (De-Spell / Remove Trap / Nobleman of Extermination / MST) solves it!
         if (oppBackrow == 1) {
             if (deSpell != null && hasFaceUpSpellOnField(1)) {
                 return activateIdle(deSpell);
             }
             if (removeTrap != null && hasFaceUpTrapOnField(1)) {
                 return activateIdle(removeTrap);
+            }
+            if (nobleExt != null && oppFaceDownBackrow >= 1) {
+                return activateIdle(nobleExt);
+            }
+            if (mst != null) {
+                return activateIdle(mst);
             }
         }
 
@@ -600,6 +717,27 @@ public class RpgAiStrategy {
         CmdEntry storm = findActivatable(p, RpgAiCardKnowledge.HEAVY_STORM);
         if (storm != null && oppBackrow > myBackrow && oppBackrow >= 1) {
             return activateIdle(storm);
+        }
+        // Giant Trunade (飓风, MR): bounce opponent's backrow before pushing damage or Cyber-Stein OTK!
+        CmdEntry trunade = findActivatable(p, RpgAiCardKnowledge.GIANT_TRUNADE);
+        if (trunade != null && oppBackrow >= 1) {
+            boolean steinPush = (hasMonsterOnField(0, RpgAiCardKnowledge.CYBER_STEIN)
+                    || findActivatable(p, RpgAiCardKnowledge.CYBER_STEIN) != null)
+                    && state.lp[0] > 5000;
+            boolean safePush = (canAttackInBattlePhase(p) && (state.getStrongestAtk(0) > 0 || getBestPlayableSummonAtk(p) > 0))
+                    || steinPush
+                    || oppBackrow > myBackrow;
+            if (safePush && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.IMPERIAL_ORDER)) {
+                return activateIdle(trunade);
+            }
+        }
+        // Nobleman of Extermination (扑灭之使徒, CA): banish opponent's face-down S/T (never our own!)
+        if (nobleExt != null && oppFaceDownBackrow >= 1) {
+            return activateIdle(nobleExt);
+        }
+        // Mystical Space Typhoon (旋风, MR): snipe opponent's backrow (NEVER target our own!)
+        if (mst != null && oppBackrow >= 1) {
+            return activateIdle(mst);
         }
         // De-Spell (Vol.2): snipe opponent's face-up Spell (e.g. Swords of Revealing Light / Equip)
         if (deSpell != null && hasFaceUpSpellOnField(1)) {
@@ -631,8 +769,9 @@ public class RpgAiStrategy {
     }
 
     /**
-     * Evaluates Raigeki, Dark Hole, Change of Heart, De-Fusion, Makiu, Fissure, Tribute to the Doomed,
-     * and Time Wizard BEFORE Normal Summoning so the AI never commits a monster then blows it up!
+     * Evaluates Raigeki, Dark Hole, Change of Heart, Snatch Steal, Nobleman of Crossout, De-Fusion,
+     * Makiu, Thousand Knives, Mystic Box, Fissure, Tribute to the Doomed, and Time Wizard BEFORE Normal Summoning
+     * so the AI never commits a monster then blows it up!
      */
     private Integer tryMonsterRemoval(IdleCmdPrompt p) {
         List<RpgAiDuelState.CardSlot> myMons = state.getMonsters(0);
@@ -658,6 +797,13 @@ public class RpgAiStrategy {
         boolean clearForLethal = canAttackThisTurn
                 && (state.getTotalFaceUpAtk(0) + myBestInHand >= state.lp[1]);
 
+        // 0a) Nobleman of Crossout (抹杀之使徒, CA): banish opponent's face-down Flip/wall monster cleanly!
+        //     NEVER activate if opponent has NO face-down monster (would target our own set monster!).
+        CmdEntry nobleCross = findActivatable(p, RpgAiCardKnowledge.NOBLEMAN_OF_CROSSOUT);
+        if (nobleCross != null && oppHasFaceDown) {
+            return activateIdle(nobleCross);
+        }
+
         // 0b) De-Fusion: instant 1-card bounce against opponent's face-up Fusion boss (Blue-Eyes Ultimate,
         //     Black Skull Dragon, Meteor B. Dragon, Thousand Dragon, etc.)! NEVER bounce our own Fusion in M1!
         CmdEntry deFusion = findActivatable(p, RpgAiCardKnowledge.DE_FUSION);
@@ -665,18 +811,22 @@ public class RpgAiStrategy {
             return activateIdle(deFusion);
         }
 
-        // 1) Change of Heart / Brain Control: huge tempo play ONLY when we actually have a meaningful payoff:
+        // 1) Change of Heart / Snatch Steal / Brain Control: huge tempo play ONLY when we actually have a meaningful payoff:
         //    - Tribute fodder or Cannon/Catapult burn fodder, OR
         //    - We can attack this turn AND (steal secures immediate lethal, OR steals a face-down Flip/blocker,
         //      OR steals a real combat threat / high-ATK monster we profit from swinging with).
         //    NEVER waste Change of Heart on a lone weak already-flipped monster (e.g. 300/400 Magician of Faith)
         //    that our monster can simply destroy in battle, nor under opponent's Swords of Revealing Light!
         CmdEntry coh = findActivatable(p, RpgAiCardKnowledge.CHANGE_OF_HEART);
+        if (coh == null && oppHasFaceUp && state.getFreeMainSzoneCount(0) >= 1) {
+            coh = findActivatable(p, RpgAiCardKnowledge.SNATCH_STEAL);
+        }
         if (coh == null && state.lp[0] > 1200) {
             coh = findActivatable(p, RpgAiCardKnowledge.BRAIN_CONTROL);
         }
         if (coh != null && state.getFreeMainMzoneCount(0) > 0) {
-            boolean isBrainControl = (coh.code == RpgAiCardKnowledge.BRAIN_CONTROL);
+            boolean faceUpOnlySteal = (coh.code == RpgAiCardKnowledge.BRAIN_CONTROL
+                    || coh.code == RpgAiCardKnowledge.SNATCH_STEAL);
             boolean wantForTribute = hasUsableTributeSummonCandidate(p);
             // Only treat Cannon Soldier / Catapult Turtle as a Change of Heart sacrifice outlet once
             // it is ALREADY face-up on field (if Cannon Soldier is still in hand, Normal Summon it FIRST
@@ -698,20 +848,20 @@ public class RpgAiStrategy {
             }
             boolean stealForLethal = canAttackThisTurn
                     && oppMons.size() == 1
-                    && (!isBrainControl || oppHasFaceUp)
+                    && (!faceUpOnlySteal || oppHasFaceUp)
                     && (state.getTotalFaceUpAtk(0) + cohHandAtk + oppStrongestAtk >= state.lp[1]);
             // Stealing a face-down for battle creates value when we ALREADY have a face-up Attack-Position
             // attacker on board (if not, Normal Summon our attacker FIRST so we don't walk into Trap Hole /
             // Solemn Judgment and waste Change of Heart; also never count a face-up DEF monster as ready!),
             // and hasAttackAfterSteal confirms our attacker can cleanly clear/attack after the steal!
-            boolean stealFaceDown = !isBrainControl && canAttackThisTurn && oppHasFaceDown
+            boolean stealFaceDown = !faceUpOnlySteal && canAttackThisTurn && oppHasFaceDown
                     && myFaceUpAttackers > 0;
             boolean stolenCanActSolo = oppMons.size() == 1
                     ? oppStrongestAtk > 0
                     : canBestStealableMonsterActAgainstRemainingOpp(oppMons);
             int myAttackerAfterSteal = Math.max(myStrongestFaceUpAttackAtk, cohHandAtk);
-            boolean hasAttackAfterSteal = canAttackAfterStealingLegalTarget(oppMons, myAttackerAfterSteal, isBrainControl);
-            int effectiveOppThreatForSteal = isBrainControl
+            boolean hasAttackAfterSteal = canAttackAfterStealingLegalTarget(oppMons, myAttackerAfterSteal, faceUpOnlySteal);
+            int effectiveOppThreatForSteal = faceUpOnlySteal
                     ? Math.max(oppStrongestAtk, state.getStrongestFaceUpDef(1))
                     : oppStrongestThreat;
             boolean stealRealThreat = canAttackThisTurn
@@ -742,6 +892,22 @@ public class RpgAiStrategy {
         CmdEntry barrel = findActivatable(p, RpgAiCardKnowledge.BARREL_DRAGON);
         if (barrel != null && !oppMons.isEmpty()) {
             return activateIdle(barrel);
+        }
+
+        // 1c) Thousand Knives (千把刀, PP4) & Mystic Box (死之魔术箱, PP4): targeted monster removal!
+        CmdEntry knives = findActivatable(p, RpgAiCardKnowledge.THOUSAND_KNIVES);
+        if (knives != null && !oppMons.isEmpty()) {
+            return activateIdle(knives);
+        }
+        CmdEntry mysticBox = findActivatable(p, RpgAiCardKnowledge.MYSTIC_BOX);
+        if (mysticBox != null && !oppMons.isEmpty() && !myMons.isEmpty()) {
+            RpgAiDuelState.CardSlot myWeakest = getWeakestFaceUpMonster(0);
+            int giveVal = myWeakest != null ? myWeakest.effectiveCombatValue(state.eraEstimatedFaceDownDef) : 9999;
+            // Worth trading when we destroy an opponent threat stronger than the weakest monster we hand over
+            if (oppStrongestThreat >= Math.max(giveVal + 400, state.eraTypicalLowerAtk)
+                    || (oppMons.size() == 1 && oppStrongestThreat >= myEffectiveBest)) {
+                return activateIdle(mysticBox);
+            }
         }
 
         // Pre-evaluate Fissure (destroys opponent's LOWEST-ATK face-up monster):
@@ -801,6 +967,20 @@ public class RpgAiStrategy {
             }
         }
 
+        // 2c) Soul Exchange (灵魂交错, EX-R): sacrifice opponent's monster for our Tribute Summon (skips BP)
+        CmdEntry soulEx = findActivatable(p, RpgAiCardKnowledge.SOUL_EXCHANGE);
+        if (soulEx != null && !state.isMain2() && !clearForLethal && hasTributeMonsterInMyHand()
+                && oppStrongestThreat >= myEffectiveBest) {
+            return activateIdle(soulEx);
+        }
+
+        // 2d) Riryoku (原力, DM4): halve opponent's strongest face-up monster and add it to ours for combat/lethal!
+        CmdEntry riryoku = findActivatable(p, RpgAiCardKnowledge.RIRYOKU);
+        if (riryoku != null && canAttackThisTurn && oppHasFaceUp && !myMons.isEmpty()
+                && (oppStrongestThreat >= myBestOnField || clearForLethal)) {
+            return activateIdle(riryoku);
+        }
+
         // 3) Dark Hole: STRICT anti-self-sabotage + resource conservation check!
         //    - NEVER blow up our own advantage or impenetrable DEF walls!
         //    - Don't waste Dark Hole on a single weak monster our hand can already beat over in battle!
@@ -816,11 +996,13 @@ public class RpgAiStrategy {
         }
 
         // 5) Tribute to the Doomed: costs a discard (-1), so ONLY use against threats we can't beat over
-        //    in battle (or for immediate lethal / pre-errata Exodia Sangan discard combo)!
+        //    in battle (or for immediate lethal / pre-errata Exodia Sangan discard combo / Sinister Serpent free fodder)!
         CmdEntry ttd = findActivatable(p, RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED);
         if (ttd != null && canSafelyDiscard(1)) {
+            boolean hasFreeSerpent = state.hasCardInHand(RpgAiCardKnowledge.SINISTER_SERPENT);
             boolean bigThreat = oppStrongestThreat >= myEffectiveBest
                     || (oppMons.size() == 1 && clearForLethal)
+                    || (hasFreeSerpent && oppStrongestThreat >= state.eraTypicalLowerAtk)
                     || (isExodiaStyle() && state.isPreErrataSanganEra() && hasSearcherInHand());
             if (bigThreat) {
                 return activateIdle(ttd);
@@ -1339,10 +1521,15 @@ public class RpgAiStrategy {
             if (bestSp != null) return (bestSp.index << 16) + 1;
         }
 
-        // 5) Monster Reborn (死者苏生)
+        // 5) Monster Reborn (死者苏生) & Premature Burial (过早的埋葬, CA)
         CmdEntry reborn = findActivatable(p, RpgAiCardKnowledge.MONSTER_REBORN);
+        boolean isPremature = false;
+        if (reborn == null && state.lp[0] > 1200 && state.getFreeMainSzoneCount(0) >= 1) {
+            reborn = findActivatable(p, RpgAiCardKnowledge.PREMATURE_BURIAL);
+            isPremature = (reborn != null);
+        }
         if (reborn != null && state.getFreeMainMzoneCount(0) > 0) {
-            int bestGraveAtk = state.getBestGraveMonsterAtk();
+            int bestGraveAtk = isPremature ? getBestMyGraveMonsterAtk() : state.getBestGraveMonsterAtk();
             boolean hasSearcherInGrave = hasCodeInMyGrave(RpgAiCardKnowledge.SANGAN)
                     || hasCodeInMyGrave(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
             boolean hasSteinInGrave = isFusionStyle() && state.lp[0] > 5000
@@ -1355,7 +1542,64 @@ public class RpgAiStrategy {
                 return activateIdle(reborn);
             }
         }
+
+        // 6) Dark Magic Curtain (黑魔术的幕帘, PP4): pay half LP to Special Summon Dark Magician (2500) from Deck!
+        CmdEntry curtain = findActivatable(p, RpgAiCardKnowledge.DARK_MAGIC_CURTAIN);
+        if (curtain != null && state.lp[0] >= 2000 && state.getFreeMainMzoneCount(0) > 0) {
+            return activateIdle(curtain);
+        }
+
+        // 7) The Shallow Grave (过浅的墓穴, CA): revive Flip monster / Sangan / Witch face-down (huge in Mill/Flip/Exodia)
+        CmdEntry shallow = findActivatable(p, RpgAiCardKnowledge.THE_SHALLOW_GRAVE);
+        if (shallow != null && state.getFreeMainMzoneCount(0) > 0) {
+            boolean hasGoodFaceDownRevive = hasFlipOrSearcherInMyGrave();
+            if (hasGoodFaceDownRevive && (isMillStyle() || isFlipStyle() || isExodiaStyle()
+                    || state.getMonsters(0).isEmpty())) {
+                return activateIdle(shallow);
+            }
+        }
+
+        // 8) Insect Barrier (昆虫障壁, TB): lock opponent's Insects (especially after Parasite Paracide!)
+        CmdEntry insectBarrier = findActivatable(p, RpgAiCardKnowledge.INSECT_BARRIER);
+        if (insectBarrier != null && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.INSECT_BARRIER)
+                && state.getFreeMainSzoneCount(0) >= 2 && hasOppFaceUpInsect()) {
+            return activateIdle(insectBarrier);
+        }
+
         return null;
+    }
+
+    private int getBestMyGraveMonsterAtk() {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot c : state.grave[0]) {
+            if (c == null) continue;
+            RpgCard card = state.lookupCard(c.code);
+            if (card != null && card.isMonster() && !RpgAiCardKnowledge.isExodiaPiece(c.code)) {
+                int atk = Math.max(c.atk, card.atk);
+                if (atk > best) best = atk;
+            }
+        }
+        return best;
+    }
+
+    private boolean hasFlipOrSearcherInMyGrave() {
+        for (RpgAiDuelState.CardSlot c : state.grave[0]) {
+            if (c != null && (RpgAiCardKnowledge.isFlipMonster(c.code)
+                    || RpgAiCardKnowledge.isSearcherMonster(c.code))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasOppFaceUpInsect() {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+            if (m.isFaceUp()) {
+                int race = m.race != 0 ? m.race : state.getCardRaceMask(m.code);
+                if ((race & 0x800) != 0) return true; // RACE_INSECT
+            }
+        }
+        return false;
     }
 
     private boolean hasDragonInHand() {
@@ -1725,6 +1969,23 @@ public class RpgAiStrategy {
             return -500;
         }
 
+        // Copycat (88032456, 0/0): copies opponent's face-up monster ATK/DEF on summon!
+        if (code == RpgAiCardKnowledge.COPYCAT) {
+            if (oppStrongestFaceUpAtk >= 1000 && !state.isMain2()) {
+                return oppStrongestFaceUpAtk >= state.eraBossAtk ? 2400 : (1400 + oppStrongestFaceUpAtk / 2);
+            }
+            return -500;
+        }
+
+        // Catapult Turtle (1000/2000 Lv5): prefer Tribute Set (2000 DEF) over ATK-summon into a stronger opp boss
+        // unless we can immediately burn for lethal this turn!
+        if (code == RpgAiCardKnowledge.CATAPULT_TURTLE && oppStrongestFaceUpAtk > 1000) {
+            int maxBurn = 500 + getTotalHandBurnDamage();
+            if (maxBurn < state.lp[1]) {
+                return -800;
+            }
+        }
+
         // Time Wizard (500/400): hold in hand as a comeback board-wipe / Thousand Dragon Fusion piece
         // on empty or winning boards! Only Attack-Summon for exact lethal or a justified board-wipe gamble!
         if (code == RpgAiCardKnowledge.TIME_WIZARD) {
@@ -2011,12 +2272,33 @@ public class RpgAiStrategy {
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         int oppBackrow = countFaceDownBackrow(1);
 
+        boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+
         for (CmdEntry e : p.activatable) {
             if (!RpgAiCardKnowledge.isEquipSpell(e.code)) continue;
+            // Megamorph: ONLY equip onto our own monster when our LP is strictly LOWER than opponent's!
+            // (Equipping when lp[0] >= lp[1] HALVES our own monster's ATK — classic catastrophic misplay!)
+            if (e.code == RpgAiCardKnowledge.MEGAMORPH && state.lp[0] >= state.lp[1]) {
+                continue;
+            }
             RpgAiDuelState.CardSlot target = findBestFriendlyAttackEquipTarget(e.code);
             if (target == null) continue;
 
-            int bonus = Math.max(300, RpgAiCardKnowledge.getEquipAtkBonus(e.code));
+            int bonus;
+            if (e.code == RpgAiCardKnowledge.MEGAMORPH) {
+                int baseAtk = Math.max(target.atk, state.getCardBaseAtk(target.code));
+                bonus = Math.max(500, baseAtk); // doubles original ATK
+            } else {
+                bonus = Math.max(300, RpgAiCardKnowledge.getEquipAtkBonus(e.code));
+            }
+            if (target.code == RpgAiCardKnowledge.MAHA_VAILO) {
+                bonus += 500; // Maha Vailo gains an additional +500 per Equip!
+            }
+            // Under Messenger of Peace, NEVER equip if the boost pushes target ATK >= 1500 (would lock it out of attacking!)
+            if (messengerActive && target.atk + bonus >= 1500) {
+                continue;
+            }
             // 1) Secures immediate lethal on an open board (allowed even into the 5th S/T zone)
             if (oppMons.isEmpty() && state.getTotalFaceUpAtk(0) + bonus >= state.lp[1]) {
                 return activateIdle(e);
@@ -2050,9 +2332,10 @@ public class RpgAiStrategy {
             if (flipsCombat && canMonsterAttackProfitably(boostedTotal, target.isStolenFromOpponent())) {
                 return activateIdle(e);
             }
-            // 3) Dedicated Equip Beatdown style pushing tempo when opponent has no set backrow
-            //    AND the equipped monster can actually attack profitably this turn!
-            if (isEquipStyle() && oppBackrow == 0 && target.atk < state.eraBossAtk
+            // 3) Dedicated Equip Beatdown style (or Megamorph OTK / Axe of Despair / Maha Vailo) pushing tempo
+            //    when opponent has no set backrow AND the equipped monster can actually attack profitably this turn!
+            if ((isEquipStyle() || e.code == RpgAiCardKnowledge.MEGAMORPH || target.code == RpgAiCardKnowledge.MAHA_VAILO)
+                    && oppBackrow == 0 && (target.atk < state.eraBossAtk || e.code == RpgAiCardKnowledge.MEGAMORPH)
                     && canMonsterAttackProfitably(boostedSingle, target.isStolenFromOpponent())) {
                 return activateIdle(e);
             }
@@ -2204,12 +2487,16 @@ public class RpgAiStrategy {
     }
 
     private RpgAiDuelState.CardSlot findBestFriendlyAttackEquipTarget(int equipCode) {
+        boolean lordOfDActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.LORD_OF_D)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.LORD_OF_D);
         RpgAiDuelState.CardSlot best = null;
         for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
             if (!m.isFaceUp() || !m.isAttackPos()) continue;
             if (isMonsterAttackLocked(m)) continue;
             int attr = m.attribute != 0 ? m.attribute : state.getCardAttrMask(m.code);
             int race = m.race != 0 ? m.race : state.getCardRaceMask(m.code);
+            // Lord of D. prevents targeting Dragon-Type monsters with Spells (would force equip onto opp!)
+            if (lordOfDActive && (race & 0x2000) != 0) continue;
             if (!RpgAiCardKnowledge.canEquipTarget(equipCode, m.code, attr, race)) continue;
             if (best == null || m.atk > best.atk) {
                 best = m;
@@ -2394,14 +2681,16 @@ public class RpgAiStrategy {
                 }
             }
         }
-        // Swords of Revealing Light: activate when opponent has threats/face-downs, in stall decks,
-        // or whenever we are about to pass on an open board with no real protective trap (e.g., after
-        // our Normal Summon got hit by Trap Hole or on a bricked hand). Never stack a 2nd copy while
-        // one is already active on our field, and never waste it when we already strictly dominate
-        // the board at healthy LP! When only 1 S/T zone remains, reserve it unless facing a survival emergency.
+        // Swords of Revealing Light / Nightmare's Steelcage: activate when opponent has threats/face-downs, in stall decks,
+        // or whenever we are about to pass on an open board with no real protective trap. Never stack two stall barriers!
+        boolean hasActiveStallBarrier = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.NIGHTMARES_STEELCAGE)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
         CmdEntry swords = findActivatable(p, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
-        if (swords != null
-                && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)) {
+        if (swords == null) {
+            swords = findActivatable(p, RpgAiCardKnowledge.NIGHTMARES_STEELCAGE);
+        }
+        if (swords != null && !hasActiveStallBarrier) {
             boolean myBoardEmpty = state.getMonsters(0).isEmpty();
             boolean oppHasMonsters = !state.getMonsters(1).isEmpty();
             boolean strictlyDominating = !myBoardEmpty
@@ -2427,6 +2716,27 @@ public class RpgAiStrategy {
                     || openAndDefenseless)) {
                 return activateIdle(swords);
             }
+        }
+
+        // Messenger of Peace (和平使者, PS): continuous lock against >= 1500 ATK attackers!
+        // Ideal for Burn / Exodia / Mill / Pegasus, or emergency stall when behind on board.
+        CmdEntry messenger = findActivatable(p, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        if (messenger != null && !hasActiveStallBarrier && freeSzone >= 2 && state.lp[0] > 800) {
+            boolean stallArchetype = isExodiaStyle() || isBurnStyle() || isMillStyle() || isPegasusStyle();
+            boolean oppHasBeater = state.getStrongestAtk(1) >= 1500;
+            boolean behind = oppHasBeater && state.getStrongestAtk(1) > state.getStrongestAtk(0);
+            if (stallArchetype || behind) {
+                return activateIdle(messenger);
+            }
+        }
+
+        // Cold Wave (大寒波, TB): lock all Spells/Traps until next turn when pushing with strong board!
+        CmdEntry coldWave = findActivatable(p, RpgAiCardKnowledge.COLD_WAVE);
+        if (coldWave != null && canAttackInBattlePhase(p) && !state.isMain2()
+                && countFaceDownBackrow(1) >= 1
+                && state.getStrongestAtk(0) >= state.eraTopLowerAtk
+                && state.getStrongestAtk(0) >= state.getStrongestThreatValue(1)) {
+            return activateIdle(coldWave);
         }
 
         // Cannon Soldier non-lethal utility: tribute stolen monster before returning (M2, non-battle M1,
@@ -2465,6 +2775,7 @@ public class RpgAiStrategy {
     private Integer trySetTraps(IdleCmdPrompt p) {
         int freeSzone = state.getFreeMainSzoneCount(0);
         if (p.ssetable.isEmpty() || freeSzone <= 0) return null;
+        boolean jinzoOnMyField = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.JINZO);
         // 1) Always prioritize real Traps first — but reserve the 5th (final) S/T zone unless
         //    under an emergency/game-saving condition so Normal/Quick-Play Spells never get locked out!
         for (CmdEntry e : p.ssetable) {
@@ -2472,6 +2783,10 @@ public class RpgAiStrategy {
             boolean isTrap = (card != null && "trap".equalsIgnoreCase(card.frameType))
                     || isKnownTrap(e.code);
             if (!isTrap) continue;
+            // Don't clog S/T zones with traps if OUR OWN Jinzo is already face-up on field (keep <= 1 backup)
+            if (jinzoOnMyField && countFaceDownBackrow(0) >= 1) {
+                continue;
+            }
             // Don't set Royal Decree if we're playing Crush Card Virus trap-heavy deck
             if (e.code == RpgAiCardKnowledge.ROYAL_DECREE && isDarkVirusStyle()) {
                 continue;
@@ -2481,16 +2796,19 @@ public class RpgAiStrategy {
             }
             return (e.index << 16) + 4;
         }
-        // 1.5) Set De-Fusion (Quick-Play) when we have >= 2 free S/T zones so we can chain it during opponent's BP!
+        // 1.5) Set reactive Quick-Play Spells (MST, Rush Recklessly, Limiter Removal, De-Fusion) when >= 2 free S/T zones!
         if (freeSzone >= 2) {
             for (CmdEntry e : p.ssetable) {
-                if (e.code == RpgAiCardKnowledge.DE_FUSION) {
+                if (e.code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON
+                        || e.code == RpgAiCardKnowledge.RUSH_RECKLESSLY
+                        || e.code == RpgAiCardKnowledge.DE_FUSION
+                        || (e.code == RpgAiCardKnowledge.LIMITER_REMOVAL && hasFaceUpMachineOnMyField())) {
                     return (e.index << 16) + 4;
                 }
             }
         }
 
-        // 2) Classic 1999 OCG Bluff Setting ("ブラフ伏せ"):
+        // 2) Classic 1999/2000 OCG Bluff Setting ("ブラフ伏せ"):
         //    If we have 0 face-down backrow, >= 2 free S/T zones (NEVER lock the final S/T zone with a bluff!),
         //    and no real Traps, set 1 low-opportunity-cost Spell (e.g. unused Equip Spell, Stop Defense,
         //    full-LP Heal, or Sparks) to threaten Trap Hole and deter opponent from slamming bosses!
@@ -2526,19 +2844,24 @@ public class RpgAiStrategy {
         return null;
     }
 
+    private boolean hasFaceUpMachineOnMyField() {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m.isFaceUp()) {
+                int race = m.race != 0 ? m.race : state.getCardRaceMask(m.code);
+                if ((race & 0x20) != 0) return true; // RACE_MACHINE
+            }
+        }
+        return false;
+    }
+
     /**
      * Determines whether occupying the 5th (final) Main Spell/Trap zone with a Set Trap is justified.
-     * By default AI leaves 1 S/T zone open so Normal & Quick-Play Spells (Pot of Greed, Raigeki,
-     * Dark Hole, Fissure, Monster Reborn, Change of Heart, etc.) remain playable.
-     * Filling the 5th slot is only permitted when Royal Decree is not negating traps and either:
-     * - Just Desserts secures immediate lethal burn on opponent's next turn, OR
-     * - Crush Card Virus has live DARK <= 1000 tribute on board against an opponent with cards, OR
-     * - AI currently lacks any protective/negation backrow (or Swords of Revealing Light) and faces
-     *   a genuine survival threat (lethal on board, open board vs >=1500 ATK, or critically low LP).
      */
     private boolean isEmergencyLastSzoneTrapAllowed(int trapCode) {
         if (state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.ROYAL_DECREE)
-                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.ROYAL_DECREE)) {
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.ROYAL_DECREE)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.JINZO)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.JINZO)) {
             return false;
         }
         if (trapCode == RpgAiCardKnowledge.JUST_DESSERTS
@@ -2550,8 +2873,12 @@ public class RpgAiStrategy {
                 && (!state.getMonsters(1).isEmpty() || state.hand[1].size() >= 3)) {
             return true;
         }
+        if (trapCode == RpgAiCardKnowledge.IMPERIAL_ORDER && state.lp[0] > 2000) {
+            return true;
+        }
         if (hasProtectiveOrNegationTrapOnField()
-                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)) {
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.NIGHTMARES_STEELCAGE)) {
             return false;
         }
         if (!isProtectiveTrap(trapCode) && trapCode != RpgAiCardKnowledge.SOLEMN_JUDGMENT) {
@@ -2588,11 +2915,13 @@ public class RpgAiStrategy {
 
     /**
      * Returns true when AI already controls (or can Set from hand this turn) a real attack- or
-     * summon-stopping trap that protects an open board, assuming Royal Decree is not active.
+     * summon-stopping trap that protects an open board, assuming Royal Decree / Jinzo is not active.
      */
     private boolean hasProtectiveTrapReady(IdleCmdPrompt p) {
         if (state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.ROYAL_DECREE)
-                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.ROYAL_DECREE)) {
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.ROYAL_DECREE)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.JINZO)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.JINZO)) {
             return false;
         }
         for (RpgAiDuelState.CardSlot s : state.getSpellTraps(0)) {
@@ -2615,13 +2944,20 @@ public class RpgAiStrategy {
     private boolean isProtectiveTrap(int code) {
         return code == RpgAiCardKnowledge.TRAP_HOLE
                 || code == RpgAiCardKnowledge.MIRROR_FORCE
+                || code == RpgAiCardKnowledge.MAGIC_CYLINDER
+                || code == RpgAiCardKnowledge.WIDESPREAD_RUIN
+                || code == RpgAiCardKnowledge.RING_OF_DESTRUCTION
                 || code == RpgAiCardKnowledge.WABOKU
                 || code == RpgAiCardKnowledge.NEGATE_ATTACK
                 || code == RpgAiCardKnowledge.MIRROR_WALL
                 || code == RpgAiCardKnowledge.KUNAI_WITH_CHAIN
                 || code == RpgAiCardKnowledge.SHADOW_SPELL
                 || code == RpgAiCardKnowledge.SPELLBINDING_CIRCLE
-                || code == RpgAiCardKnowledge.MAGICAL_HATS;
+                || code == RpgAiCardKnowledge.MAGICAL_HATS
+                || code == RpgAiCardKnowledge.WINDSTORM_OF_ETAQUA
+                || code == RpgAiCardKnowledge.MAGICAL_ARM_SHIELD
+                || code == RpgAiCardKnowledge.GRAVITY_BIND
+                || code == RpgAiCardKnowledge.TIME_MACHINE;
     }
 
     private boolean hasCrushCardVirusReady() {
@@ -2653,11 +2989,12 @@ public class RpgAiStrategy {
     }
 
     /**
-     * Returns true when AI is in Main Phase 1, the engine permits entering Battle Phase, AND the
-     * opponent does not control face-up Swords of Revealing Light preventing attack declarations.
+     * Returns true when AI is in Main Phase 1, the engine permits entering Battle Phase, AND neither
+     * opponent's Swords of Revealing Light nor Waboku blocks profitable battle declarations this turn.
      */
     private boolean canAttackInBattlePhase(IdleCmdPrompt p) {
         return !state.isMain2() && p.canBattle
+                && !state.oppWabokuActivatedThisTurn
                 && !state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
     }
 
@@ -2702,13 +3039,20 @@ public class RpgAiStrategy {
     }
 
     public int chooseBattleCmd(BattleCmdPrompt p) {
-        // Optional battle-phase trap activations (Metalmorph / Reinforcements) before attacking ONLY if we control
-        // a face-up Attack-Position monster AND the buff actually wins/flips a combat or secures lethal!
+        // Optional battle-phase trap / Quick-Play activations (Metalmorph / Reinforcements / Rush Recklessly / Limiter Removal)
+        // before attacking ONLY if we control a face-up Attack-Position monster AND the buff wins combat or secures lethal!
         for (CmdEntry e : p.activatable) {
-            if (e.code == RpgAiCardKnowledge.METALMORPH || e.code == RpgAiCardKnowledge.REINFORCEMENTS) {
+            if (e.code == RpgAiCardKnowledge.METALMORPH
+                    || e.code == RpgAiCardKnowledge.REINFORCEMENTS
+                    || e.code == RpgAiCardKnowledge.RUSH_RECKLESSLY) {
                 if (!p.attackable.isEmpty() && shouldActivateBattleBuffTrap(e.code, true)) {
                     pendingActivatingCode = e.code;
                     return e.index << 16; // BATTLECMD activate opcode = 0
+                }
+            } else if (e.code == RpgAiCardKnowledge.LIMITER_REMOVAL) {
+                if (!p.attackable.isEmpty() && shouldActivateLimiterRemoval()) {
+                    pendingActivatingCode = e.code;
+                    return e.index << 16;
                 }
             }
         }
@@ -2767,7 +3111,11 @@ public class RpgAiStrategy {
         if (myMons.size() <= 1) return false;
         int cheapestOtherAtk = Integer.MAX_VALUE;
         int otherBestAtk = 0;
+        int pantherCount = 0;
         for (RpgAiDuelState.CardSlot m : myMons) {
+            if (m.code == RpgAiCardKnowledge.PANTHER_WARRIOR && m.isFaceUp() && m.isAttackPos()) {
+                pantherCount++;
+            }
             if (m.sequence == pantherSeq) continue;
             if (m.isStolenFromOpponent() || RpgAiCardKnowledge.isSearcherMonster(m.code)) {
                 return true;
@@ -2778,8 +3126,10 @@ public class RpgAiStrategy {
         }
         if (cheapestOtherAtk < 1600) return true;
         if (cheapestOtherAtk < 2000 && !openBoard) return true;
-        // Immediate lethal on an open board ALWAYS wins the game immediately (even if tributing a beater)!
-        return openBoard && pantherAtk >= state.lp[1];
+        // Immediate lethal on an open board ALWAYS wins the game immediately (including multi-Panther lethal
+        // when extra monsters on field—such as beaters that already attacked—supply tributes)!
+        int maxPantherAttacks = Math.min(pantherCount, myMons.size() - 1);
+        return openBoard && (pantherAtk >= state.lp[1] || maxPantherAttacks * pantherAtk >= state.lp[1]);
     }
 
     private int evaluateBestAttackForMonster(CmdEntry attacker, int myAtk, List<RpgAiDuelState.CardSlot> oppMons) {
@@ -2787,11 +3137,36 @@ public class RpgAiStrategy {
                 && !canPantherWarriorAttackProfitably(attacker.sequence, myAtk, false)) {
             return -1;
         }
+        boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        if (messengerActive && myAtk >= 1500) {
+            return -1;
+        }
+
+        // OCG Toon Monster rule: if opponent controls ANY face-up Toon monster, our Toon monster
+        // MUST attack opponent's Toon monster (cannot attack non-Toons or directly)!
+        // Conversely, if opponent controls NO Toon monsters and diratt != 0, Toon can attack directly!
+        List<RpgAiDuelState.CardSlot> legalTargets = oppMons;
+        if (RpgAiCardKnowledge.isToonMonster(attacker.code)) {
+            List<RpgAiDuelState.CardSlot> oppToons = new ArrayList<>();
+            for (RpgAiDuelState.CardSlot opp : oppMons) {
+                if (opp.isFaceUp() && RpgAiCardKnowledge.isToonMonster(opp.code)) {
+                    oppToons.add(opp);
+                }
+            }
+            if (!oppToons.isEmpty()) {
+                legalTargets = oppToons;
+            } else if (attacker.desc != 0) {
+                // Direct attack over opponent's non-Toon board!
+                return 1900 + myAtk;
+            }
+        }
+
         int bestTargetScore = -1;
         boolean isSearcher = RpgAiCardKnowledge.isSearcherMonster(attacker.code);
         boolean isStolen = isStolenSlot(attacker.sequence);
 
-        for (RpgAiDuelState.CardSlot opp : oppMons) {
+        for (RpgAiDuelState.CardSlot opp : legalTargets) {
             if (opp.isFaceUp() && opp.isAttackPos()) {
                 if (myAtk > opp.atk) {
                     // Prefer using the smallest attacker that beats this target, saving big beaters for direct hits;
@@ -3018,7 +3393,10 @@ public class RpgAiStrategy {
         return code == RpgAiCardKnowledge.CANNON_SOLDIER
                 || code == RpgAiCardKnowledge.CYBER_STEIN
                 || code == RpgAiCardKnowledge.TIME_WIZARD
-                || code == RpgAiCardKnowledge.WALL_OF_ILLUSION;
+                || code == RpgAiCardKnowledge.WALL_OF_ILLUSION
+                || code == RpgAiCardKnowledge.JINZO
+                || code == RpgAiCardKnowledge.MAHA_VAILO
+                || code == RpgAiCardKnowledge.GOBLIN_ATTACK_FORCE;
     }
 
     /**
@@ -3450,6 +3828,18 @@ public class RpgAiStrategy {
                 }
                 return 0;
 
+            case RpgAiCardKnowledge.DRAGON_CAPTURE_JAR: {
+                for (RpgAiDuelState.CardSlot opp : state.getMonsters(1)) {
+                    if (opp.isFaceUp() && opp.isAttackPos()) {
+                        int race = opp.race != 0 ? opp.race : state.getCardRaceMask(opp.code);
+                        if ((race & 0x2000) != 0 && opp.atk >= 1500) {
+                            return 720;
+                        }
+                    }
+                }
+                return 0;
+            }
+
             case RpgAiCardKnowledge.TWO_PRONGED_ATTACK:
                 if (hasActiveUnnegatedMyChain(
                         RpgAiCardKnowledge.TWO_PRONGED_ATTACK,
@@ -3488,8 +3878,221 @@ public class RpgAiStrategy {
             case RpgAiCardKnowledge.MORPHING_JAR:
                 if (isExodiaStyle() && state.getUniqueExodiaPiecesInHand().size() >= 2) return 0;
                 return state.hand[0].size() <= 3 ? 750 : 0;
+            case RpgAiCardKnowledge.CYBER_JAR:
+            case RpgAiCardKnowledge.MORPHING_JAR_2:
+            case RpgAiCardKnowledge.PARASITE_PARACIDE:
+            case RpgAiCardKnowledge.SINISTER_SERPENT:
+            case RpgAiCardKnowledge.SONIC_BIRD:
+            case RpgAiCardKnowledge.SENJU_THOUSAND_HANDS:
+            case RpgAiCardKnowledge.MYSTIC_TOMATO:
+            case RpgAiCardKnowledge.GIANT_RAT:
+            case RpgAiCardKnowledge.SHINING_ANGEL:
+            case RpgAiCardKnowledge.MOTHER_GRIZZLY:
+            case RpgAiCardKnowledge.UFO_TURTLE:
+            case RpgAiCardKnowledge.FLYING_KAMAKIRI:
+                return 910;
 
-            // Master Rule 1 (1999 OCG) Ignition Effect Summon Priority:
+            // ===== 2000 Traps & Quick-Play Spells =====
+            case RpgAiCardKnowledge.IMPERIAL_ORDER:
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.IMPERIAL_ORDER)) return 0;
+                // Chain to opponent's Spell card (especially high-threat Spells) while our LP is healthy!
+                if (oppTopChain && state.lp[0] > 1400) {
+                    RpgCard topCard = state.lookupCard(top.code);
+                    boolean isSpell = (topCard != null && "spell".equalsIgnoreCase(topCard.frameType))
+                            || RpgAiCardKnowledge.HIGH_THREAT_SPELLS_TO_NEGATE.contains(top.code);
+                    if (isSpell && !isLikelyTrapCode(top.code)) {
+                        return 940;
+                    }
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.RING_OF_DESTRUCTION: {
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.RING_OF_DESTRUCTION)) return 0;
+                int bestSafeAtk = getBestRingOfDestructionTargetAtk();
+                if (bestSafeAtk <= 0) return 0; // never self-suicide!
+                // 1) Immediate non-suicide lethal!
+                if (bestSafeAtk >= state.lp[1] && bestSafeAtk < state.lp[0]) {
+                    return 990;
+                }
+                // 2) Opponent's turn (Battle Phase or End Phase) against a strong monster when safe
+                if (!state.isMyTurn() && bestSafeAtk < state.lp[0] - 500
+                        && (bestSafeAtk >= state.eraTopLowerAtk || bestSafeAtk >= state.getStrongestAtk(0))) {
+                    return 895;
+                }
+                // 3) Chain to opponent's backrow wipe to get value out of Ring before losing it
+                if (oppTopChain && (top.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                        || top.code == RpgAiCardKnowledge.HEAVY_STORM
+                        || top.code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON)
+                        && bestSafeAtk < state.lp[0] - 500 && bestSafeAtk >= 1200) {
+                    return 830;
+                }
+                return 0;
+            }
+
+            case RpgAiCardKnowledge.MAGIC_CYLINDER:
+                if (hasActiveUnnegatedMyChain(
+                        RpgAiCardKnowledge.MAGIC_CYLINDER,
+                        RpgAiCardKnowledge.MIRROR_FORCE,
+                        RpgAiCardKnowledge.WIDESPREAD_RUIN,
+                        RpgAiCardKnowledge.NEGATE_ATTACK,
+                        RpgAiCardKnowledge.WABOKU)) {
+                    return 0;
+                }
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                    return 940;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.WIDESPREAD_RUIN:
+                if (hasActiveUnnegatedMyChain(
+                        RpgAiCardKnowledge.WIDESPREAD_RUIN,
+                        RpgAiCardKnowledge.MIRROR_FORCE,
+                        RpgAiCardKnowledge.MAGIC_CYLINDER,
+                        RpgAiCardKnowledge.NEGATE_ATTACK,
+                        RpgAiCardKnowledge.WABOKU)) {
+                    return 0;
+                }
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                    return 910;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.WINDSTORM_OF_ETAQUA:
+            case RpgAiCardKnowledge.MAGICAL_ARM_SHIELD:
+                if (hasActiveUnnegatedMyChain(
+                        RpgAiCardKnowledge.MIRROR_FORCE,
+                        RpgAiCardKnowledge.MAGIC_CYLINDER,
+                        RpgAiCardKnowledge.WIDESPREAD_RUIN,
+                        RpgAiCardKnowledge.WINDSTORM_OF_ETAQUA,
+                        RpgAiCardKnowledge.MAGICAL_ARM_SHIELD,
+                        RpgAiCardKnowledge.WABOKU)) {
+                    return 0;
+                }
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                    return 850;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.TIME_MACHINE:
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.TIME_MACHINE)) return 0;
+                return state.getFreeMainMzoneCount(0) > 0 ? 840 : 0;
+
+            case RpgAiCardKnowledge.GRAVITY_BIND:
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.GRAVITY_BIND)
+                        || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.GRAVITY_BIND)) {
+                    return 0;
+                }
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1
+                        && (isBurnStyle() || isExodiaStyle() || isMillStyle() || isPegasusStyle()
+                        || state.getStrongestAtk(1) > state.getStrongestAtk(0))) {
+                    return 880;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.CEASEFIRE: {
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.CEASEFIRE)) return 0;
+                int effectMons = 0;
+                int oppFaceDowns = 0;
+                for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+                    RpgCard c = state.lookupCard(m.code);
+                    if (c != null && "effect".equalsIgnoreCase(c.frameType)) effectMons++;
+                }
+                for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+                    if (m.isFaceDown()) {
+                        oppFaceDowns++;
+                        effectMons++;
+                    } else {
+                        RpgCard c = state.lookupCard(m.code);
+                        if (c != null && "effect".equalsIgnoreCase(c.frameType)) effectMons++;
+                    }
+                }
+                int estBurn = effectMons * 500;
+                if (estBurn >= state.lp[1]) return 975;
+                if (estBurn >= 1500 || oppFaceDowns >= 2) return 835;
+                if (oppTopChain && (top.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                        || top.code == RpgAiCardKnowledge.HEAVY_STORM) && estBurn >= 500) {
+                    return 750;
+                }
+                return 0;
+            }
+
+            case RpgAiCardKnowledge.BACKUP_SOLDIER: {
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.BACKUP_SOLDIER)) return 0;
+                int targets = countBackupSoldierTargetsInMyGrave();
+                if (targets >= 3) return isExodiaStyle() ? 960 : 840;
+                if (targets >= 2 && isExodiaStyle()) return 920;
+                if (targets >= 1 && oppTopChain && (top.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                        || top.code == RpgAiCardKnowledge.HEAVY_STORM)) {
+                    return 780;
+                }
+                return 0;
+            }
+
+            case RpgAiCardKnowledge.DUST_TORNADO:
+            case RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON:
+                if (hasActiveUnnegatedMyChain(code)) return 0;
+                if (state.getSpellTraps(1).isEmpty()) return 0; // NEVER blow up our own backrow!
+                if (oppTopChain) {
+                    if (top.code == RpgAiCardKnowledge.IMPERIAL_ORDER
+                            || top.code == RpgAiCardKnowledge.ROYAL_DECREE
+                            || top.code == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED
+                            || top.code == RpgAiCardKnowledge.PREMATURE_BURIAL
+                            || top.code == RpgAiCardKnowledge.SNATCH_STEAL
+                            || top.code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT
+                            || top.code == RpgAiCardKnowledge.TOON_WORLD
+                            || top.code == RpgAiCardKnowledge.MESSENGER_OF_PEACE
+                            || top.code == RpgAiCardKnowledge.GRAVITY_BIND
+                            || top.code == RpgAiCardKnowledge.MIRROR_WALL
+                            || top.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                            || top.code == RpgAiCardKnowledge.HEAVY_STORM) {
+                        return 900;
+                    }
+                }
+                if (!state.isMyTurn() && state.phase == RpgAiDuelState.PHASE_END) {
+                    return 810;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.ANTI_SPELL_FRAGRANCE:
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.ANTI_SPELL_FRAGRANCE)
+                        || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.ANTI_SPELL_FRAGRANCE)) {
+                    return 0;
+                }
+                if (!state.isMyTurn() && state.hand[1].size() >= 2) {
+                    return 815;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.TIME_SEAL:
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.TIME_SEAL)) return 0;
+                if (!state.isMyTurn() || (oppTopChain && (top.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                        || top.code == RpgAiCardKnowledge.HEAVY_STORM))) {
+                    return 805;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.RUSH_RECKLESSLY:
+                if (hasActiveUnnegatedMyChain(
+                        RpgAiCardKnowledge.RUSH_RECKLESSLY,
+                        RpgAiCardKnowledge.METALMORPH,
+                        RpgAiCardKnowledge.REINFORCEMENTS,
+                        RpgAiCardKnowledge.MIRROR_FORCE,
+                        RpgAiCardKnowledge.WABOKU)) {
+                    return 0;
+                }
+                if (state.isBattlePhase() && shouldActivateBattleBuffTrap(RpgAiCardKnowledge.RUSH_RECKLESSLY, false)) {
+                    return 790;
+                }
+                return 0;
+
+            case RpgAiCardKnowledge.LIMITER_REMOVAL:
+                if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.LIMITER_REMOVAL)) return 0;
+                if (state.isBattlePhase() && shouldActivateLimiterRemoval()) {
+                    return 890;
+                }
+                return 0;
+
+            // Master Rule 1 (1999/2000 OCG) Ignition Effect Summon Priority:
             // ocgcore offers turn-player Ignition Effects inside MSG_SELECT_CHAIN right after
             // MSG_SUMMONED. Never let them fall into the generic monster default (400) and fire blindly!
             case RpgAiCardKnowledge.TIME_WIZARD:
@@ -3518,6 +4121,94 @@ public class RpgAiStrategy {
                 if (c != null && c.isMonster()) return 400;
                 return 0;
         }
+    }
+
+    private boolean shouldActivateLimiterRemoval() {
+        if (!hasFaceUpMachineOnMyField()) return false;
+        int machineAtk = 0;
+        int otherAtk = 0;
+        int strongestMachineAtk = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (!m.isFaceUp() || !m.isAttackPos()) continue;
+            int race = m.race != 0 ? m.race : state.getCardRaceMask(m.code);
+            if ((race & 0x20) != 0) {
+                machineAtk += m.atk;
+                if (m.atk > strongestMachineAtk) strongestMachineAtk = m.atk;
+            } else {
+                otherAtk += m.atk;
+            }
+        }
+        if (machineAtk <= 0) return false;
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (state.isMyTurn()) {
+            if (oppMons.isEmpty() && (machineAtk * 2 + otherAtk) >= state.lp[1]
+                    && (machineAtk + otherAtk) < state.lp[1]) {
+                return true;
+            }
+            int oppMax = state.getStrongestThreatValue(1);
+            return oppMax >= strongestMachineAtk && strongestMachineAtk * 2 > oppMax && oppMax >= state.eraTopLowerAtk;
+        }
+        if (state.lastAttackerLocalCtrl == 1 && state.lastDefenderLocalCtrl == 0
+                && state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7
+                && state.lastDefenderSeq >= 0 && state.lastDefenderSeq < 7) {
+            RpgAiDuelState.CardSlot att = state.mzone[1][state.lastAttackerSeq];
+            RpgAiDuelState.CardSlot def = state.mzone[0][state.lastDefenderSeq];
+            if (att != null && def != null && def.isFaceUp() && def.isAttackPos()) {
+                int race = def.race != 0 ? def.race : state.getCardRaceMask(def.code);
+                if ((race & 0x20) != 0 && def.atk <= att.atk && def.atk * 2 > att.atk) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private int getBestRingOfDestructionTargetAtk() {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+            if (!m.isFaceUp()) continue;
+            int atk = Math.max(0, m.atk);
+            if (atk > 0 && atk < state.lp[0] && atk > best) {
+                best = atk;
+            }
+        }
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (!m.isFaceUp()) continue;
+            int atk = Math.max(0, m.atk);
+            if (atk >= state.lp[1] && atk < state.lp[0] && atk > best) {
+                best = atk;
+            }
+        }
+        return best;
+    }
+
+    private int countBackupSoldierTargetsInMyGrave() {
+        int count = 0;
+        for (RpgAiDuelState.CardSlot c : state.grave[0]) {
+            if (c == null) continue;
+            RpgCard card = state.lookupCard(c.code);
+            if (card != null && card.isMonster() && "normal".equalsIgnoreCase(card.frameType) && card.atk <= 1500) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    boolean shouldPayImperialOrderMaintenance() {
+        if (state.lp[0] <= 2000) return false;
+        if (hasPowerSpellInHand() && state.getStrongestAtk(0) < state.getStrongestThreatValue(1)) {
+            return false;
+        }
+        return state.getStrongestAtk(0) >= state.getStrongestThreatValue(1)
+                || (state.hand[1].size() >= 2 && !hasPowerSpellInHand());
+    }
+
+    boolean shouldPayMessengerOfPeaceMaintenance() {
+        if (state.lp[0] <= 500) return false;
+        if (isExodiaStyle() || isBurnStyle() || isMillStyle() || isPegasusStyle()) {
+            return true;
+        }
+        return state.getStrongestAtk(1) >= 1500 && state.getStrongestAtk(1) > state.getStrongestAtk(0);
     }
 
     private boolean shouldActivateMagicalHats() {
@@ -3586,7 +4277,8 @@ public class RpgAiStrategy {
         if (!hasFaceUpMonster(0)) {
             return false;
         }
-        int baseBuff = (code == RpgAiCardKnowledge.METALMORPH) ? 300 : 500;
+        int baseBuff = (code == RpgAiCardKnowledge.METALMORPH) ? 300
+                : (code == RpgAiCardKnowledge.RUSH_RECKLESSLY ? 700 : 500);
         if (!state.isMyTurn()) {
             // Opponent's Battle Phase: only buff when opponent is attacking our FACE-UP Attack monster
             // and the buff flips a losing/tied battle into a win or trade!
@@ -3730,7 +4422,24 @@ public class RpgAiStrategy {
         if (data.remaining() < 13) return 1;
         data.get(); // player
         int code = data.getInt();
-        // Sanga/Suijin/Kazejin damage-0 effect, Sangan/Witch/Last Will, Magician of Faith, etc.
+        // Sinister Serpent (pre-errata infinite GY return), Sanga/Suijin/Kazejin, Sangan/Witch/Last Will, etc.
+        if (code == RpgAiCardKnowledge.SINISTER_SERPENT) {
+            pendingActivatingCode = code;
+            return 1;
+        }
+        // Malevolent Nuzzler GY effect (pay 500 LP to top-deck a +700 equip): almost always worse than drawing a fresh card!
+        if (code == RpgAiCardKnowledge.MALEVOLENT_NUZZLER) {
+            return 0;
+        }
+        // Axe of Despair GY effect (tribute 1 monster to top-deck): only worth it when tributing Sangan/Witch or a stolen monster!
+        if (code == RpgAiCardKnowledge.AXE_OF_DESPAIR) {
+            boolean hasFreeTribute = state.hasStolenMonsterOnMyField()
+                    || hasMonsterOnField(0, RpgAiCardKnowledge.SANGAN)
+                    || hasMonsterOnField(0, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+            if (!hasFreeTribute) {
+                return 0;
+            }
+        }
         if (code == RpgAiCardKnowledge.MAN_EATER_BUG || code == RpgAiCardKnowledge.HANE_HANE
                 || code == RpgAiCardKnowledge.PENGUIN_SOLDIER) {
             return (!state.getMonsters(1).isEmpty() || state.hasStolenMonsterOnMyField()) ? 1 : 0;
@@ -3749,9 +4458,34 @@ public class RpgAiStrategy {
         int desc = data.getInt();
         // sys 210 ("Continue selecting?" / optional extra action) -> no by default
         if (desc == 210) return 0;
-        // Mirror Wall Standby Phase 2000 LP maintenance prompt: aux.Stringid(22359980, 0) == (22359980 << 4)
-        if ((desc >>> 4) == RpgAiCardKnowledge.MIRROR_WALL) {
+        // sys 30 (ocgcore processor.cpp Battle Replay: "Do you want to re-select an attack target?")
+        // Cancel the replay if our attacking monster can no longer profitably attack any opponent monster!
+        if ((desc == 30 || desc == 211) && state.isBattlePhase()) {
+            List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+            if (!oppMons.isEmpty() && pendingAttackerSeq >= 0 && pendingAttackerSeq < 7) {
+                RpgAiDuelState.CardSlot att = state.mzone[0][pendingAttackerSeq];
+                if (att != null) {
+                    int myAtk = getFieldMonsterAtk(0, pendingAttackerSeq, att.code);
+                    CmdEntry dummy = new CmdEntry(att.code, 0, 0, RpgAiDuelState.LOC_MZONE, pendingAttackerSeq, 0, 0, 0);
+                    if (evaluateBestAttackForMonster(dummy, myAtk, oppMons) <= 0) {
+                        return 0;
+                    }
+                }
+            }
+            return 1;
+        }
+        int cardCode = (desc >>> 4);
+        // Mirror Wall Standby Phase 2000 LP maintenance prompt
+        if (cardCode == RpgAiCardKnowledge.MIRROR_WALL) {
             return shouldPayMirrorWallMaintenance() ? 1 : 0;
+        }
+        // Pre-errata Imperial Order Standby Phase 700 LP optional maintenance prompt
+        if (cardCode == RpgAiCardKnowledge.IMPERIAL_ORDER) {
+            return shouldPayImperialOrderMaintenance() ? 1 : 0;
+        }
+        // Messenger of Peace Standby Phase 100 LP optional maintenance prompt
+        if (cardCode == RpgAiCardKnowledge.MESSENGER_OF_PEACE) {
+            return shouldPayMessengerOfPeaceMaintenance() ? 1 : 0;
         }
         return 1;
     }
@@ -3818,12 +4552,27 @@ public class RpgAiStrategy {
 
     private List<Integer> selectBestCards(List<SelectCardItem> items, int min, int max, int hint, int activeCode) {
         boolean allMyHand = allMatch(items, 0, RpgAiDuelState.LOC_HAND);
+        boolean allOppHand = allMatch(items, 1, RpgAiDuelState.LOC_HAND);
         boolean allMyDeck = allMatch(items, 0, RpgAiDuelState.LOC_DECK);
+        boolean allOppDeck = allMatch(items, 1, RpgAiDuelState.LOC_DECK);
         boolean allGrave = allInLocation(items, RpgAiDuelState.LOC_GRAVE);
         boolean allExtra = allInLocation(items, RpgAiDuelState.LOC_EXTRA);
         boolean allOppMzone = allMatch(items, 1, RpgAiDuelState.LOC_MZONE);
         boolean hasOppField = anyOnField(items, 1);
         boolean hasMyField = anyOnField(items, 0);
+
+        // 0) Confiscation / Forceful Sentry: picking from OPPONENT's hand -> strip highest-impact threat!
+        if (allOppHand) {
+            return pickTopN(items, min, (a, b) -> Integer.compare(
+                    scoreOppHandSnipePriority(b), scoreOppHandSnipePriority(a)));
+        }
+
+        // 0b) Opponent's Painful Choice prompt (choosing 1 of opponent's 5 revealed deck cards to give them)
+        //     -> ALWAYS give them the LOWEST-threat card!
+        if (allOppDeck) {
+            return pickTopN(items, min, (a, b) -> Integer.compare(
+                    scoreOppHandSnipePriority(a), scoreOppHandSnipePriority(b)));
+        }
 
         // 1) Attack target selection in Battle Phase!
         if (state.isBattlePhase() && pendingAttackerSeq >= 0 && allOppMzone) {
@@ -3832,26 +4581,35 @@ public class RpgAiStrategy {
                     scoreAttackTarget(b, attackerAtk), scoreAttackTarget(a, attackerAtk)));
         }
 
-        // 2) Equip Spell / Metalmorph / Reinforcements / Makiu target: ALWAYS pick OUR OWN highest-ATK monster!
-        if (RpgAiCardKnowledge.isEquipSpell(activeCode)
+        // 2) Equip Spell / Metalmorph / Reinforcements / Rush Recklessly / Makiu target:
+        //    ALWAYS pick OUR OWN highest-ATK monster (except Snatch Steal which targets OPPONENT)!
+        if ((RpgAiCardKnowledge.isEquipSpell(activeCode) && activeCode != RpgAiCardKnowledge.SNATCH_STEAL)
                 || activeCode == RpgAiCardKnowledge.METALMORPH
                 || activeCode == RpgAiCardKnowledge.REINFORCEMENTS
+                || activeCode == RpgAiCardKnowledge.RUSH_RECKLESSLY
                 || activeCode == RpgAiCardKnowledge.MAKIU
-                || hint == 518) { // HINTMSG_EQUIP
+                || (hint == 518 && activeCode != RpgAiCardKnowledge.SNATCH_STEAL)) {
             return pickTopN(items, min, (a, b) -> Integer.compare(
                     scoreFriendlyBuffTarget(b), scoreFriendlyBuffTarget(a)));
         }
 
-        // 3) Discard from hand (Graceful Charity, Tribute to the Doomed, End Phase discard hint=501/504)
+        // 2b) Ring of Destruction: strictly non-suicide target selection!
+        if (activeCode == RpgAiCardKnowledge.RING_OF_DESTRUCTION && (hasOppField || hasMyField)) {
+            return pickTopN(items, min, (a, b) -> Integer.compare(
+                    scoreRingOfDestructionTarget(b), scoreRingOfDestructionTarget(a)));
+        }
+
+        // 3) Discard from hand (Graceful Charity, Tribute to the Doomed, Delinquent Duo, End Phase discard hint=501/504)
         //    Pick sequentially while decrementing remaining copy counts so a 2-of Exodia piece can only
         //    have ONE duplicate discarded and NEVER throws away its last remaining copy!
         if (allMyHand && (hint == 501 || hint == 504
                 || activeCode == RpgAiCardKnowledge.GRACEFUL_CHARITY
-                || activeCode == RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED)) {
+                || activeCode == RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED
+                || activeCode == RpgAiCardKnowledge.DELINQUENT_DUO)) {
             return pickDiscardCards(items, min);
         }
 
-        // 4) Search / Special Summon from Deck (Sangan, Witch, Last Will, Fusion Sage)
+        // 4) Search / Special Summon / Painful Choice from Deck
         if (allMyDeck) {
             return pickTopN(items, min, (a, b) -> Integer.compare(
                     scoreDeckSearchTarget(b, activeCode), scoreDeckSearchTarget(a, activeCode)));
@@ -3863,14 +4621,18 @@ public class RpgAiStrategy {
                     state.getCardBaseAtk(b.code), state.getCardBaseAtk(a.code)));
         }
 
-        // 6) Graveyard selection (Monster Reborn, Magician of Faith, Mask of Darkness)
+        // 6) Graveyard selection (Monster Reborn, Premature Burial, Call of the Haunted, The Shallow Grave,
+        //    Backup Soldier, Magician of Faith, Mask of Darkness)
         if (allGrave) {
-            return pickTopN(items, min, (a, b) -> Integer.compare(
+            int want = (activeCode == RpgAiCardKnowledge.BACKUP_SOLDIER && max > min)
+                    ? Math.min(max, items.size()) : min;
+            return pickTopN(items, want, (a, b) -> Integer.compare(
                     scoreGraveTarget(b, activeCode), scoreGraveTarget(a, activeCode)));
         }
 
         // 7) Destroy / Bounce / Steal / Target on field (Man-Eater Bug, Penguin Soldier, Hane-Hane,
-        //    Change of Heart, Tribute to the Doomed, Armed Ninja, Stop Defense, Two-Pronged Attack)
+        //    Change of Heart, Snatch Steal, Tribute to the Doomed, Nobleman of Crossout/Extermination,
+        //    MST, Dust Tornado, Armed Ninja, Stop Defense, Two-Pronged Attack)
         if (hasOppField) {
             // For multi-target bounce like Penguin Soldier (min=1, max=2): ONLY select opponent's monsters,
             // do NOT select our own monsters beyond min!
@@ -3900,6 +4662,51 @@ public class RpgAiStrategy {
                 state.getCardBaseAtk(b.code), state.getCardBaseAtk(a.code)));
     }
 
+    /** Higher score = BIGGER threat in opponent's hand (Confiscation / Forceful Sentry). */
+    private int scoreOppHandSnipePriority(SelectCardItem item) {
+        int code = item.code;
+        if (RpgAiCardKnowledge.isExodiaPiece(code)) return 100000;
+        if (code == RpgAiCardKnowledge.POT_OF_GREED) return 95000;
+        if (code == RpgAiCardKnowledge.RAIGEKI) return 92000;
+        if (code == RpgAiCardKnowledge.CHANGE_OF_HEART || code == RpgAiCardKnowledge.SNATCH_STEAL) return 90000;
+        if (code == RpgAiCardKnowledge.DELINQUENT_DUO || code == RpgAiCardKnowledge.CONFISCATION
+                || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) return 89000;
+        if (code == RpgAiCardKnowledge.MONSTER_REBORN || code == RpgAiCardKnowledge.PREMATURE_BURIAL) return 87000;
+        if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY || code == RpgAiCardKnowledge.PAINFUL_CHOICE) return 86000;
+        if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER || code == RpgAiCardKnowledge.HEAVY_STORM) return 85000;
+        if (code == RpgAiCardKnowledge.DARK_HOLE) return 84000;
+        if (code == RpgAiCardKnowledge.IMPERIAL_ORDER || code == RpgAiCardKnowledge.MIRROR_FORCE
+                || code == RpgAiCardKnowledge.RING_OF_DESTRUCTION || code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) return 82000;
+        if (code == RpgAiCardKnowledge.JINZO || code == RpgAiCardKnowledge.CYBER_JAR
+                || code == RpgAiCardKnowledge.CYBER_STEIN || code == RpgAiCardKnowledge.SANGAN
+                || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 78000;
+        if (code == RpgAiCardKnowledge.SINISTER_SERPENT) return 100; // NEVER discard opponent's Serpent!
+        RpgCard c = state.lookupCard(code);
+        if (c != null && c.isMonster()) {
+            return 30000 + Math.max(c.atk, c.def);
+        }
+        return 40000;
+    }
+
+    /** Dedicated target scorer for Ring of Destruction: maximize safe lethal / threat removal, NEVER suicide! */
+    private int scoreRingOfDestructionTarget(SelectCardItem item) {
+        RpgAiDuelState.CardSlot slot = state.getCard(item.localCtrl, item.location, item.sequence);
+        int atk = slot != null ? Math.max(0, slot.atk) : state.getCardBaseAtk(item.code);
+        // Absolute hard veto against self-suicide!
+        if (atk >= state.lp[0]) {
+            return -100000 - atk;
+        }
+        // Immediate non-suicide lethal on ANY monster!
+        if (atk >= state.lp[1]) {
+            return 100000 + atk;
+        }
+        // Prefer destroying opponent's highest-ATK monster over our own
+        if (item.localCtrl == 1) {
+            return 20000 + atk;
+        }
+        return -20000 - atk;
+    }
+
     private int scoreAttackTarget(SelectCardItem item, int attackerAtk) {
         RpgAiDuelState.CardSlot slot = state.getCard(item.localCtrl, item.location, item.sequence);
         if (slot == null) return 0;
@@ -3924,6 +4731,7 @@ public class RpgAiStrategy {
         RpgAiDuelState.CardSlot slot = state.getCard(0, item.location, item.sequence);
         int atk = slot != null ? slot.atk : state.getCardBaseAtk(item.code);
         int bonus = (slot != null && slot.isAttackPos()) ? 1000 : 0;
+        if (item.code == RpgAiCardKnowledge.MAHA_VAILO) bonus += 600;
         return atk + bonus;
     }
 
@@ -3967,6 +4775,10 @@ public class RpgAiStrategy {
     /** Higher score = MORE eager to discard. */
     private int scoreDiscardPriority(SelectCardItem item, int remainingCopiesInHand) {
         int code = item.code;
+        // Pre-errata Sinister Serpent is INFINITE free discard fodder!
+        if (code == RpgAiCardKnowledge.SINISTER_SERPENT) {
+            return 9000;
+        }
         // NEVER discard the last remaining copy of any Exodia piece!
         if (RpgAiCardKnowledge.isExodiaPiece(code)) {
             return remainingCopiesInHand >= 2 ? 5000 : -100000;
@@ -3974,13 +4786,15 @@ public class RpgAiStrategy {
         // Pre-errata Sangan/Witch discarded by Graceful Charity/Tribute to the Doomed triggers search!
         // Post-1999-12-20 errata: Sangan/Witch ONLY trigger from field to GY, so keep them to Summon/Set!
         if (RpgAiCardKnowledge.isSearcherMonster(code)) {
-            if (state.isPreErrataSanganEra()) {
+            if (state.isPreErrataSanganEra()
+                    && (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST)) {
                 return isExodiaStyle() ? 4500 : 2200;
             }
             return (isExodiaStyle() || isFusionStyle() || isBurnStyle()) ? -4500 : -3200;
         }
-        // High-level brick when Monster Reborn is in hand (classic Kaiba discard Blue-Eyes + Reborn!)
-        if (state.hasCardInHand(RpgAiCardKnowledge.MONSTER_REBORN)
+        // High-level brick when Monster Reborn / Premature Burial is in hand (classic discard Blue-Eyes + Reborn!)
+        if ((state.hasCardInHand(RpgAiCardKnowledge.MONSTER_REBORN)
+                || state.hasCardInHand(RpgAiCardKnowledge.PREMATURE_BURIAL))
                 && state.tributesNeededForLevel(state.getCardLevel(code)) >= 2) {
             return 2800;
         }
@@ -3988,21 +4802,25 @@ public class RpgAiStrategy {
         if (code == RpgAiCardKnowledge.POT_OF_GREED) return -9000;
         if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY) return -8500;
         if (code == RpgAiCardKnowledge.RAIGEKI) return -8000;
-        if (code == RpgAiCardKnowledge.MONSTER_REBORN) return -7500;
-        if (code == RpgAiCardKnowledge.CHANGE_OF_HEART) return -7000;
+        if (code == RpgAiCardKnowledge.MONSTER_REBORN || code == RpgAiCardKnowledge.PREMATURE_BURIAL) return -7500;
+        if (code == RpgAiCardKnowledge.CHANGE_OF_HEART || code == RpgAiCardKnowledge.SNATCH_STEAL) return -7000;
+        if (code == RpgAiCardKnowledge.DELINQUENT_DUO || code == RpgAiCardKnowledge.CONFISCATION
+                || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) return -7200;
+        if (code == RpgAiCardKnowledge.PAINFUL_CHOICE) return -7000;
         if (code == RpgAiCardKnowledge.DARK_HOLE) return -6500;
-        if (code == RpgAiCardKnowledge.MIRROR_FORCE) return -6500;
+        if (code == RpgAiCardKnowledge.MIRROR_FORCE || code == RpgAiCardKnowledge.IMPERIAL_ORDER
+                || code == RpgAiCardKnowledge.RING_OF_DESTRUCTION) return -6500;
         if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER) return -6000;
         if (code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) return -6000;
         if (code == RpgAiCardKnowledge.LAST_WILL) return -5500;
         if (code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT) return -5000;
-        if (code == RpgAiCardKnowledge.SOLEMN_JUDGMENT) return -5000;
-        if (code == RpgAiCardKnowledge.TRAP_HOLE) return -4500;
+        if (code == RpgAiCardKnowledge.SOLEMN_JUDGMENT || code == RpgAiCardKnowledge.MAGIC_CYLINDER) return -5000;
+        if (code == RpgAiCardKnowledge.TRAP_HOLE || code == RpgAiCardKnowledge.WIDESPREAD_RUIN) return -4500;
         if (code == RpgAiCardKnowledge.MIRROR_WALL) return -4500;
         if (code == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED) return -4500;
-        if (code == RpgAiCardKnowledge.FISSURE) return -4000;
-        if (code == RpgAiCardKnowledge.HEAVY_STORM) return -4000;
-        if (code == RpgAiCardKnowledge.BRAIN_CONTROL) return -4000;
+        if (code == RpgAiCardKnowledge.FISSURE || code == RpgAiCardKnowledge.NOBLEMAN_OF_CROSSOUT) return -4000;
+        if (code == RpgAiCardKnowledge.HEAVY_STORM || code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON) return -4000;
+        if (code == RpgAiCardKnowledge.BRAIN_CONTROL || code == RpgAiCardKnowledge.CEASEFIRE) return -4000;
         if (code == RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED) return -3500;
         if (code == RpgAiCardKnowledge.SEVEN_TOOLS) return -3500;
         if (code == RpgAiCardKnowledge.MAGIC_JAMMER) return -3500;
@@ -4024,6 +4842,27 @@ public class RpgAiStrategy {
 
     private int scoreDeckSearchTarget(SelectCardItem item, int activeCode) {
         int code = item.code;
+        if (activeCode == RpgAiCardKnowledge.PAINFUL_CHOICE) {
+            // Painful Choice picks 5 cards from Deck (1 to hand, 4 to GY)!
+            if (isExodiaStyle()) {
+                // Classic 2000 OCG Painful Choice + Backup Soldier Exodia: dump limbs + Sangan/Witch/Serpent!
+                if (RpgAiCardKnowledge.isExodiaPiece(code) && code != RpgAiCardKnowledge.EXODIA_HEAD) return 100000;
+                if (code == RpgAiCardKnowledge.SINISTER_SERPENT) return 95000;
+                if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 90000;
+                if (code == RpgAiCardKnowledge.POT_OF_GREED || code == RpgAiCardKnowledge.GRACEFUL_CHARITY) return 85000;
+            }
+            if (code == RpgAiCardKnowledge.SINISTER_SERPENT) return 98000;
+            if (code == RpgAiCardKnowledge.POT_OF_GREED || code == RpgAiCardKnowledge.RAIGEKI
+                    || code == RpgAiCardKnowledge.CHANGE_OF_HEART || code == RpgAiCardKnowledge.MONSTER_REBORN
+                    || code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER || code == RpgAiCardKnowledge.DELINQUENT_DUO) {
+                return 88000;
+            }
+            if (code == RpgAiCardKnowledge.JINZO || code == RpgAiCardKnowledge.SUMMONED_SKULL
+                    || code == RpgAiCardKnowledge.DARK_MAGICIAN) {
+                return 80000; // Either given to hand or dumped to GY for Monster Reborn / Premature / CotH!
+            }
+            return 10000 + state.getCardBaseAtk(code);
+        }
         if (activeCode == RpgAiCardKnowledge.LAST_WILL) {
             // Special Summon directly FACE-UP to field: NEVER waste on Exodia pieces or face-up Flip monsters!
             if (RpgAiCardKnowledge.isExodiaPiece(code)) return -50000;
@@ -4031,6 +4870,22 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 9000;
             int flipPenalty = RpgAiCardKnowledge.isFlipMonster(code) ? -1500 : 0;
             return 2000 + Math.max(state.getCardBaseAtk(code), state.getCardBaseDef(code) / 2) + flipPenalty;
+        }
+        // Battle floaters (Giant Rat, Mystic Tomato, Shining Angel, Mother Grizzly, Flying Kamakiri, UFO Turtle)
+        // Special Summon in FACE-UP ATTACK POSITION — NEVER summon 0-ATK pure DEF walls (Labyrinth Wall / Millennium Shield) in ATK!
+        if (activeCode == RpgAiCardKnowledge.GIANT_RAT
+                || activeCode == RpgAiCardKnowledge.MYSTIC_TOMATO
+                || activeCode == RpgAiCardKnowledge.SHINING_ANGEL
+                || activeCode == RpgAiCardKnowledge.MOTHER_GRIZZLY
+                || activeCode == RpgAiCardKnowledge.FLYING_KAMAKIRI
+                || activeCode == RpgAiCardKnowledge.UFO_TURTLE) {
+            int atk = state.getCardBaseAtk(code);
+            int def = state.getCardBaseDef(code);
+            if (atk == 0 && def >= 2000) return -50000;
+            if (RpgAiCardKnowledge.isExodiaPiece(code)) return -40000;
+            if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 12000;
+            if (code == activeCode) return 10000; // Chain into another floater to wall!
+            return 3000 + atk - (RpgAiCardKnowledge.isFlipMonster(code) ? 1000 : 0);
         }
         if (isExodiaStyle()) {
             Set<Integer> owned = state.getUniqueExodiaPiecesInHand();
@@ -4055,18 +4910,37 @@ public class RpgAiStrategy {
         if (isDarkVirusStyle()) {
             if (code == RpgAiCardKnowledge.MASK_OF_DARKNESS) return 75000;
             if (code == RpgAiCardKnowledge.SANGAN) return 70000;
+            if (code == RpgAiCardKnowledge.JINZO) return 68000;
             if (code == RpgAiCardKnowledge.SUMMONED_SKULL) return 65000;
         }
-        // General priority: Magician of Faith, Summoned Skull, Sangan, Witch, Man-Eater Bug, highest ATK
+        // General priority: Jinzo, Cyber Jar, Magician of Faith, Summoned Skull, Sangan, Witch, Sinister Serpent
+        if (code == RpgAiCardKnowledge.JINZO) return 6000;
+        if (code == RpgAiCardKnowledge.CYBER_JAR) return 5700;
         if (code == RpgAiCardKnowledge.SUMMONED_SKULL) return 5500;
         if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH && state.hasGoodSpellInMyGrave()) return 5200;
         if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 4800;
+        if (code == RpgAiCardKnowledge.SINISTER_SERPENT) return 4700;
         if (code == RpgAiCardKnowledge.MAN_EATER_BUG || code == RpgAiCardKnowledge.PENGUIN_SOLDIER) return 4500;
         return 1000 + state.getCardBaseAtk(code);
     }
 
     private int scoreGraveTarget(SelectCardItem item, int activeCode) {
         int code = item.code;
+        if (activeCode == RpgAiCardKnowledge.BACKUP_SOLDIER) {
+            // Backup Soldier recovers Normal <=1500 monsters to hand: Exodia limbs are TOP priority!
+            if (RpgAiCardKnowledge.isExodiaPiece(code)) return 100000;
+            return 1000 + Math.max(state.getCardBaseAtk(code), state.getCardBaseDef(code));
+        }
+        if (activeCode == RpgAiCardKnowledge.THE_SHALLOW_GRAVE) {
+            // Shallow Grave revives FACE-DOWN Defense -> Flip monsters (Needle Worm, Cyber Jar, Morphing Jar, MoF) shine!
+            if (code == RpgAiCardKnowledge.NEEDLE_WORM && isMillStyle()) return 100000;
+            if (code == RpgAiCardKnowledge.MORPHING_JAR || code == RpgAiCardKnowledge.CYBER_JAR
+                    || code == RpgAiCardKnowledge.MORPHING_JAR_2) return 90000;
+            if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH || code == RpgAiCardKnowledge.MASK_OF_DARKNESS) return 85000;
+            if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 80000;
+            if (RpgAiCardKnowledge.isFlipMonster(code)) return 75000;
+            return 1000 + state.getCardBaseDef(code);
+        }
         if (activeCode == RpgAiCardKnowledge.MAGICIAN_OF_FAITH
                 || activeCode == RpgAiCardKnowledge.GRAVEROBBER) {
             return RpgAiCardKnowledge.getSpellRecoveryScore(code, style, state.lp[1]);
@@ -4074,15 +4948,14 @@ public class RpgAiStrategy {
         if (activeCode == RpgAiCardKnowledge.MASK_OF_DARKNESS) {
             return RpgAiCardKnowledge.getTrapRecoveryScore(code, style);
         }
-        // Monster Reborn: always Special Summons FACE-UP (ATK or DEF) — Flip monsters like Magician of Faith
-        // CANNOT trigger their FLIP effects when revived face-up!
+        // Monster Reborn / Premature Burial / Call of the Haunted: always Special Summons FACE-UP!
         if (isExodiaStyle()) {
-            // Sangan/Witch trigger their search when sent from field to GY, so reviving them accelerates Exodia
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 9000;
         }
         if (isFusionStyle() && code == RpgAiCardKnowledge.CYBER_STEIN && state.lp[0] > 5000) {
             return 10000;
         }
+        if (code == RpgAiCardKnowledge.JINZO) return 9500;
         int atk = state.getCardBaseAtk(code);
         int def = state.getCardBaseDef(code);
         int ownerBonus = (item.localCtrl == 1) ? 100 : 0; // slightly prefer stealing opponent's boss!
@@ -4096,6 +4969,7 @@ public class RpgAiStrategy {
             return -50000 - getCardCombatValue(item);
         }
         if (activeCode == RpgAiCardKnowledge.CHANGE_OF_HEART
+                || activeCode == RpgAiCardKnowledge.SNATCH_STEAL
                 || activeCode == RpgAiCardKnowledge.BRAIN_CONTROL) {
             return scoreChangeOfHeartTarget(item);
         }
@@ -4107,8 +4981,7 @@ public class RpgAiStrategy {
         if (slot != null && slot.isFaceUp()) {
             int threat = Math.max(slot.atk, slot.def);
             int myBest = state.getStrongestAtk(0);
-            // Real combat threats / high-DEF walls always outrank unknown face-downs;
-            // weak already-flipped utility bodies (e.g. 300/400 Magician of Faith) rank BELOW face-downs!
+            if (slot.code == RpgAiCardKnowledge.JINZO) threat += 600;
             if (threat >= state.eraTypicalLowerAtk || (myBest > 0 && threat >= myBest)) {
                 return 10000 + threat;
             }
@@ -4642,6 +5515,12 @@ public class RpgAiStrategy {
         }
         for (RpgAiDuelState.CardSlot c : state.hand[0]) {
             if (c == null || !c.isMonster()) continue;
+            // NEVER treat Special-Summon-only (Toons, Great Moth, Gate Guardian, Metalzoa) or Ritual monsters
+            // as Tribute Summon candidates for Change of Heart!
+            if (RpgAiCardKnowledge.isCannotNormalSummon(c.code)) continue;
+            RpgCard meta = state.lookupCard(c.code);
+            if (meta != null && "ritual".equalsIgnoreCase(meta.frameType)) continue;
+            if ((c.type & 0x80) != 0) continue; // TYPE_RITUAL
             int req = state.tributesNeededForLevel(state.getCardLevel(c.code));
             if (req <= 0 || myCount + 1 < req) continue;
             int atk = state.getCardBaseAtk(c.code);
@@ -4877,7 +5756,13 @@ public class RpgAiStrategy {
                     || c.code == RpgAiCardKnowledge.RAIGEKI
                     || c.code == RpgAiCardKnowledge.DARK_HOLE
                     || c.code == RpgAiCardKnowledge.MONSTER_REBORN
+                    || c.code == RpgAiCardKnowledge.PREMATURE_BURIAL
                     || c.code == RpgAiCardKnowledge.CHANGE_OF_HEART
+                    || c.code == RpgAiCardKnowledge.SNATCH_STEAL
+                    || c.code == RpgAiCardKnowledge.DELINQUENT_DUO
+                    || c.code == RpgAiCardKnowledge.CONFISCATION
+                    || c.code == RpgAiCardKnowledge.FORCEFUL_SENTRY
+                    || c.code == RpgAiCardKnowledge.PAINFUL_CHOICE
                     || c.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
                     || c.code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT) {
                 return true;
@@ -4999,7 +5884,20 @@ public class RpgAiStrategy {
                 || code == RpgAiCardKnowledge.SHADOW_OF_EYES
                 || code == RpgAiCardKnowledge.GIFT_OF_THE_MYSTICAL_ELF
                 || code == RpgAiCardKnowledge.MAGIC_JAMMER
-                || code == RpgAiCardKnowledge.REINFORCEMENTS;
+                || code == RpgAiCardKnowledge.REINFORCEMENTS
+                || code == RpgAiCardKnowledge.IMPERIAL_ORDER
+                || code == RpgAiCardKnowledge.RING_OF_DESTRUCTION
+                || code == RpgAiCardKnowledge.MAGIC_CYLINDER
+                || code == RpgAiCardKnowledge.WIDESPREAD_RUIN
+                || code == RpgAiCardKnowledge.CEASEFIRE
+                || code == RpgAiCardKnowledge.BACKUP_SOLDIER
+                || code == RpgAiCardKnowledge.GRAVITY_BIND
+                || code == RpgAiCardKnowledge.DUST_TORNADO
+                || code == RpgAiCardKnowledge.WINDSTORM_OF_ETAQUA
+                || code == RpgAiCardKnowledge.ANTI_SPELL_FRAGRANCE
+                || code == RpgAiCardKnowledge.TIME_MACHINE
+                || code == RpgAiCardKnowledge.MAGICAL_ARM_SHIELD
+                || code == RpgAiCardKnowledge.TIME_SEAL;
     }
 
     private static boolean allMatch(List<SelectCardItem> items, int localCtrl, int loc) {
