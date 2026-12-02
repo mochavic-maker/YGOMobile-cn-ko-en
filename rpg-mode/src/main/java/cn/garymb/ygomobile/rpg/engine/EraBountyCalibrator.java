@@ -793,6 +793,56 @@ public final class EraBountyCalibrator {
         return dates;
     }
 
+    /** Immutable snapshot of all active AI opponents' empirical Elo / tier / win-rate on a calibrated milestone date. */
+    public static final class EloTimelineSnapshot {
+        public final String date;
+        /** Ordered descending by benchmark Elo. */
+        public final Map<String, RewardTriple> ratings;
+
+        public EloTimelineSnapshot(String date, Map<String, RewardTriple> ratings) {
+            this.date = date;
+            this.ratings = Collections.unmodifiableMap(ratings);
+        }
+    }
+
+    /**
+     * Returns chronological empirical Elo snapshots across all calibrated milestones,
+     * optionally bounded to {@code effectiveDate <= maxDateInclusive} when non-empty.
+     */
+    public static List<EloTimelineSnapshot> getEloHistorySnapshots(String maxDateInclusive) {
+        String cap = (maxDateInclusive != null && !maxDateInclusive.trim().isEmpty())
+                ? maxDateInclusive.trim()
+                : null;
+        List<EloTimelineSnapshot> result = new ArrayList<>(SNAPSHOTS.size());
+        for (EraSnapshot snap : SNAPSHOTS) {
+            if (cap != null && snap.effectiveDate.compareTo(cap) > 0) {
+                break;
+            }
+            List<Map.Entry<String, Entry>> entries = new ArrayList<>(snap.ratings.entrySet());
+            Collections.sort(entries, (a, b) -> Integer.compare(b.getValue().elo, a.getValue().elo));
+            Map<String, RewardTriple> ordered = new LinkedHashMap<>(entries.size());
+            for (Map.Entry<String, Entry> entry : entries) {
+                RewardTriple rt = snap.computeFor(entry.getKey());
+                if (rt != null) {
+                    ordered.put(entry.getKey(), rt);
+                }
+            }
+            result.add(new EloTimelineSnapshot(snap.effectiveDate, ordered));
+        }
+        return result;
+    }
+
+    /** Returns up to {@code limit} opponent IDs sorted by Elo descending in {@code snapshot}. */
+    public static List<String> getTopOpponentIdsAt(EloTimelineSnapshot snapshot, int limit) {
+        List<String> ids = new ArrayList<>();
+        if (snapshot == null || limit <= 0) return ids;
+        for (String oppId : snapshot.ratings.keySet()) {
+            ids.add(oppId);
+            if (ids.size() >= limit) break;
+        }
+        return ids;
+    }
+
     /**
      * Sorts AI opponents strictly by calibrated empirical Bradley-Terry Elo descending for
      * {@code currentDate}, breaking exact Elo ties by win bounty descending, then unlock date ascending.

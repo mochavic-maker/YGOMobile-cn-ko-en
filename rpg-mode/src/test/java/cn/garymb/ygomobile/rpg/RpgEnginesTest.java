@@ -1966,4 +1966,34 @@ public class RpgEnginesTest {
             }
         }
     }
+
+    @Test
+    public void eloHistorySnapshotsAreChronologicalAndSortedByEloDesc() {
+        List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.EloTimelineSnapshot> all =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getEloHistorySnapshots(null);
+        assertEquals(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getCalibratedMilestoneDates().size(), all.size());
+        assertTrue(all.size() >= 44);
+
+        String prevDate = "";
+        for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.EloTimelineSnapshot snap : all) {
+            assertTrue("Snapshots must be strictly chronological: " + prevDate + " < " + snap.date,
+                    prevDate.isEmpty() || prevDate.compareTo(snap.date) < 0);
+            prevDate = snap.date;
+            assertFalse(snap.ratings.isEmpty());
+            int prevElo = Integer.MAX_VALUE;
+            for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple rt : snap.ratings.values()) {
+                assertTrue("Snapshot " + snap.date + " must be sorted by Elo desc", rt.benchmarkElo <= prevElo);
+                prevElo = rt.benchmarkElo;
+            }
+        }
+
+        List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.EloTimelineSnapshot> capped =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getEloHistorySnapshots("1999-12-31");
+        assertTrue(capped.size() > 10 && capped.size() < all.size());
+        assertTrue(capped.get(capped.size() - 1).date.compareTo("1999-12-31") <= 0);
+
+        List<String> top5 = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getTopOpponentIdsAt(
+                all.get(all.size() - 1), 5);
+        assertEquals(5, top5.size());
+    }
 }

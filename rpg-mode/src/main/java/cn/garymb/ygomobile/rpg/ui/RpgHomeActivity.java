@@ -2098,20 +2098,37 @@ public class RpgHomeActivity extends AppCompatActivity {
         layoutTabActions.addView(makeSubtleText("战绩：" + profile.wins + " 胜 " + profile.losses + " 负 " + profile.draws
                 + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序排列）"));
 
+        LinearLayout topActionRow = new LinearLayout(this);
+        topActionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams topRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        topRowLp.bottomMargin = dp(10);
+        topActionRow.setLayoutParams(topRowLp);
+
         if (!opponents.isEmpty()) {
             final int gamesPerOpp = 5;
             final int totalGames = opponents.size() * gamesPerOpp;
             final List<AiOpponent> batchTargets = new ArrayList<>(opponents);
             Button batchBtn = makeActionButton(
-                    "⚡ 全员快战 ×" + gamesPerOpp + "（共 " + totalGames + " 局并领奖）", "#059669");
-            batchBtn.setTextSize(13f);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
-            blp.bottomMargin = dp(10);
+                    "⚡ 全员快战 ×" + gamesPerOpp + "（" + totalGames + "局）", "#059669");
+            batchBtn.setTextSize(12.5f);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1.35f);
+            blp.setMarginEnd(dp(8));
             batchBtn.setLayoutParams(blp);
             batchBtn.setOnClickListener(v -> runBatchQuickDuelAllOpponents(batchTargets, gamesPerOpp));
-            layoutContent.addView(batchBtn);
+            topActionRow.addView(batchBtn);
         }
+
+        Button eloTrendBtn = makeActionButton("📈 Elo 趋势图", "#2563EB");
+        eloTrendBtn.setTextSize(12.5f);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        eloTrendBtn.setLayoutParams(clp);
+        eloTrendBtn.setOnClickListener(v -> {
+            RpgDiagLog.log("ELO_CHART", "click Elo trend button date=" + curDate);
+            RpgAiEloTrendDialog.show(this, catalog, curDate);
+        });
+        topActionRow.addView(eloTrendBtn);
+        layoutContent.addView(topActionRow);
 
         for (final AiOpponent opp : opponents) {
             AiOpponent.EraDeckProfile activeDeck = opp.getActiveDeckProfile(profile.currentTimelineDate);
