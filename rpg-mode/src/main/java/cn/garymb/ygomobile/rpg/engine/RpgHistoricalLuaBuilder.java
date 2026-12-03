@@ -107,6 +107,15 @@ public final class RpgHistoricalLuaBuilder {
         if (date.compareTo("2015-01-01") < 0) {
             appendRingOfDestructionPreErrata(lua);
         }
+        // 8) Last Will (85602018):
+        //    - 1999-12-16 ~ 2000-03-15 (EX original): unlimited triggers per turn whenever ANY monster
+        //      (either player, any location) is sent to GY! Enables classic Cannon Soldier + Last Will loop.
+        //    - 2000-03-16 ~ 2000-04-19 (Jump 2000 #16 ruling): own monster from any location, once per copy.
+        //    - 2000-04-20+ (Valuable Book 2 / EX-R): own monster from field to own GY, once per copy (scripts.zip).
+        if (date.compareTo("2000-04-20") < 0) {
+            boolean unlimitedAnyMonster = date.compareTo("2000-03-16") < 0;
+            appendLastWillPreErrata(lua, unlimitedAnyMonster);
+        }
     }
 
     /**
@@ -465,5 +474,205 @@ public final class RpgHistoricalLuaBuilder {
         lua.append("\t\tDuel.RDComplete()\n");
         lua.append("\tend\n");
         lua.append("end\n");
+    }
+
+    /**
+     * Pre-errata OCG Last Will (遺言状, 85602018):
+     * <ul>
+     *   <li>{@code unlimitedAnyMonster == true} (1999-12-16 EX original until 2000-03-15):
+     *       Whenever ANY monster (yours or opponent's, from field/hand/deck) is sent to the GY
+     *       during that turn, you may Special Summon 1 monster with ATK &lt;= 1500 from your Deck
+     *       for each monster sent (NO once-per-turn cap — authentic Cannon Soldier + Last Will loop!).</li>
+     *   <li>{@code unlimitedAnyMonster == false} (2000-03-16 Jump #16 ruling until 2000-04-19):
+     *       Own monster sent to GY from any location (hand/field/deck), once per copy per turn.</li>
+     * </ul>
+     */
+    private static void appendLastWillPreErrata(StringBuilder lua, boolean unlimitedAnyMonster) {
+        if (unlimitedAnyMonster) {
+            lua.append("\n-- 1999-12-16 EX Original Last Will (85602018): unlimited triggers per turn, any monster from any location\n");
+            lua.append("c85602018={}\n");
+            lua.append("c85602018.__index=c85602018\n");
+            lua.append("if Card then setmetatable(c85602018,Card) end\n");
+            lua.append("c85602018.turn_id=-1\n");
+            lua.append("function c85602018.ensure_turn()\n");
+            lua.append("\tlocal t=Duel.GetTurnCount()\n");
+            lua.append("\tif c85602018.turn_id~=t then\n");
+            lua.append("\t\tc85602018.turn_id=t\n");
+            lua.append("\t\tc85602018.sent_total=0\n");
+            lua.append("\t\tc85602018.active_copies={[0]=0,[1]=0}\n");
+            lua.append("\t\tc85602018.credits={[0]=0,[1]=0}\n");
+            lua.append("\t\tc85602018.listener_reg={[0]=false,[1]=false}\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.initial_effect(c)\n");
+            lua.append("\tlocal e1=Effect.CreateEffect(c)\n");
+            lua.append("\te1:SetType(EFFECT_TYPE_ACTIVATE)\n");
+            lua.append("\te1:SetCode(EVENT_FREE_CHAIN)\n");
+            lua.append("\te1:SetTarget(c85602018.target)\n");
+            lua.append("\te1:SetOperation(c85602018.activate)\n");
+            lua.append("\tc:RegisterEffect(e1)\n");
+            lua.append("\tif not c85602018.global_check then\n");
+            lua.append("\t\tc85602018.global_check=true\n");
+            lua.append("\t\tlocal ge1=Effect.CreateEffect(c)\n");
+            lua.append("\t\tge1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)\n");
+            lua.append("\t\tge1:SetCode(EVENT_TO_GRAVE)\n");
+            lua.append("\t\tge1:SetOperation(c85602018.checkop)\n");
+            lua.append("\t\tDuel.RegisterEffect(ge1,0)\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.checkop(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tc85602018.ensure_turn()\n");
+            lua.append("\tlocal ct=eg:FilterCount(Card.IsType,nil,TYPE_MONSTER)\n");
+            lua.append("\tif ct>0 then\n");
+            lua.append("\t\tc85602018.sent_total=c85602018.sent_total+ct\n");
+            lua.append("\t\tfor p=0,1 do\n");
+            lua.append("\t\t\tlocal copies=c85602018.active_copies[p] or 0\n");
+            lua.append("\t\t\tif copies>0 then\n");
+            lua.append("\t\t\t\tc85602018.credits[p]=(c85602018.credits[p] or 0)+ct*copies\n");
+            lua.append("\t\t\tend\n");
+            lua.append("\t\tend\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.spfilter(c,e,tp)\n");
+            lua.append("\treturn c:IsAttackBelow(1500) and c:IsCanBeSpecialSummoned(e,0,tp,false,false)\n");
+            lua.append("end\n");
+            lua.append("function c85602018.target(e,tp,eg,ep,ev,re,r,rp,chk)\n");
+            lua.append("\tif chk==0 then return true end\n");
+            lua.append("\tc85602018.ensure_turn()\n");
+            lua.append("\tif c85602018.sent_total>0 then\n");
+            lua.append("\t\te:SetCategory(CATEGORY_SPECIAL_SUMMON)\n");
+            lua.append("\t\tDuel.SetOperationInfo(0,CATEGORY_SPECIAL_SUMMON,nil,1,tp,LOCATION_DECK)\n");
+            lua.append("\telse\n");
+            lua.append("\t\te:SetCategory(0)\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.consume_credits(e,tp,show_hint)\n");
+            lua.append("\tc85602018.ensure_turn()\n");
+            lua.append("\twhile (c85602018.credits[tp] or 0)>0\n");
+            lua.append("\t\tand Duel.GetLocationCount(tp,LOCATION_MZONE)>0\n");
+            lua.append("\t\tand Duel.IsExistingMatchingCard(c85602018.spfilter,tp,LOCATION_DECK,0,1,nil,e,tp) do\n");
+            lua.append("\t\tif Duel.SelectYesNo(tp,aux.Stringid(85602018,0)) then\n");
+            lua.append("\t\t\tc85602018.credits[tp]=c85602018.credits[tp]-1\n");
+            lua.append("\t\t\tif show_hint then Duel.Hint(HINT_CARD,0,85602018) end\n");
+            lua.append("\t\t\tDuel.Hint(HINT_SELECTMSG,tp,HINTMSG_SPSUMMON)\n");
+            lua.append("\t\t\tlocal g=Duel.SelectMatchingCard(tp,c85602018.spfilter,tp,LOCATION_DECK,0,1,1,nil,e,tp)\n");
+            lua.append("\t\t\tif g:GetCount()>0 then\n");
+            lua.append("\t\t\t\tDuel.SpecialSummon(g,0,tp,tp,false,false,POS_FACEUP)\n");
+            lua.append("\t\t\telse\n");
+            lua.append("\t\t\t\tc85602018.credits[tp]=0\n");
+            lua.append("\t\t\t\tbreak\n");
+            lua.append("\t\t\tend\n");
+            lua.append("\t\telse\n");
+            lua.append("\t\t\tc85602018.credits[tp]=0\n");
+            lua.append("\t\t\tbreak\n");
+            lua.append("\t\tend\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.activate(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tc85602018.ensure_turn()\n");
+            lua.append("\tc85602018.active_copies[tp]=(c85602018.active_copies[tp] or 0)+1\n");
+            lua.append("\tif c85602018.sent_total>0 then\n");
+            lua.append("\t\tc85602018.credits[tp]=(c85602018.credits[tp] or 0)+c85602018.sent_total\n");
+            lua.append("\t\tc85602018.consume_credits(e,tp,false)\n");
+            lua.append("\tend\n");
+            lua.append("\tif not c85602018.listener_reg[tp] then\n");
+            lua.append("\t\tc85602018.listener_reg[tp]=true\n");
+            lua.append("\t\tlocal e2=Effect.CreateEffect(e:GetHandler())\n");
+            lua.append("\t\te2:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)\n");
+            lua.append("\t\te2:SetCode(EVENT_FREE_CHAIN)\n");
+            lua.append("\t\te2:SetCondition(c85602018.spcon)\n");
+            lua.append("\t\te2:SetOperation(c85602018.spop)\n");
+            lua.append("\t\te2:SetReset(RESET_PHASE+PHASE_END)\n");
+            lua.append("\t\tDuel.RegisterEffect(e2,tp)\n");
+            lua.append("\t\tlocal e3=e2:Clone()\n");
+            lua.append("\t\te3:SetCode(EVENT_CHAIN_END)\n");
+            lua.append("\t\tDuel.RegisterEffect(e3,tp)\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.spcon(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tc85602018.ensure_turn()\n");
+            lua.append("\treturn (c85602018.credits[tp] or 0)>0\n");
+            lua.append("\t\tand Duel.GetLocationCount(tp,LOCATION_MZONE)>0\n");
+            lua.append("\t\tand Duel.IsExistingMatchingCard(c85602018.spfilter,tp,LOCATION_DECK,0,1,nil,e,tp)\n");
+            lua.append("end\n");
+            lua.append("function c85602018.spop(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tc85602018.consume_credits(e,tp,true)\n");
+            lua.append("end\n");
+        } else {
+            lua.append("\n-- 2000-03-16 Jump #16 Ruling Last Will (85602018): own monster from any location to GY, once per copy\n");
+            lua.append("c85602018={}\n");
+            lua.append("c85602018.__index=c85602018\n");
+            lua.append("if Card then setmetatable(c85602018,Card) end\n");
+            lua.append("function c85602018.initial_effect(c)\n");
+            lua.append("\tlocal e1=Effect.CreateEffect(c)\n");
+            lua.append("\te1:SetType(EFFECT_TYPE_ACTIVATE)\n");
+            lua.append("\te1:SetCode(EVENT_FREE_CHAIN)\n");
+            lua.append("\te1:SetTarget(c85602018.target)\n");
+            lua.append("\te1:SetOperation(c85602018.activate)\n");
+            lua.append("\tc:RegisterEffect(e1)\n");
+            lua.append("\tif not c85602018.global_check then\n");
+            lua.append("\t\tc85602018.global_check=true\n");
+            lua.append("\t\tlocal ge1=Effect.CreateEffect(c)\n");
+            lua.append("\t\tge1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)\n");
+            lua.append("\t\tge1:SetCode(EVENT_TO_GRAVE)\n");
+            lua.append("\t\tge1:SetOperation(c85602018.checkop)\n");
+            lua.append("\t\tDuel.RegisterEffect(ge1,0)\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.cfilter(c,tp)\n");
+            lua.append("\treturn c:IsControler(tp) and c:IsType(TYPE_MONSTER)\n");
+            lua.append("end\n");
+            lua.append("function c85602018.checkop(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tfor p=0,1 do\n");
+            lua.append("\t\tif eg:IsExists(c85602018.cfilter,1,nil,p) then\n");
+            lua.append("\t\t\tDuel.RegisterFlagEffect(p,85602018,RESET_PHASE+PHASE_END,0,1)\n");
+            lua.append("\t\tend\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.target(e,tp,eg,ep,ev,re,r,rp,chk)\n");
+            lua.append("\tif chk==0 then return true end\n");
+            lua.append("\tif Duel.GetFlagEffect(tp,85602018)~=0 then\n");
+            lua.append("\t\te:SetCategory(CATEGORY_SPECIAL_SUMMON)\n");
+            lua.append("\t\tDuel.SetOperationInfo(0,CATEGORY_SPECIAL_SUMMON,nil,1,tp,LOCATION_DECK)\n");
+            lua.append("\t\te:SetLabel(1)\n");
+            lua.append("\telse\n");
+            lua.append("\t\te:SetCategory(0)\n");
+            lua.append("\t\te:SetLabel(0)\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.activate(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tif e:GetLabel()==1\n");
+            lua.append("\t\tand Duel.GetLocationCount(tp,LOCATION_MZONE)>0\n");
+            lua.append("\t\tand Duel.IsExistingMatchingCard(c85602018.spfilter,tp,LOCATION_DECK,0,1,nil,e,tp)\n");
+            lua.append("\t\tand Duel.SelectYesNo(tp,aux.Stringid(85602018,0)) then\n");
+            lua.append("\t\tDuel.Hint(HINT_SELECTMSG,tp,HINTMSG_SPSUMMON)\n");
+            lua.append("\t\tlocal g=Duel.SelectMatchingCard(tp,c85602018.spfilter,tp,LOCATION_DECK,0,1,1,nil,e,tp)\n");
+            lua.append("\t\tDuel.SpecialSummon(g,0,tp,tp,false,false,POS_FACEUP)\n");
+            lua.append("\telse\n");
+            lua.append("\t\tlocal e1=Effect.CreateEffect(e:GetHandler())\n");
+            lua.append("\t\te1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)\n");
+            lua.append("\t\te1:SetCode(EVENT_FREE_CHAIN)\n");
+            lua.append("\t\te1:SetCountLimit(1)\n");
+            lua.append("\t\te1:SetCondition(c85602018.spcon)\n");
+            lua.append("\t\te1:SetOperation(c85602018.spop)\n");
+            lua.append("\t\te1:SetReset(RESET_PHASE+PHASE_END)\n");
+            lua.append("\t\tDuel.RegisterEffect(e1,tp)\n");
+            lua.append("\tend\n");
+            lua.append("end\n");
+            lua.append("function c85602018.spfilter(c,e,tp)\n");
+            lua.append("\treturn c:IsAttackBelow(1500) and c:IsCanBeSpecialSummoned(e,0,tp,false,false)\n");
+            lua.append("end\n");
+            lua.append("function c85602018.spcon(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\treturn Duel.GetFlagEffect(tp,85602018)~=0\n");
+            lua.append("\t\tand Duel.GetLocationCount(tp,LOCATION_MZONE)>0\n");
+            lua.append("\t\tand Duel.IsExistingMatchingCard(c85602018.spfilter,tp,LOCATION_DECK,0,1,nil,e,tp)\n");
+            lua.append("end\n");
+            lua.append("function c85602018.spop(e,tp,eg,ep,ev,re,r,rp)\n");
+            lua.append("\tDuel.Hint(HINT_CARD,0,85602018)\n");
+            lua.append("\tDuel.Hint(HINT_SELECTMSG,tp,HINTMSG_SPSUMMON)\n");
+            lua.append("\tlocal g=Duel.SelectMatchingCard(tp,c85602018.spfilter,tp,LOCATION_DECK,0,1,1,nil,e,tp)\n");
+            lua.append("\tDuel.SpecialSummon(g,0,tp,tp,false,false,POS_FACEUP)\n");
+            lua.append("end\n");
+        }
     }
 }

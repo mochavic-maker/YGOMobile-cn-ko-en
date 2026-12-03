@@ -1524,12 +1524,34 @@ public class RpgEnginesTest {
         // 1999-07-08 also restores pre-2014 Catapult Turtle (no once-per-turn)
         assertTrue(lua199907.contains("c95727991={}"));
 
-        // 2018-01-01+: no pre-errata overrides for CCV / Sangan / Witch / Catapult Turtle
+        // Last Will (85602018) 3-stage historical rulings:
+        // 1) 1999-12-16 EX original: unlimited triggers per turn, any monster from any location
+        String luaLastWill1999 = cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder.buildScript(null, "1999-12-16");
+        assertTrue("1999-12-16 must override Last Will (85602018)", luaLastWill1999.contains("c85602018={}"));
+        String lw1999Section = luaLastWill1999.substring(luaLastWill1999.indexOf("c85602018={}"));
+        assertTrue("1999-12-16 Last Will must support multi-trigger credit consumption",
+                lw1999Section.contains("c85602018.consume_credits"));
+        assertFalse("1999-12-16 Last Will must NOT have SetCountLimit(1) on lingering trigger",
+                lw1999Section.contains("SetCountLimit(1)"));
+        // 2) 2000-03-20 Jump #16 ruling: own monster from any location, once per copy
+        String luaLastWillJump = cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder.buildScript(null, "2000-03-20");
+        assertTrue("2000-03-20 must override Last Will (85602018)", luaLastWillJump.contains("c85602018={}"));
+        String lwJumpSection = luaLastWillJump.substring(luaLastWillJump.indexOf("c85602018={}"));
+        assertTrue("2000-03-20 Last Will must be once-per-copy", lwJumpSection.contains("e1:SetCountLimit(1)"));
+        assertFalse("2000-03-20 Last Will must still allow hand/deck-to-GY (no LOCATION_MZONE filter)",
+                lwJumpSection.contains("IsPreviousLocation(LOCATION_MZONE)"));
+        // 3) 2000-04-20+ Valuable Book 2 / EX-R: delegates to modern scripts.zip (field-to-GY, once per copy)
+        String luaLastWill200004 = cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder.buildScript(null, "2000-04-20");
+        assertFalse("2000-04-20+ must use modern scripts.zip for Last Will",
+                luaLastWill200004.contains("c85602018={}"));
+
+        // 2018-01-01+: no pre-errata overrides for CCV / Sangan / Witch / Catapult Turtle / Last Will
         String luaModern = cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder.buildScript(null, "2018-01-01");
         assertFalse(luaModern.contains("c57728570={}"));
         assertFalse(luaModern.contains("c26202165={}"));
         assertFalse(luaModern.contains("c78010363={}"));
         assertFalse(luaModern.contains("c95727991={}"));
+        assertFalse(luaModern.contains("c85602018={}"));
     }
 
     @Test
