@@ -2641,6 +2641,146 @@ public class RpgAiStrategyTest {
         assertEquals("Sinister Serpent (idx 1) must be chosen first as discard fodder!", 1, picked[1]);
     }
 
+    @Test
+    public void userDuelLogRegressionsAreFixed() {
+        final int GIANT_SOLDIER = 13039848;      // 1300/2000
+        final int MONSTER_HUNTER = 45247637;     // Battle Ox / 1500/1200 vanilla (use Armored Lizard 15480588)
+        final int ARMORED_LIZARD = 15480588;     // 1500/1200 vanilla
+        final int MECHANICALCHASER = 7359741;    // 1850/800
+        final int GEMINI_ELF = 69140098;         // 1900/900
+
+        // 1) T5: AI has Armored Lizard (1500) on field, Dark Hole (idx 0) + Monster Reborn (idx 1) in hand,
+        //    Gemini Elf (1900) in opponent's GY, facing only Mechanicalchaser (1850).
+        //    AI MUST activate Monster Reborn (idx 1 -> (1<<16)+5) instead of blowing up its own monster with Dark Hole!
+        RpgAiDuelState s1 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s1.myProtocolPlayer = 0;
+        s1.turnPlayer = 0;
+        s1.turnCount = 5;
+        s1.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s1, 0, 2, ARMORED_LIZARD, RpgAiDuelState.POS_FACEUP_ATTACK, 1500, 1200);
+        placeMonster(s1, 1, 2, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+        RpgAiDuelState.CardSlot gyGemini = new RpgAiDuelState.CardSlot();
+        gyGemini.code = GEMINI_ELF;
+        gyGemini.atk = 1900;
+        gyGemini.def = 900;
+        gyGemini.type = RpgAiDuelState.TYPE_MONSTER;
+        s1.grave[1].add(gyGemini);
+
+        RpgAiStrategy strat1 = new RpgAiStrategy(s1, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt p1 = new RpgAiStrategy.IdleCmdPrompt();
+        p1.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.DARK_HOLE, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p1.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MONSTER_REBORN, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        p1.canBattle = true;
+        p1.canEnd = true;
+        assertEquals("T5: MUST activate Monster Reborn (idx 1) to beat 1850 Mechanicalchaser instead of self-wiping with Dark Hole!",
+                (1 << 16) + 5, strat1.chooseIdleCmd(p1));
+
+        // 2) T17: Opponent has face-up Swords of Revealing Light + Witch of the Black Forest (1100/1200).
+        //    AI has Giant Soldier of Stone (1300/2000) in Face-up Attack Position -> MUST switch to DEF ((0<<16)+2)!
+        RpgAiDuelState s2 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s2.myProtocolPlayer = 0;
+        s2.turnPlayer = 0;
+        s2.turnCount = 17;
+        s2.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s2, 0, 3, GIANT_SOLDIER, RpgAiDuelState.POS_FACEUP_ATTACK, 1300, 2000);
+        placeMonster(s2, 1, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        RpgAiDuelState.CardSlot oppSwords = new RpgAiDuelState.CardSlot();
+        oppSwords.code = RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT;
+        oppSwords.controller = 1;
+        oppSwords.location = RpgAiDuelState.LOC_SZONE;
+        oppSwords.sequence = 2;
+        oppSwords.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        oppSwords.type = RpgAiDuelState.TYPE_SPELL;
+        s2.szone[1][2] = oppSwords;
+
+        RpgAiStrategy strat2 = new RpgAiStrategy(s2, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt p2 = new RpgAiStrategy.IdleCmdPrompt();
+        p2.reposable.add(new RpgAiStrategy.CmdEntry(GIANT_SOLDIER, 0, 0, RpgAiDuelState.LOC_MZONE, 3, 0, 0, 0));
+        p2.canBattle = true;
+        p2.canEnd = true;
+        assertEquals("T17: Under opponent Swords, Giant Soldier (1300/2000) MUST switch from ATK to DEF ((0<<16)+2)!",
+                2, strat2.chooseIdleCmd(p2));
+
+        // 3) T19/T21: Facing 1850 Mechanicalchaser with Armored Lizard 1500/1200 (idx 0) and Sangan (idx 1),
+        //    AI MUST Set Sangan (idx 1 -> (1<<16)+3) instead of doomed vanilla Armored Lizard!
+        RpgAiDuelState s3 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s3.myProtocolPlayer = 0;
+        s3.turnPlayer = 0;
+        s3.turnCount = 19;
+        s3.lp[0] = 1075;
+        s3.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s3, 1, 2, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+
+        RpgAiStrategy strat3 = new RpgAiStrategy(s3, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt p3 = new RpgAiStrategy.IdleCmdPrompt();
+        p3.summonable.add(new RpgAiStrategy.CmdEntry(ARMORED_LIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p3.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        p3.msetable.add(new RpgAiStrategy.CmdEntry(ARMORED_LIZARD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p3.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        p3.canBattle = true;
+        p3.canEnd = true;
+        assertEquals("T19/T21: Facing 1850 Mechanicalchaser, AI MUST Set Sangan (idx 1 -> (1<<16)+3) over doomed vanilla!",
+                (1 << 16) + 3, strat3.chooseIdleCmd(p3));
+
+        // 4) T3: Face-down Giant Soldier of Stone (1300/2000) vs empty board at 8000 LP & 4 cards in opp hand
+        //    MUST stay in 2000 DEF (End Phase 7) instead of exposing itself for non-lethal chip damage;
+        //    at 1300 opp LP (lethal!), MUST Flip Summon (2)!
+        RpgAiDuelState s4 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s4.myProtocolPlayer = 0;
+        s4.turnPlayer = 0;
+        s4.turnCount = 3;
+        s4.lp[1] = 8000;
+        for (int i = 0; i < 4; i++) s4.hand[1].add(new RpgAiDuelState.CardSlot());
+        s4.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s4, 0, 2, GIANT_SOLDIER, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1300, 2000);
+
+        RpgAiStrategy strat4 = new RpgAiStrategy(s4, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt p4 = new RpgAiStrategy.IdleCmdPrompt();
+        p4.reposable.add(new RpgAiStrategy.CmdEntry(GIANT_SOLDIER, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        p4.canBattle = true;
+        p4.canEnd = true;
+        assertEquals("T3: Giant Soldier (1300/2000) MUST remain in 2000 DEF at 8000 opp LP (7)!",
+                7, strat4.chooseIdleCmd(p4));
+        s4.lp[1] = 1300;
+        assertEquals("When Giant Soldier secures immediate lethal (1300 >= 1300), MUST Flip Summon (2)!",
+                2, strat4.chooseIdleCmd(p4));
+
+        // 5) T16: At 4450 LP with Solemn Judgment set, MUST NOT pay half LP (2225) to negate Graceful Charity,
+        //    but SHOULD negate Swords of Revealing Light!
+        RpgAiDuelState s5 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s5.myProtocolPlayer = 0;
+        s5.turnPlayer = 1;
+        s5.turnCount = 16;
+        s5.lp[0] = 4450;
+        s5.phase = RpgAiDuelState.PHASE_MAIN1;
+        s5.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.GRACEFUL_CHARITY, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+        RpgAiStrategy strat5 = new RpgAiStrategy(s5, null, "GOOD_STUFF");
+        assertEquals("T16: At 4450 LP, MUST NOT pay half LP (Solemn) to negate Graceful Charity (-1)!",
+                -1, strat5.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        s5.currentChain.clear();
+        s5.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+        assertEquals("T16: SHOULD negate Swords of Revealing Light with Solemn Judgment (0)!",
+                0, strat5.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 6) Defensive Kunai with Chain: MUST NOT interrupt when opponent attacks our face-down Penguin Soldier!
+        RpgAiDuelState s6 = new RpgAiDuelState(catalog, tributeRule, "1999-12-01");
+        s6.myProtocolPlayer = 0;
+        s6.turnPlayer = 1;
+        s6.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(s6, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(s6, 0, 2, RpgAiCardKnowledge.PENGUIN_SOLDIER, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 750, 500);
+        s6.lastAttackerLocalCtrl = 1;
+        s6.lastAttackerSeq = 2;
+        s6.lastDefenderLocalCtrl = 0;
+        s6.lastDefenderSeq = 2;
+        RpgAiStrategy strat6 = new RpgAiStrategy(s6, null, "GOOD_STUFF");
+        assertEquals("MUST NOT waste Kunai with Chain stopping an attack into our face-down Penguin Soldier (-1)!",
+                -1, strat6.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.KUNAI_WITH_CHAIN)));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
