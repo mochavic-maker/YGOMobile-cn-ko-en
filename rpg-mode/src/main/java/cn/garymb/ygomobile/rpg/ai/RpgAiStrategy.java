@@ -3782,7 +3782,8 @@ public class RpgAiStrategy {
 
             case RpgAiCardKnowledge.MAGIC_JAMMER:
                 if (oppTopChain && RpgAiCardKnowledge.HIGH_THREAT_SPELLS_TO_NEGATE.contains(top.code)
-                        && !state.hand[0].isEmpty()) {
+                        && !state.hand[0].isEmpty()
+                        && (!isPureBackrowRemovalSpell(top.code) || state.getSpellTraps(0).size() >= 2)) {
                     return 870;
                 }
                 return 0;
@@ -4296,15 +4297,22 @@ public class RpgAiStrategy {
 
     /**
      * Half-LP discipline for Solemn Judgment against opponent Spells/Traps:
-     * conserve half LP instead of blindly negating +0 looting spells (Graceful Charity / Card Destruction)
-     * when LP is already below 5000 (which drops AI into 1-hit boss range and leaves follow-up power
-     * spells like Swords of Revealing Light / Raigeki / Monster Reborn unanswerable!).
+     * <ul>
+     *   <li>NEVER pay half LP to negate pure backrow removal (Feather Duster / Heavy Storm / Giant Trunade /
+     *       MST) when Solemn Judgment is AI's ONLY Spell/Trap on the field — Solemn goes to GY either way,
+     *       so negating burns half LP for literally 0 extra cards saved!</li>
+     *   <li>Conserve half LP instead of blindly negating +0 looting spells (Graceful Charity / Card Destruction)
+     *       when LP is already below 5000.</li>
+     * </ul>
      */
     private boolean shouldSolemnOpponentSpellOrTrap(int code) {
         if (!RpgAiCardKnowledge.HIGH_THREAT_SPELLS_TO_NEGATE.contains(code)) {
             return false;
         }
         if (state.lp[0] < 1000) {
+            return false;
+        }
+        if (isPureBackrowRemovalSpell(code) && state.getSpellTraps(0).size() <= 1) {
             return false;
         }
         if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY || code == RpgAiCardKnowledge.CARD_DESTRUCTION) {
@@ -4316,6 +4324,15 @@ public class RpgAiStrategy {
             return state.lp[0] >= 3000 || state.getMonsters(0).size() <= 1;
         }
         return true;
+    }
+
+    private boolean isPureBackrowRemovalSpell(int code) {
+        return code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                || code == RpgAiCardKnowledge.HEAVY_STORM
+                || code == RpgAiCardKnowledge.GIANT_TRUNADE
+                || code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON
+                || code == RpgAiCardKnowledge.NOBLEMAN_OF_EXTERMINATION
+                || code == RpgAiCardKnowledge.DE_SPELL;
     }
 
     /**
@@ -5067,7 +5084,18 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 4500;
         }
         if (isBurnStyle()) {
-            if (code == RpgAiCardKnowledge.CANNON_SOLDIER) return 80000;
+            if (code == RpgAiCardKnowledge.MORPHING_JAR
+                    && state.hand[0].size() <= 2 && state.hand[1].size() >= 4) {
+                return 85000;
+            }
+            if (code == RpgAiCardKnowledge.CANNON_SOLDIER
+                    && !state.hasCardInHand(RpgAiCardKnowledge.CANNON_SOLDIER)
+                    && !hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)) {
+                return 80000;
+            }
+            if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH && state.hasGoodSpellInMyGrave()) {
+                return 6500;
+            }
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 6000;
             if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH) return 5500;
         }

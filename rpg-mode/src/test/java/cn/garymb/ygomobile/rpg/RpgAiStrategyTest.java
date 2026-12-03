@@ -2781,6 +2781,36 @@ public class RpgAiStrategyTest {
                 -1, strat6.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.KUNAI_WITH_CHAIN)));
     }
 
+    @Test
+    public void soloCounterTrapDoesNotNegateBackrowRemoval() {
+        // Exact user log T6: AI has LP 1500 and ONLY 1 backrow card (Solemn Judgment).
+        // Opponent plays Harpie's Feather Duster -> negating burns 750 LP for 0 extra cards saved! MUST PASS (-1)!
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "1999-12-09");
+        state.myProtocolPlayer = 0;
+        state.turnPlayer = 1;
+        state.turnCount = 6;
+        state.lp[0] = 1500;
+        state.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeSetBackrow(state, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        state.hand[0].add(new RpgAiDuelState.CardSlot());
+        state.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+
+        RpgAiStrategy strat = new RpgAiStrategy(state, null, "BURN_WALL");
+        assertEquals("Solo Solemn Judgment MUST NOT pay half LP to negate Feather Duster (-1)!",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+        assertEquals("Solo Magic Jammer MUST NOT discard a card to negate Feather Duster (-1)!",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MAGIC_JAMMER)));
+
+        // Control: when AI ALSO controls another S/T card (e.g. Swords of Revealing Light / Mirror Force),
+        // negating Feather Duster actually protects that card -> SHOULD ACTIVATE (0)!
+        placeSetBackrow(state, 0, 1, RpgAiCardKnowledge.MIRROR_FORCE);
+        assertEquals("With 2+ backrow cards, Solemn Judgment SHOULD protect them from Feather Duster (0)!",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+        assertEquals("With 2+ backrow cards, Magic Jammer SHOULD protect them from Feather Duster (0)!",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MAGIC_JAMMER)));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
