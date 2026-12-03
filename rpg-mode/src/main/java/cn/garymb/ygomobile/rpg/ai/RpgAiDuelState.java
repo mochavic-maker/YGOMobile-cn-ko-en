@@ -295,6 +295,7 @@ public class RpgAiDuelState {
     public final List<ChainLink> currentChain = new ArrayList<>();
     public int lastSelectHint = 0;
     public int lastEventHint = 0;
+    public int lastCardHintCode = 0;
     public int lastActivatingCode = 0;
     public int lastAttackerLocalCtrl = -1;
     public int lastAttackerSeq = -1;
@@ -302,6 +303,9 @@ public class RpgAiDuelState {
     public int lastDefenderSeq = -1;
     public boolean normalSummonedThisTurn = false;
     public boolean lastWillActivatedThisTurn = false;
+    public boolean anyMonsterSentToGyThisTurn = false;
+    public boolean myMonsterSentToGyThisTurn = false;
+    public boolean myFieldMonsterSentToGyThisTurn = false;
     public boolean changeOfHeartUsedThisTurn = false;
     public boolean wabokuActivatedThisTurn = false;
     public boolean oppWabokuActivatedThisTurn = false;
@@ -427,13 +431,18 @@ public class RpgAiDuelState {
         phase = PHASE_DRAW;
         lastSelectHint = 0;
         lastEventHint = 0;
+        lastCardHintCode = 0;
         lastActivatingCode = 0;
         clearTurnFlags();
     }
 
     private void clearTurnFlags() {
+        lastCardHintCode = 0;
         normalSummonedThisTurn = false;
         lastWillActivatedThisTurn = false;
+        anyMonsterSentToGyThisTurn = false;
+        myMonsterSentToGyThisTurn = false;
+        myFieldMonsterSentToGyThisTurn = false;
         changeOfHeartUsedThisTurn = false;
         wabokuActivatedThisTurn = false;
         oppWabokuActivatedThisTurn = false;
@@ -453,6 +462,25 @@ public class RpgAiDuelState {
                 }
             }
         }
+    }
+
+    /**
+     * Returns true when a monster satisfying the era-authentic Last Will (85602018) condition has
+     * ALREADY been sent to the Graveyard earlier during the current turn:
+     * <ul>
+     *   <li>Before {@code 2000-03-16} (EX original): ANY monster (either player, any location).</li>
+     *   <li>{@code 2000-03-16} ~ {@code 2000-04-19} (Jump #16): AI's monster sent to AI's GY from any location.</li>
+     *   <li>{@code 2000-04-20+} (VB2 / EX-R): AI's monster sent from AI's field to AI's GY.</li>
+     * </ul>
+     */
+    public boolean isLastWillConditionAlreadyMetThisTurn() {
+        if (currentTimelineDate.compareTo("2000-03-16") < 0) {
+            return anyMonsterSentToGyThisTurn;
+        }
+        if (currentTimelineDate.compareTo("2000-04-20") < 0) {
+            return myMonsterSentToGyThisTurn;
+        }
+        return myFieldMonsterSentToGyThisTurn;
     }
 
     public void enrichFromCatalog(CardSlot slot) {
@@ -822,6 +850,11 @@ public class RpgAiDuelState {
             lastEventHint = data;
         } else if (type == 3) {
             lastSelectHint = data;
+        } else if (type == 10 && data != 0) {
+            // HINT_CARD (10): delayed continuous effects (e.g. Last Will 85602018) announce their
+            // card code without creating a chain link.
+            lastCardHintCode = data;
+            lastActivatingCode = data;
         }
     }
 
@@ -936,6 +969,16 @@ public class RpgAiDuelState {
         if (oldLoc == LOC_DECK) deckCount[oldCtrl] = Math.max(0, deckCount[oldCtrl] - 1);
         if (newLoc == LOC_DECK) deckCount[newCtrl]++;
         enrichFromCatalog(moved);
+        if (newLoc == LOC_GRAVE && (moved.isMonster()
+                || (lookupCard(moved.code) != null && lookupCard(moved.code).isMonster()))) {
+            anyMonsterSentToGyThisTurn = true;
+            if (newCtrl == 0) {
+                myMonsterSentToGyThisTurn = true;
+                if (oldCtrl == 0 && oldLoc == LOC_MZONE) {
+                    myFieldMonsterSentToGyThisTurn = true;
+                }
+            }
+        }
         placeCard(moved, newCtrl, newLoc, newSeq);
     }
 
@@ -1033,6 +1076,7 @@ public class RpgAiDuelState {
         int desc = buf.getInt();
         buf.get(); // ct
         currentChain.add(new ChainLink(code, cc, cl, cs, desc));
+        lastCardHintCode = 0;
         lastActivatingCode = code;
         if (cc == 0) {
             if (code == RpgAiCardKnowledge.LAST_WILL) lastWillActivatedThisTurn = true;

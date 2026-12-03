@@ -390,6 +390,7 @@ public class RpgAiStrategy {
         }
         pendingAttackerSeq = -1;
         pendingActivatingCode = 0;
+        state.lastCardHintCode = 0;
 
         if (idleActionsThisTurn++ >= 35) {
             return finishMainPhase(p);
@@ -642,7 +643,8 @@ public class RpgAiStrategy {
         CmdEntry sage = findActivatable(p, RpgAiCardKnowledge.FUSION_SAGE);
         if (sage != null) return activateIdle(sage);
 
-        // Last Will: activate BEFORE tributing/sending monsters (Cannon Soldier, Tribute Summon, Dark Hole)
+        // Last Will: activate retroactively once a valid monster has ALREADY gone to GY this turn
+        // (zero waste if setup gets negated!), or proactively right before an immediate Cannon Soldier loop.
         CmdEntry lastWill = findActivatable(p, RpgAiCardKnowledge.LAST_WILL);
         if (lastWill != null && !state.lastWillActivatedThisTurn && shouldActivateLastWill(p)) {
             return activateIdle(lastWill);
@@ -651,19 +653,28 @@ public class RpgAiStrategy {
     }
 
     private boolean shouldActivateLastWill(IdleCmdPrompt p) {
-        if (state.getMonsters(0).size() > 0) {
-            // We have a monster that can be tributed / fired by Cannon Soldier / dark-holed / crashed
-            if (hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)
-                    || findActivatable(p, RpgAiCardKnowledge.DARK_HOLE) != null
-                    || hasTributeSummonCandidate(p)) {
-                return true;
-            }
-            if (!state.isMain2() && !state.getMonsters(1).isEmpty()) {
-                return true;
+        if (state.deckCount[0] <= 0) return false;
+        int myMons = state.getMonsters(0).size();
+        // 1) Retroactive activation (ZERO waste!): a monster satisfying this era's Last Will rule
+        //    has ALREADY been sent to the Graveyard this turn and we have a free Monster Zone.
+        if (state.isLastWillConditionAlreadyMetThisTurn() && state.getFreeMainMzoneCount(0) > 0) {
+            return true;
+        }
+        // 2) Proactive activation ONLY when an immediate Cannon Soldier / Catapult Turtle sacrifice
+        //    is ready right now on this turn (e.g. igniting the 1999 EX Cannon Soldier + Last Will loop).
+        if ((hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)
+                || hasMonsterOnField(0, RpgAiCardKnowledge.CATAPULT_TURTLE))
+                && myMons >= 2) {
+            return true;
+        }
+        if (myMons >= 1) {
+            for (CmdEntry e : p.summonable) {
+                if (e.code == RpgAiCardKnowledge.CANNON_SOLDIER) {
+                    return true;
+                }
             }
         }
-        // Or if we have a monster to summon & Cannon Soldier/Change of Heart in hand
-        return (isExodiaStyle() || isFusionStyle() || isBurnStyle()) && !p.summonable.isEmpty();
+        return false;
     }
 
     private Integer tryBackrowWipe(IdleCmdPrompt p) {
@@ -2823,7 +2834,8 @@ public class RpgAiStrategy {
 
         // Cannon Soldier non-lethal utility: tribute stolen monster before returning (M2, non-battle M1,
         // or M1 when no profitable attack is available so we won't enter BP/M2!),
-        // or tribute Sangan/Witch in Exodia/Burn after Battle Phase (or when it cannot attack profitably)!
+        // tribute Sangan/Witch in Exodia/Burn after Battle Phase (or when it cannot attack profitably),
+        // or tribute low-ATK fodder during active 1999 EX unlimited Last Will to chain Sangan/Witch/burn!
         CmdEntry cannon = findActivatable(p, RpgAiCardKnowledge.CANNON_SOLDIER);
         if (cannon != null) {
             if ((!canAttackInBattlePhase(p) || !hasProfitableAttackAvailable()) && state.hasStolenMonsterOnMyField()) {
@@ -2836,6 +2848,12 @@ public class RpgAiStrategy {
                 if (!searcherCanAttack) {
                     return activateIdle(cannon);
                 }
+            }
+            if (state.lastWillActivatedThisTurn
+                    && state.currentTimelineDate.compareTo("2000-03-16") < 0
+                    && state.deckCount[0] >= 2
+                    && hasLowAtkCannonFodderForLastWill()) {
+                return activateIdle(cannon);
             }
         }
 
@@ -2852,6 +2870,24 @@ public class RpgAiStrategy {
         }
 
         return null;
+    }
+
+    /**
+     * Returns true when AI controls at least one non-Cannon-Soldier monster with ATK &lt;= 1500
+     * (e.g. Magician of Faith, Sangan, Witch, Skelengel) that can be profitably tributed by Cannon
+     * Soldier during an active 1999 EX unlimited Last Will turn to burn for 500 and immediately
+     * recruit a replacement from Deck.
+     */
+    private boolean hasLowAtkCannonFodderForLastWill() {
+        List<RpgAiDuelState.CardSlot> myMons = state.getMonsters(0);
+        if (myMons.size() < 2) return false;
+        for (RpgAiDuelState.CardSlot m : myMons) {
+            if (m == null || m.code == RpgAiCardKnowledge.CANNON_SOLDIER) continue;
+            if (RpgAiCardKnowledge.isSearcherMonster(m.code)) return true;
+            int atk = (m.atk > 0 || m.statsQueried) ? m.atk : state.getCardBaseAtk(m.code);
+            if (atk <= 1500) return true;
+        }
+        return false;
     }
 
     private Integer trySetTraps(IdleCmdPrompt p) {
@@ -4668,6 +4704,12 @@ public class RpgAiStrategy {
         if (cardCode == RpgAiCardKnowledge.MESSENGER_OF_PEACE) {
             return shouldPayMessengerOfPeaceMaintenance() ? 1 : 0;
         }
+        // Last Will (85602018) immediate/delayed Special Summon prompt: tag pendingActivatingCode
+        // so the following MSG_SELECT_CARD knows it is a Last Will Deck Special Summon, not Sangan/Witch!
+        if (cardCode == RpgAiCardKnowledge.LAST_WILL) {
+            pendingActivatingCode = RpgAiCardKnowledge.LAST_WILL;
+            return 1;
+        }
         return 1;
     }
 
@@ -4701,10 +4743,13 @@ public class RpgAiStrategy {
         if (items.isEmpty()) return intBytes(cancelable ? -1 : 0);
 
         int hint = state.lastSelectHint;
-        int activeCode = pendingActivatingCode != 0 ? pendingActivatingCode : state.lastActivatingCode;
+        int activeCode = state.lastCardHintCode != 0
+                ? state.lastCardHintCode
+                : (pendingActivatingCode != 0 ? pendingActivatingCode : state.lastActivatingCode);
 
         List<Integer> chosenIndices = selectBestCards(items, min, max, hint, activeCode);
         state.lastSelectHint = 0;
+        state.lastCardHintCode = 0;
 
         if (chosenIndices.isEmpty() && cancelable) {
             return intBytes(-1);
@@ -4793,7 +4838,7 @@ public class RpgAiStrategy {
         // 4) Search / Special Summon / Painful Choice from Deck
         if (allMyDeck) {
             return pickTopN(items, min, (a, b) -> Integer.compare(
-                    scoreDeckSearchTarget(b, activeCode), scoreDeckSearchTarget(a, activeCode)));
+                    scoreDeckSearchTarget(b, activeCode, hint), scoreDeckSearchTarget(a, activeCode, hint)));
         }
 
         // 5) Extra Deck selection (Cyber-Stein / Polymerization)
@@ -5021,7 +5066,7 @@ public class RpgAiStrategy {
         return 1000 + dupBonus - atk / 2;
     }
 
-    private int scoreDeckSearchTarget(SelectCardItem item, int activeCode) {
+    private int scoreDeckSearchTarget(SelectCardItem item, int activeCode, int hint) {
         int code = item.code;
         if (activeCode == RpgAiCardKnowledge.PAINFUL_CHOICE) {
             // Painful Choice picks 5 cards from Deck (1 to hand, 4 to GY)!
@@ -5044,10 +5089,16 @@ public class RpgAiStrategy {
             }
             return 10000 + state.getCardBaseAtk(code);
         }
-        if (activeCode == RpgAiCardKnowledge.LAST_WILL) {
+        if (activeCode == RpgAiCardKnowledge.LAST_WILL
+                || (hint == 509 && state.lastWillActivatedThisTurn)) {
             // Special Summon directly FACE-UP to field: NEVER waste on Exodia pieces or face-up Flip monsters!
             if (RpgAiCardKnowledge.isExodiaPiece(code)) return -50000;
             if (code == RpgAiCardKnowledge.CYBER_STEIN && state.lp[0] > 5000) return 95000;
+            if (code == RpgAiCardKnowledge.CANNON_SOLDIER
+                    && (isExodiaStyle() || isBurnStyle())
+                    && !hasMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)) {
+                return 80000;
+            }
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 9000;
             int flipPenalty = RpgAiCardKnowledge.isFlipMonster(code) ? -1500 : 0;
             return 2000 + Math.max(state.getCardBaseAtk(code), state.getCardBaseDef(code) / 2) + flipPenalty;
@@ -5071,6 +5122,8 @@ public class RpgAiStrategy {
         if (isExodiaStyle()) {
             Set<Integer> owned = state.getUniqueExodiaPiecesInHand();
             if (RpgAiCardKnowledge.isExodiaPiece(code)) {
+                // HINTMSG_SPSUMMON (509): never Special Summon an Exodia piece onto the field from Deck!
+                if (hint == 509) return -50000;
                 return !owned.contains(code) ? 100000 : 10;
             }
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 5000;

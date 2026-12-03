@@ -2811,6 +2811,108 @@ public class RpgAiStrategyTest {
                 0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MAGIC_JAMMER)));
     }
 
+    @Test
+    public void lastWillIsNeverWastedAndTriggersRetroactivelyAcrossAllThreeEras() {
+        final int LEFT_ARM = 7902349;
+        final int RIGHT_ARM = 70903634;
+
+        // 1) Exact user log T11 (1999-12-16): Exodia AI has Magician of Faith on field, empty opp board,
+        //    Exodia limbs in summonable, Last Will in hand, 0 monsters sent to GY this turn ->
+        //    MUST NOT waste Last Will (should enter Battle Phase 6 instead of activating Last Will 5)!
+        RpgAiDuelState s1 = new RpgAiDuelState(catalog, tributeRule, "1999-12-16");
+        s1.myProtocolPlayer = 0;
+        s1.turnPlayer = 0;
+        s1.turnCount = 11;
+        s1.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s1, 0, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_ATTACK, 300, 400);
+
+        RpgAiStrategy strat1 = new RpgAiStrategy(s1, null, "EXODIA_DRAW");
+        RpgAiStrategy.IdleCmdPrompt p1 = new RpgAiStrategy.IdleCmdPrompt();
+        p1.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.LAST_WILL, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p1.summonable.add(new RpgAiStrategy.CmdEntry(LEFT_ARM, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        p1.summonable.add(new RpgAiStrategy.CmdEntry(RIGHT_ARM, 0, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 1));
+        p1.canBattle = true;
+        p1.canEnd = true;
+        assertEquals("T11: MUST NOT waste Last Will when 0 monsters went to GY and no Cannon Soldier combo exists!",
+                6, strat1.chooseIdleCmd(p1));
+
+        // 2) 1999-12-16 EX original: ANY monster sent to GY earlier this turn -> MUST activate Last Will (5)!
+        s1.anyMonsterSentToGyThisTurn = true;
+        assertEquals("1999-12-16: When any monster went to GY this turn, MUST activate Last Will retroactively (5)!",
+                5, strat1.chooseIdleCmd(p1));
+
+        // 3) Proactive Cannon Soldier ignition: 0 monsters sent yet, but Cannon Soldier is summonable with MoF on field -> activate (5)!
+        s1.anyMonsterSentToGyThisTurn = false;
+        p1.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.CANNON_SOLDIER, 0, 0, RpgAiDuelState.LOC_HAND, 3, 0, 0, 2));
+        assertEquals("With MoF on field and Cannon Soldier summonable, SHOULD activate Last Will (5)!",
+                5, strat1.chooseIdleCmd(p1));
+
+        // 4) 2000-03-20 Jump #16 ruling: opp monster sent to GY does NOT trigger; own hand monster DOES trigger!
+        RpgAiDuelState s2 = new RpgAiDuelState(catalog, tributeRule, "2000-03-20");
+        s2.myProtocolPlayer = 0;
+        s2.turnPlayer = 0;
+        s2.turnCount = 5;
+        s2.phase = RpgAiDuelState.PHASE_MAIN1;
+        s2.anyMonsterSentToGyThisTurn = true;
+        RpgAiStrategy strat2 = new RpgAiStrategy(s2, null, "EXODIA_DRAW");
+        RpgAiStrategy.IdleCmdPrompt p2 = new RpgAiStrategy.IdleCmdPrompt();
+        p2.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.LAST_WILL, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p2.canBattle = false;
+        p2.canEnd = true;
+        assertEquals("2000-03-20: Opponent monster to GY does NOT meet Jump #16 Last Will condition (7)!",
+                7, strat2.chooseIdleCmd(p2));
+        s2.myMonsterSentToGyThisTurn = true;
+        assertEquals("2000-03-20: Own monster sent from hand to GY DOES meet Jump #16 Last Will condition (5)!",
+                5, strat2.chooseIdleCmd(p2));
+
+        // 5) 2000-04-20+ VB2/EX-R ruling: own hand discard does NOT trigger; own field-to-GY DOES trigger!
+        RpgAiDuelState s3 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        s3.myProtocolPlayer = 0;
+        s3.turnPlayer = 0;
+        s3.turnCount = 5;
+        s3.phase = RpgAiDuelState.PHASE_MAIN1;
+        s3.anyMonsterSentToGyThisTurn = true;
+        s3.myMonsterSentToGyThisTurn = true;
+        RpgAiStrategy strat3 = new RpgAiStrategy(s3, null, "EXODIA_DRAW");
+        assertEquals("2000-04-20+: Hand discard does NOT meet VB2/EX-R field-only Last Will condition (7)!",
+                7, strat3.chooseIdleCmd(p2));
+        s3.myFieldMonsterSentToGyThisTurn = true;
+        assertEquals("2000-04-20+: Own field monster sent to GY DOES meet VB2/EX-R Last Will condition (5)!",
+                5, strat3.chooseIdleCmd(p2));
+
+        // 6) Delayed Last Will resolution right after Sangan resolved:
+        //    Even when Sangan was the last chain link, HINT_CARD(85602018) / SelectYesNo(85602018) /
+        //    HINTMSG_SPSUMMON(509) MUST attribute the Deck Special Summon to Last Will so Exodia AI
+        //    NEVER Special Summons an Exodia limb onto the field and instead recruits Cannon Soldier!
+        s1.lastWillActivatedThisTurn = true;
+        s1.lastActivatingCode = RpgAiCardKnowledge.SANGAN;
+        ByteBuffer hintCard = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN);
+        hintCard.put((byte) 10).put((byte) 0).putInt(RpgAiCardKnowledge.LAST_WILL);
+        hintCard.flip();
+        s1.onHint(hintCard);
+        ByteBuffer yesNo = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN);
+        yesNo.put((byte) 0).putInt(RpgAiCardKnowledge.LAST_WILL << 4);
+        yesNo.flip();
+        assertEquals("Last Will delayed summon YesNo prompt must return YES (1)", 1, strat1.chooseYesNo(yesNo));
+        ByteBuffer hintSp = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN);
+        hintSp.put((byte) 3).put((byte) 0).putInt(509); // HINTMSG_SPSUMMON
+        hintSp.flip();
+        s1.onHint(hintSp);
+        ByteBuffer selDeck = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        selDeck.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        // idx 0: Left Arm of the Forbidden One (Exodia limb — MUST NOT be Special Summoned!)
+        selDeck.putInt(LEFT_ARM).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 0).put((byte) 0);
+        // idx 1: Cannon Soldier (loop igniter — MUST be recruited!)
+        selDeck.putInt(RpgAiCardKnowledge.CANNON_SOLDIER).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 1).put((byte) 0);
+        // idx 2: Witch of the Black Forest
+        selDeck.putInt(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 2).put((byte) 0);
+        selDeck.flip();
+        byte[] spResp = strat1.chooseSelectCard(selDeck);
+        assertEquals("Must select 1 monster to Special Summon", 1, spResp[0] & 0xFF);
+        assertEquals("Delayed Last Will in Exodia deck MUST recruit Cannon Soldier (index 1), NOT Left Arm (index 0)!",
+                1, spResp[1] & 0xFF);
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
