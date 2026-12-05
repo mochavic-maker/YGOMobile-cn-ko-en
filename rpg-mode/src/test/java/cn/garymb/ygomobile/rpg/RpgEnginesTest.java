@@ -2076,4 +2076,134 @@ public class RpgEnginesTest {
         assertTrue("All RPG catalog & Canon Duel cards must be bundled in mobile/assets/data/pics.zip, missing: "
                 + missing, missing.isEmpty());
     }
+
+    @Test
+    public void roundRobinEloRecalibrationUpdatesOrderTierBountyTrendAndPersists() throws Exception {
+        final String date = "1999-12-16";
+        OcgRuleSet rule = TimelineEngine.getActiveRuleSet(catalog, date);
+        List<AiOpponent> opponents = new ArrayList<>(TimelineEngine.getAvailableOpponents(
+                AiDeckGenerator.getDemoOpponents(), date));
+        assertTrue("Expected >= 6 active AIs on 1999-12-16", opponents.size() >= 6);
+
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple origNovice =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_street_novice", date);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple origExodia =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_exodia_master", date);
+            assertNotNull(origNovice);
+            assertNotNull(origExodia);
+
+            // Build AI-only round-robin participants and simulate a tournament where ai_street_novice
+            // wins every game and ai_exodia_master loses every game (complete hierarchy inversion!).
+            List<cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.Participant> participants =
+                    cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.buildParticipants(
+                            catalog, date, rule, java.util.Collections.emptyList(), new Random(1999L));
+            cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.DuelExecutor mockExec =
+                    (a, b, r, d, aFirst, rng) -> {
+                        boolean aWins;
+                        if ("ai_street_novice".equals(a.id)) aWins = true;
+                        else if ("ai_street_novice".equals(b.id)) aWins = false;
+                        else if ("ai_exodia_master".equals(a.id)) aWins = false;
+                        else if ("ai_exodia_master".equals(b.id)) aWins = true;
+                        else aWins = a.id.compareTo(b.id) < 0;
+                        return new cn.garymb.ygomobile.rpg.ai.RpgAiAutoDuelModels.DuelResult(
+                                aWins, false, aWins ? 8000 : 0, aWins ? 0 : 8000,
+                                8, r, java.util.Collections.emptyList(),
+                                a.name, b.name, a.style, b.style, java.util.Collections.emptyList());
+                    };
+            cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.LeagueResult rr =
+                    cn.garymb.ygomobile.rpg.engine.RoundRobinLeagueEngine.runRoundRobin(
+                            participants, rule, date, 2, mockExec, null, null, new Random(42L));
+            assertFalse(rr.cancelled);
+            assertEquals(participants.size() * (participants.size() - 1), rr.completedGames);
+
+            // Apply to calibrator & persist via RpgRepository
+            java.util.Map<String, RpgProfile.CustomEloEntry> entries =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.applyLeagueResult(date, rr);
+            assertEquals(participants.size(), entries.size());
+            assertTrue(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(date));
+            assertTrue(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(date));
+
+            // 1) Elo, Tier & Bounties immediately update!
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple newNovice =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_street_novice", date);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple newExodia =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_exodia_master", date);
+            assertNotNull(newNovice);
+            assertNotNull(newExodia);
+            assertEquals("S", newNovice.getTierLabel());
+            assertEquals("D", newExodia.getTierLabel());
+            assertTrue("Sweeping novice must have higher Elo than winless exodia",
+                    newNovice.benchmarkElo > newExodia.benchmarkElo + 300);
+            assertTrue("Sweeping novice must have higher win bounty than winless exodia",
+                    newNovice.win > newExodia.win);
+
+            // 2) AI Duel ordering immediately reflects recalculated Elo!
+            List<AiOpponent> sorted = new ArrayList<>(opponents);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.sortOpponentsByEloDesc(sorted, date);
+            assertEquals("ai_street_novice", sorted.get(0).id);
+            assertEquals("ai_exodia_master", sorted.get(sorted.size() - 1).id);
+            assertEquals(newNovice.win, sorted.get(0).getWinRewardTokens(date));
+            assertEquals(newNovice.draw, sorted.get(0).getDrawRewardTokens(date));
+            assertEquals(newNovice.loss, sorted.get(0).getLossRewardTokens(date));
+
+            // 3) Elo trend chart history reflects updated 1999-12-16 snapshot!
+            List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.EloTimelineSnapshot> history =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getEloHistorySnapshots(date);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.EloTimelineSnapshot lastSnap =
+                    history.get(history.size() - 1);
+            assertEquals(date, lastSnap.date);
+            assertEquals(newNovice.benchmarkElo, lastSnap.ratings.get("ai_street_novice").benchmarkElo);
+            assertEquals("S", lastSnap.ratings.get("ai_street_novice").getTierLabel());
+
+            // 4) Non-milestone custom date inserts chronologically into Elo trend history!
+            int baseHistoryCount = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getEloHistorySnapshots(null).size();
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.putCustomSnapshot("1999-12-18", entries);
+            List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.EloTimelineSnapshot> withExtra =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getEloHistorySnapshots(null);
+            assertEquals(baseHistoryCount + 1, withExtra.size());
+            boolean foundMid = false;
+            for (int i = 1; i < withExtra.size(); i++) {
+                assertTrue("Merged snapshots must stay strictly chronological",
+                        withExtra.get(i - 1).date.compareTo(withExtra.get(i).date) < 0);
+                if ("1999-12-18".equals(withExtra.get(i).date)) foundMid = true;
+            }
+            assertTrue("Custom date 1999-12-18 must appear in Elo trend history", foundMid);
+
+            // 5) Persistence round-trip via RpgRepository preserves customEloSnapshots!
+            File tmpDir = new File(System.getProperty("java.io.tmpdir"), "rpg_elo_persist_" + System.nanoTime());
+            try {
+                cn.garymb.ygomobile.rpg.data.RpgRepository repo =
+                        new cn.garymb.ygomobile.rpg.data.RpgRepository(tmpDir);
+                RpgProfile savedProfile = new RpgProfile();
+                savedProfile.putCustomEloSnapshot(date, entries);
+                repo.saveProfile(savedProfile);
+
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.clearCustomSnapshots();
+                assertFalse(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(date));
+
+                RpgProfile reloaded = repo.loadProfile();
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(reloaded.customEloSnapshots);
+                assertTrue(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(date));
+                assertEquals(newNovice.benchmarkElo,
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_street_novice", date).benchmarkElo);
+            } finally {
+                File[] children = tmpDir.listFiles();
+                if (children != null) {
+                    for (File f : children) f.delete();
+                }
+                tmpDir.delete();
+            }
+
+            // 6) Restoring default cleanly reverts to built-in benchmark!
+            assertTrue(cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(date));
+            assertEquals(origNovice.benchmarkElo,
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_street_novice", date).benchmarkElo);
+            assertEquals(origExodia.benchmarkElo,
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve("ai_exodia_master", date).benchmarkElo);
+        } finally {
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.clearCustomSnapshots();
+        }
+    }
 }

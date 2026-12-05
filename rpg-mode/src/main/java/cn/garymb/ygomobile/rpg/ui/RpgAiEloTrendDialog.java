@@ -180,7 +180,14 @@ public final class RpgAiEloTrendDialog {
                 || currentSnapshots.size() == allSnapshots.size();
         state.activePreset = PRESET_TOP5;
         state.snapshots = state.fullTimeline ? allSnapshots : currentSnapshots;
-        state.scrubIndex = state.snapshots.size() - 1;
+        int initialScrub = state.snapshots.size() - 1;
+        for (int i = state.snapshots.size() - 1; i >= 0; i--) {
+            if (state.snapshots.get(i).date.compareTo(safeCurDate) <= 0) {
+                initialScrub = i;
+                break;
+            }
+        }
+        state.scrubIndex = initialScrub;
         state.selectedIds = new LinkedHashSet<>(resolvePresetIds(state.snapshots, state.activePreset));
         state.focusedId = null;
 
@@ -353,12 +360,17 @@ public final class RpgAiEloTrendDialog {
             EraBountyCalibrator.EloTimelineSnapshot snap = state.snapshots.get(idx);
             EraBountyCalibrator.EloTimelineSnapshot prevSnap = idx > 0 ? state.snapshots.get(idx - 1) : null;
 
-            tvScrubDate.setText("📅 " + snap.date);
+            boolean isCustomSnap = EraBountyCalibrator.hasCustomSnapshot(snap.date);
+            tvScrubDate.setText("📅 " + snap.date + (isCustomSnap ? " ★已重算" : ""));
             String eventDesc = dateEventSummaries.get(snap.date);
             String countText = "活跃 " + snap.ratings.size() + " 位";
-            tvScrubEvent.setText(eventDesc != null && !eventDesc.isEmpty()
-                    ? (eventDesc + " · " + countText)
-                    : countText);
+            if (eventDesc != null && !eventDesc.isEmpty()) {
+                tvScrubEvent.setText(eventDesc + " · " + countText);
+            } else if (isCustomSnap) {
+                tvScrubEvent.setText("全员 AI 循环赛自测 · " + countText);
+            } else {
+                tvScrubEvent.setText(countText);
+            }
 
             roChipsRow.removeAllViews();
             List<String> displayOrder = new ArrayList<>();

@@ -151,6 +151,7 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         repository = new RpgRepository(this);
         profile = repository.loadProfile();
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(profile.customEloSnapshots);
         try {
             catalog = RpgCatalogLoader.loadFromAssets(this);
         } catch (IOException e) {
@@ -495,6 +496,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         super.onResume();
         if (repository != null) {
             profile = repository.loadProfile();
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(profile.customEloSnapshots);
             tabOrder = profile.getNormalizedTabOrder(TAB_COUNT);
             if (navTabAdapter != null) {
                 navTabAdapter.notifyDataSetChanged();
@@ -2093,10 +2095,12 @@ public class RpgHomeActivity extends AppCompatActivity {
             if (idx > 0) activeLog.append(',');
             activeLog.append(opponents.get(idx).id);
         }
+        final boolean isCustomElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(curDate);
         RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " activeCount=" + opponents.size()
-                + " ids=[" + activeLog + "]");
+                + " customElo=" + isCustomElo + " ids=[" + activeLog + "]");
         layoutTabActions.addView(makeSubtleText("战绩：" + profile.wins + " 胜 " + profile.losses + " 负 " + profile.draws
-                + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序排列）"));
+                + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序"
+                + (isCustomElo ? " · ★已重算" : "") + "）"));
 
         LinearLayout topActionRow = new LinearLayout(this);
         topActionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2107,21 +2111,30 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         if (!opponents.isEmpty()) {
             final int gamesPerOpp = 5;
-            final int totalGames = opponents.size() * gamesPerOpp;
             final List<AiOpponent> batchTargets = new ArrayList<>(opponents);
-            Button batchBtn = makeActionButton(
-                    "⚡ 全员快战 ×" + gamesPerOpp + "（" + totalGames + "局）", "#059669");
-            batchBtn.setTextSize(12.5f);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1.35f);
-            blp.setMarginEnd(dp(8));
+            Button batchBtn = makeActionButton("⚡全员快战", "#059669");
+            batchBtn.setTextSize(12f);
+            batchBtn.setPadding(dp(4), 0, dp(4), 0);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            blp.setMarginEnd(dp(6));
             batchBtn.setLayoutParams(blp);
             batchBtn.setOnClickListener(v -> runBatchQuickDuelAllOpponents(batchTargets, gamesPerOpp));
             topActionRow.addView(batchBtn);
+
+            Button recalcEloBtn = makeActionButton("🔄重算Elo", "#D97706");
+            recalcEloBtn.setTextSize(12f);
+            recalcEloBtn.setPadding(dp(4), 0, dp(4), 0);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            rlp.setMarginEnd(dp(6));
+            recalcEloBtn.setLayoutParams(rlp);
+            recalcEloBtn.setOnClickListener(v -> openRecalculateAiEloDialog(batchTargets, curDate));
+            topActionRow.addView(recalcEloBtn);
         }
 
-        Button eloTrendBtn = makeActionButton("📈 Elo 趋势图", "#2563EB");
-        eloTrendBtn.setTextSize(12.5f);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        Button eloTrendBtn = makeActionButton("📈Elo趋势图", "#2563EB");
+        eloTrendBtn.setTextSize(12f);
+        eloTrendBtn.setPadding(dp(4), 0, dp(4), 0);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(40), 1f);
         eloTrendBtn.setLayoutParams(clp);
         eloTrendBtn.setOnClickListener(v -> {
             RpgDiagLog.log("ELO_CHART", "click Elo trend button date=" + curDate);
@@ -2187,7 +2200,8 @@ public class RpgHomeActivity extends AppCompatActivity {
                 benchRow.addView(eloTv);
 
                 TextView benchWrTv = makeSubtleText(String.format(Locale.US,
-                        "  ·  环境循环赛胜率 %.1f%%", cal.benchmarkWinRate));
+                        isCustomElo ? "  ·  ★循环重算胜率 %.1f%%" : "  ·  环境循环赛胜率 %.1f%%",
+                        cal.benchmarkWinRate));
                 benchRow.addView(benchWrTv);
                 box.addView(benchRow);
             }
@@ -3000,6 +3014,260 @@ public class RpgHomeActivity extends AppCompatActivity {
                         .show();
             });
         }, "RpgBatchQuickDuelAll").start();
+    }
+
+    /**
+     * Opens the configuration dialog for running a full AI-vs-AI round-robin tournament on
+     * {@code curDate} to empirically recalculate Elo ratings, S/A/B/C/D tiers, AI list ordering,
+     * token bounties, and Elo trend chart values.
+     */
+    private void openRecalculateAiEloDialog(final List<AiOpponent> opponents, final String curDate) {
+        if (opponents == null || opponents.size() < 2) {
+            Toast.makeText(this, "当前时间点活跃 AI 不足 2 位，无法进行循环对战", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int n = opponents.size();
+        final int pairs = n * (n - 1) / 2;
+        final int[] gppOptions = new int[]{2, 4, 6, 8};
+        final int defaultIdx = (n <= 6) ? 3 : 1; // 8 gpp for tiny rosters (<=6 AIs), 4 gpp default otherwise
+        final int[] selectedIdx = new int[]{defaultIdx};
+
+        final String[] labels = new String[]{
+                String.format(Locale.US, "每对 2 局（1先1后 · 共 %d 局 · 快速）", pairs * 2),
+                String.format(Locale.US, "每对 4 局（2先2后 · 共 %d 局 · 推荐）", pairs * 4),
+                String.format(Locale.US, "每对 6 局（3先3后 · 共 %d 局 · 高精度）", pairs * 6),
+                String.format(Locale.US, "每对 8 局（4先4后 · 共 %d 局 · 基准级）", pairs * 8)
+        };
+
+        final boolean hasCustom = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(curDate);
+        RpgDiagLog.log("ELO_RECALC", "openDialog date=" + curDate + " activeAIs=" + n
+                + " pairs=" + pairs + " hasCustom=" + hasCustom);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("🔄 全员 AI 循环重算 Elo（" + curDate + " · " + n + "位）")
+                .setSingleChoiceItems(labels, defaultIdx, (d, which) -> selectedIdx[0] = which)
+                .setPositiveButton("🔄 开始循环重算", (d, w) -> {
+                    int gpp = gppOptions[Math.max(0, Math.min(selectedIdx[0], gppOptions.length - 1))];
+                    runAiRoundRobinEloRecalibration(opponents, curDate, gpp);
+                })
+                .setNegativeButton("取消", null);
+
+        if (hasCustom) {
+            builder.setNeutralButton("↩ 恢复默认Elo", (d, w) -> {
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(curDate);
+                profile.removeCustomEloSnapshot(curDate);
+                saveProfileSafe();
+                RpgDiagLog.log("ELO_RECALC", "restoreDefault date=" + curDate);
+                Toast.makeText(this, "已恢复 " + curDate + " 的默认 Elo、段位与奖金", Toast.LENGTH_SHORT).show();
+                refreshAll();
+            });
+        }
+        builder.show();
+    }
+
+    /**
+     * Runs a real in-process ocgcore full round-robin among all active AI opponents on
+     * {@code curDate} and updates Elo, tiers, sort order, bounties, and Elo trend chart.
+     */
+    private void runAiRoundRobinEloRecalibration(final List<AiOpponent> opponents,
+                                                 final String curDate,
+                                                 final int gamesPerPair) {
+        final RpgDuelHostBridge bridge = RpgSessionManager.getHostBridge();
+        if (bridge == null) {
+            Toast.makeText(this, "未注册 YGOMobile 决斗引擎桥接器", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, curDate);
+        final Map<String, cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple> beforeMap = new HashMap<>();
+        for (AiOpponent opp : opponents) {
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple oldCal =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, curDate);
+            if (oldCal != null) {
+                beforeMap.put(opp.id, oldCal);
+            }
+        }
+
+        final List<RoundRobinLeagueEngine.Participant> participants =
+                RoundRobinLeagueEngine.buildParticipants(
+                        catalog, curDate, activeRule,
+                        java.util.Collections.<RoundRobinLeagueEngine.PlayerDeckEntry>emptyList(),
+                        new Random());
+        if (participants.size() < 2) {
+            Toast.makeText(this, "活跃 AI 不足 2 位，无法开始循环重算", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final int totalPairs = participants.size() * (participants.size() - 1) / 2;
+        final int totalGames = totalPairs * gamesPerPair;
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        final long startMs = System.currentTimeMillis();
+
+        RpgDiagLog.log("ELO_RECALC", "start date=" + curDate + " rule=" + (activeRule != null ? activeRule.id : "null")
+                + " participants=" + participants.size() + " pairs=" + totalPairs
+                + " gpp=" + gamesPerPair + " totalGames=" + totalGames);
+
+        LinearLayout dlgBody = new LinearLayout(this);
+        dlgBody.setOrientation(LinearLayout.VERTICAL);
+        dlgBody.setBackgroundColor(Color.parseColor("#0F172A"));
+        dlgBody.setPadding(dp(20), dp(14), dp(20), dp(12));
+
+        final ProgressBar progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(Math.max(1, totalGames));
+        progressBar.setProgress(0);
+        dlgBody.addView(progressBar);
+
+        final TextView tvStatus = makeSubtleText(String.format(Locale.US,
+                "日期：%s · 规则：%s\n共 %d 位 AI · %d 组对阵 × %d 局 = %d 局\n正在启动真实 ocgcore 引擎…",
+                curDate, activeRule != null ? activeRule.name : "",
+                participants.size(), totalPairs, gamesPerPair, totalGames));
+        tvStatus.setTextColor(Color.parseColor("#E2E8F0"));
+        tvStatus.setPadding(0, dp(10), 0, 0);
+        dlgBody.addView(tvStatus);
+
+        final AlertDialog progDlg = new AlertDialog.Builder(this)
+                .setTitle("🔄 全员 AI 循环重算 Elo 进行中…")
+                .setView(dlgBody)
+                .setCancelable(false)
+                .setNegativeButton("⏹ 停止", (d, w) -> cancelFlag.set(true))
+                .show();
+
+        new Thread(() -> {
+            try {
+                RoundRobinLeagueEngine.ProgressListener listener = (doneGames, totGames, donePairs, totPairs, label) -> {
+                    final long sec = (System.currentTimeMillis() - startMs) / 1000L;
+                    runOnUiThread(() -> {
+                        if (progDlg.isShowing()) {
+                            progressBar.setProgress(doneGames);
+                            int pct = totGames > 0 ? (doneGames * 100 / totGames) : 0;
+                            tvStatus.setText(String.format(Locale.US,
+                                    "进度：%d / %d 局（%d%%）· 第 %d / %d 组 · 已耗时 %ds\n当前对阵：%s",
+                                    doneGames, totGames, pct,
+                                    Math.min(donePairs + 1, totPairs), totPairs, sec, label));
+                        }
+                    });
+                };
+
+                final RoundRobinLeagueEngine.LeagueResult result = RoundRobinLeagueEngine.runRoundRobin(
+                        catalog, bridge, participants, activeRule, curDate,
+                        gamesPerPair, listener, cancelFlag, new Random());
+
+                runOnUiThread(() -> {
+                    if (progDlg.isShowing()) progDlg.dismiss();
+                    if (result == null || result.completedGames <= 0) {
+                        RpgDiagLog.log("ELO_RECALC", "cancelled with 0 games date=" + curDate);
+                        Toast.makeText(this, "已取消重算 Elo", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (result.cancelled) {
+                        RpgDiagLog.log("ELO_RECALC", "stoppedEarly date=" + curDate
+                                + " completed=" + result.completedGames + "/" + result.totalGames);
+                        new AlertDialog.Builder(this)
+                                .setTitle("⏹ 循环赛已提前停止")
+                                .setMessage(String.format(Locale.US,
+                                        "已完成 %d / %d 局（耗时 %.1fs）。\n是否仍按已完赛对局计算并更新 %s 的 Elo、段位、奖金与趋势图？",
+                                        result.completedGames, result.totalGames,
+                                        result.elapsedMs / 1000.0, curDate))
+                                .setPositiveButton("✔ 应用当前结果", (d, w) ->
+                                        applyAndShowRecalculatedElo(curDate, result, beforeMap))
+                                .setNegativeButton("放弃本次重算", null)
+                                .show();
+                    } else {
+                        applyAndShowRecalculatedElo(curDate, result, beforeMap);
+                    }
+                });
+            } catch (Exception ex) {
+                RpgDiagLog.log("ELO_RECALC", "error date=" + curDate + " msg=" + ex.getMessage());
+                runOnUiThread(() -> {
+                    if (progDlg.isShowing()) progDlg.dismiss();
+                    Toast.makeText(this, "重算 Elo 失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "RpgAiEloRecalibrate").start();
+    }
+
+    private void applyAndShowRecalculatedElo(
+            final String curDate,
+            final RoundRobinLeagueEngine.LeagueResult result,
+            final Map<String, cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple> beforeMap) {
+        Map<String, RpgProfile.CustomEloEntry> customEntries =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.applyLeagueResult(curDate, result);
+        if (customEntries.isEmpty()) {
+            Toast.makeText(this, "未生成有效 Elo 数据", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        profile.putCustomEloSnapshot(curDate, customEntries);
+        saveProfileSafe();
+        refreshAll();
+
+        // Build detailed ranking summary (sorted by recalculated Elo desc)
+        List<RoundRobinLeagueEngine.Participant> sorted = new ArrayList<>();
+        for (RoundRobinLeagueEngine.Participant p : result.standings) {
+            if (p != null && !p.isPlayer) sorted.add(p);
+        }
+        java.util.Collections.sort(sorted, (a, b) -> Integer.compare(b.eloRating, a.eloRating));
+
+        StringBuilder logSummary = new StringBuilder();
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(Locale.US,
+                "时间节点：%s · 完成 %d / %d 局（每对 %d 局 · 耗时 %.1fs）\n",
+                curDate, result.completedGames, result.totalGames, result.gamesPerPair, result.elapsedMs / 1000.0));
+        sb.append("已同步更新：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
+
+        for (int i = 0; i < sorted.size(); i++) {
+            RoundRobinLeagueEngine.Participant p = sorted.get(i);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterCal =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(p.id, curDate);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeCal = beforeMap.get(p.id);
+
+            String tierNow = afterCal != null ? afterCal.getTierLabel() : p.getTierLabel();
+            String tierText = (beforeCal != null && !beforeCal.getTierLabel().equals(tierNow))
+                    ? (beforeCal.getTierLabel() + "→" + tierNow)
+                    : tierNow;
+            String eloDelta = "";
+            if (beforeCal != null) {
+                int diff = p.eloRating - beforeCal.benchmarkElo;
+                if (diff > 0) eloDelta = " (+" + diff + ")";
+                else if (diff < 0) eloDelta = " (" + diff + ")";
+            }
+            int winBounty = afterCal != null ? afterCal.win : 0;
+            String bountyDelta = "";
+            if (beforeCal != null && afterCal != null) {
+                int bDiff = afterCal.win - beforeCal.win;
+                if (bDiff > 0) bountyDelta = " (+" + bDiff + ")";
+                else if (bDiff < 0) bountyDelta = " (" + bDiff + ")";
+            }
+            sb.append(String.format(Locale.US,
+                    "#%d [%s级] %s\n    Elo %d%s · 胜率 %.1f%%（%d胜%d负%s）· 胜奖 %d%s\n",
+                    i + 1, tierText, p.name,
+                    p.eloRating, eloDelta, p.getWinRatePercent(),
+                    p.wins, p.losses, p.draws > 0 ? (p.draws + "平") : "",
+                    winBounty, bountyDelta));
+            if (i < 5) {
+                if (logSummary.length() > 0) logSummary.append(',');
+                logSummary.append(p.id).append(':').append(p.eloRating).append('[').append(tierNow).append(']');
+            }
+        }
+
+        RpgDiagLog.log("ELO_RECALC", "applied date=" + curDate + " games=" + result.completedGames
+                + " elapsedMs=" + result.elapsedMs + " top=[" + logSummary + "]");
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Color.parseColor("#0F172A"));
+        TextView resTv = new TextView(this);
+        resTv.setText(sb.toString().trim());
+        resTv.setTextColor(Color.parseColor("#E2E8F0"));
+        resTv.setTextSize(12.5f);
+        resTv.setLineSpacing(dp(2), 1.15f);
+        resTv.setPadding(dp(16), dp(14), dp(16), dp(10));
+        sv.addView(resTv);
+
+        new AlertDialog.Builder(this)
+                .setTitle("🏆 Elo 与段位重算完成（" + curDate + "）")
+                .setView(sv)
+                .setNeutralButton("📈 查看 Elo 趋势图", (d, w) ->
+                        RpgAiEloTrendDialog.show(this, catalog, curDate))
+                .setPositiveButton("✔ 完成", null)
+                .show();
     }
 
     /**

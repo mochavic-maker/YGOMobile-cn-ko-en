@@ -5,6 +5,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+
+import cn.garymb.ygomobile.rpg.model.RpgProfile;
 
 /**
  * Empirical OCG 1999 AI bounty calibrator derived from real native {@code ocgcore} full round-robin
@@ -764,6 +767,161 @@ public final class EraBountyCalibrator {
         return Collections.unmodifiableList(list);
     }
 
+    /** Runtime custom round-robin Elo snapshots keyed by effectiveDate (YYYY-MM-DD), synced with RpgProfile. */
+    private static final Map<String, EraSnapshot> CUSTOM_SNAPSHOTS = new TreeMap<>();
+
+    private static int[] resolveBaselineBounds(String effectiveDate) {
+        EraSnapshot latest = null;
+        for (EraSnapshot snap : SNAPSHOTS) {
+            if (snap.effectiveDate.compareTo(effectiveDate) <= 0) {
+                latest = snap;
+            }
+        }
+        if (latest != null) {
+            return new int[]{latest.floorWin, latest.ceilingWin};
+        }
+        return new int[]{MIN_WIN_BOUNTY, MAX_WIN_BOUNTY};
+    }
+
+    private static EraSnapshot buildCustomEraSnapshot(String effectiveDate,
+                                                      Map<String, RpgProfile.CustomEloEntry> customEntries) {
+        Map<String, Entry> ratings = new LinkedHashMap<>();
+        if (customEntries != null) {
+            for (Map.Entry<String, RpgProfile.CustomEloEntry> e : customEntries.entrySet()) {
+                if (e.getKey() != null && !e.getKey().isEmpty() && e.getValue() != null) {
+                    double wr = Math.round(e.getValue().winRate * 10.0) / 10.0;
+                    ratings.put(e.getKey(), new Entry(e.getValue().elo, wr));
+                }
+            }
+        }
+        if (ratings.isEmpty()) return null;
+        int[] bounds = resolveBaselineBounds(effectiveDate);
+        return new EraSnapshot(effectiveDate, bounds[0], bounds[1], ratings);
+    }
+
+    /**
+     * Replaces all in-memory custom Elo overrides with those loaded from persistent {@link RpgProfile}.
+     */
+    public static void loadCustomSnapshots(Map<String, Map<String, RpgProfile.CustomEloEntry>> saved) {
+        synchronized (CUSTOM_SNAPSHOTS) {
+            CUSTOM_SNAPSHOTS.clear();
+            if (saved == null || saved.isEmpty()) return;
+            for (Map.Entry<String, Map<String, RpgProfile.CustomEloEntry>> e : saved.entrySet()) {
+                String date = e.getKey() != null ? e.getKey().trim() : "";
+                if (date.isEmpty() || e.getValue() == null || e.getValue().isEmpty()) continue;
+                EraSnapshot snap = buildCustomEraSnapshot(date, e.getValue());
+                if (snap != null) {
+                    CUSTOM_SNAPSHOTS.put(date, snap);
+                }
+            }
+        }
+    }
+
+    /**
+     * Installs or updates a custom round-robin Elo snapshot for {@code effectiveDate}.
+     * Automatically recomputes Fisher-Jenks S/A/B/C/D tiers, rewards, AI sort order, and trend chart points.
+     */
+    public static void putCustomSnapshot(String effectiveDate,
+                                         Map<String, RpgProfile.CustomEloEntry> customEntries) {
+        if (effectiveDate == null || effectiveDate.trim().isEmpty()) return;
+        String date = effectiveDate.trim();
+        EraSnapshot snap = buildCustomEraSnapshot(date, customEntries);
+        if (snap == null) return;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            CUSTOM_SNAPSHOTS.put(date, snap);
+        }
+    }
+
+    /** Extracts AI-only Elo & win-rate entries from a completed round-robin {@link RoundRobinLeagueEngine.LeagueResult}. */
+    public static Map<String, RpgProfile.CustomEloEntry> buildCustomEntriesFromLeague(
+            RoundRobinLeagueEngine.LeagueResult result) {
+        Map<String, RpgProfile.CustomEloEntry> out = new LinkedHashMap<>();
+        if (result == null || result.standings == null) return out;
+        List<RoundRobinLeagueEngine.Participant> aiList = new ArrayList<>();
+        for (RoundRobinLeagueEngine.Participant p : result.standings) {
+            if (p != null && !p.isPlayer && p.id != null && !p.id.isEmpty()) {
+                aiList.add(p);
+            }
+        }
+        Collections.sort(aiList, (a, b) -> Integer.compare(b.eloRating, a.eloRating));
+        for (RoundRobinLeagueEngine.Participant p : aiList) {
+            double wr = Math.round(p.getWinRatePercent() * 10.0) / 10.0;
+            out.put(p.id, new RpgProfile.CustomEloEntry(p.eloRating, wr));
+        }
+        return out;
+    }
+
+    /**
+     * Applies a finished AI round-robin {@link RoundRobinLeagueEngine.LeagueResult} as the active
+     * calibrated Elo snapshot for {@code effectiveDate}, returning the persistable map for {@link RpgProfile}.
+     */
+    public static Map<String, RpgProfile.CustomEloEntry> applyLeagueResult(
+            String effectiveDate,
+            RoundRobinLeagueEngine.LeagueResult result) {
+        Map<String, RpgProfile.CustomEloEntry> entries = buildCustomEntriesFromLeague(result);
+        if (!entries.isEmpty()) {
+            putCustomSnapshot(effectiveDate, entries);
+        }
+        return entries;
+    }
+
+    /** Removes the custom Elo override for {@code effectiveDate}, reverting that date to built-in benchmarks. */
+    public static boolean removeCustomSnapshot(String effectiveDate) {
+        if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            return CUSTOM_SNAPSHOTS.remove(effectiveDate.trim()) != null;
+        }
+    }
+
+    /** Clears all custom Elo overrides (reverts entire timeline to built-in benchmarks). */
+    public static void clearCustomSnapshots() {
+        synchronized (CUSTOM_SNAPSHOTS) {
+            CUSTOM_SNAPSHOTS.clear();
+        }
+    }
+
+    /** Returns true if an explicit user-recalibrated Elo snapshot exists for {@code effectiveDate}. */
+    public static boolean hasCustomSnapshot(String effectiveDate) {
+        if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            return CUSTOM_SNAPSHOTS.containsKey(effectiveDate.trim());
+        }
+    }
+
+    /** Returns true if the effective snapshot active at {@code currentDate} comes from user recalibration. */
+    public static boolean isEffectiveSnapshotCustom(String currentDate) {
+        String date = (currentDate != null && !currentDate.trim().isEmpty())
+                ? currentDate.trim()
+                : "1999-02-04";
+        synchronized (CUSTOM_SNAPSHOTS) {
+            if (CUSTOM_SNAPSHOTS.isEmpty()) return false;
+            EraSnapshot latest = findLatestSnapshotLocked(date);
+            return latest != null && CUSTOM_SNAPSHOTS.containsKey(latest.effectiveDate);
+        }
+    }
+
+    private static List<EraSnapshot> getMergedSnapshotsLocked() {
+        if (CUSTOM_SNAPSHOTS.isEmpty()) {
+            return SNAPSHOTS;
+        }
+        TreeMap<String, EraSnapshot> merged = new TreeMap<>();
+        for (EraSnapshot snap : SNAPSHOTS) {
+            merged.put(snap.effectiveDate, snap);
+        }
+        merged.putAll(CUSTOM_SNAPSHOTS);
+        return new ArrayList<>(merged.values());
+    }
+
+    private static EraSnapshot findLatestSnapshotLocked(String date) {
+        EraSnapshot latest = null;
+        for (EraSnapshot snap : getMergedSnapshotsLocked()) {
+            if (snap.effectiveDate.compareTo(date) <= 0) {
+                latest = snap;
+            }
+        }
+        return latest;
+    }
+
     /**
      * Resolves empirically calibrated token rewards and benchmark Elo for {@code opponentId}
      * at {@code currentDate}, or {@code null} if this opponent is not active in the latest snapshot.
@@ -773,18 +931,16 @@ public final class EraBountyCalibrator {
         String date = (currentDate != null && !currentDate.trim().isEmpty())
                 ? currentDate.trim()
                 : "1999-02-04";
-        EraSnapshot latest = null;
-        for (EraSnapshot snap : SNAPSHOTS) {
-            if (snap.effectiveDate.compareTo(date) <= 0) {
-                latest = snap;
-            }
+        EraSnapshot latest;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            latest = findLatestSnapshotLocked(date);
         }
         return (latest != null && latest.ratings.containsKey(opponentId))
                 ? latest.computeFor(opponentId)
                 : null;
     }
 
-    /** Returns all 44 calibrated milestone dates in chronological order. */
+    /** Returns all 44 built-in calibrated milestone dates in chronological order. */
     public static List<String> getCalibratedMilestoneDates() {
         List<String> dates = new ArrayList<>(SNAPSHOTS.size());
         for (EraSnapshot snap : SNAPSHOTS) {
@@ -806,15 +962,19 @@ public final class EraBountyCalibrator {
     }
 
     /**
-     * Returns chronological empirical Elo snapshots across all calibrated milestones,
-     * optionally bounded to {@code effectiveDate <= maxDateInclusive} when non-empty.
+     * Returns chronological empirical Elo snapshots across all calibrated milestones (merged with
+     * any user-recalibrated custom snapshots), optionally bounded to {@code effectiveDate <= maxDateInclusive}.
      */
     public static List<EloTimelineSnapshot> getEloHistorySnapshots(String maxDateInclusive) {
         String cap = (maxDateInclusive != null && !maxDateInclusive.trim().isEmpty())
                 ? maxDateInclusive.trim()
                 : null;
-        List<EloTimelineSnapshot> result = new ArrayList<>(SNAPSHOTS.size());
-        for (EraSnapshot snap : SNAPSHOTS) {
+        List<EraSnapshot> snapshots;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            snapshots = new ArrayList<>(getMergedSnapshotsLocked());
+        }
+        List<EloTimelineSnapshot> result = new ArrayList<>(snapshots.size());
+        for (EraSnapshot snap : snapshots) {
             if (cap != null && snap.effectiveDate.compareTo(cap) > 0) {
                 break;
             }

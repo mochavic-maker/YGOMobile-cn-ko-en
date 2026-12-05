@@ -2,6 +2,7 @@ package cn.garymb.ygomobile.rpg.model;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -309,5 +310,46 @@ public class RpgProfile {
             if (c != null) sum += c;
         }
         return sum;
+    }
+
+    /** Persisted Elo rating and win rate for a single AI opponent from an in-app round-robin recalibration. */
+    public static class CustomEloEntry {
+        public int elo;
+        public double winRate;
+
+        public CustomEloEntry() {
+        }
+
+        public CustomEloEntry(int elo, double winRate) {
+            this.elo = elo;
+            this.winRate = winRate;
+        }
+    }
+
+    /**
+     * User-recalibrated AI Elo snapshots from in-app full round-robin tournaments,
+     * keyed by timeline date (YYYY-MM-DD) -> (opponentId -> CustomEloEntry).
+     */
+    public Map<String, Map<String, CustomEloEntry>> customEloSnapshots = new LinkedHashMap<>();
+
+    public void putCustomEloSnapshot(String date, Map<String, CustomEloEntry> entries) {
+        if (date == null || date.trim().isEmpty() || entries == null || entries.isEmpty()) return;
+        if (customEloSnapshots == null) {
+            customEloSnapshots = new LinkedHashMap<>();
+        }
+        Map<String, CustomEloEntry> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, CustomEloEntry> e : entries.entrySet()) {
+            if (e.getKey() != null && !e.getKey().isEmpty() && e.getValue() != null) {
+                copy.put(e.getKey(), new CustomEloEntry(e.getValue().elo, e.getValue().winRate));
+            }
+        }
+        if (!copy.isEmpty()) {
+            customEloSnapshots.put(date.trim(), copy);
+        }
+    }
+
+    public boolean removeCustomEloSnapshot(String date) {
+        if (customEloSnapshots == null || date == null || date.trim().isEmpty()) return false;
+        return customEloSnapshots.remove(date.trim()) != null;
     }
 }

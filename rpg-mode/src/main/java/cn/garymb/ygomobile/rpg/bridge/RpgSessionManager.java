@@ -121,6 +121,7 @@ public final class RpgSessionManager {
 
         RpgRepository repo = new RpgRepository(context.getApplicationContext());
         RpgProfile profile = repo.loadProfile();
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(profile.customEloSnapshots);
         DuelRewardEngine.RewardSettlement settlement =
                 DuelRewardEngine.settle(profile, opp, playerWon, isDraw);
         if (playerWon && !isDraw && canonDuelId != null && canonDuelMode != null) {
