@@ -675,11 +675,12 @@ public class RpgEnginesTest {
         assertTrue(CardErrataEngine.hasFlag(catalog, SANGAN, "2016-04-01", "HOPT"));
         assertTrue(CardErrataEngine.hasFlag(catalog, SANGAN, "2016-04-01", "SEARCH_LOCK"));
 
-        // Witch of the Black Forest: 1999-11-18 (any GY, remains any GY through 1999-12-31!) -> 2000-04-20 -> 2017-04-01
+        // Witch of the Black Forest: 1999-11-18 (any GY) -> 1999-12-20 (field only, Jump 2000 #3-4) -> 2017-04-01
         assertTrue(CardErrataEngine.hasFlag(catalog, WITCH, "1999-11-18", "WITCH_ANY_GY"));
-        assertTrue(CardErrataEngine.hasFlag(catalog, WITCH, "1999-12-31", "WITCH_ANY_GY"));
-        assertFalse(CardErrataEngine.hasFlag(catalog, WITCH, "2000-04-20", "WITCH_ANY_GY"));
-        assertTrue(CardErrataEngine.hasFlag(catalog, WITCH, "2000-04-20", "WITCH_FIELD_ONLY"));
+        assertTrue(CardErrataEngine.hasFlag(catalog, WITCH, "1999-12-19", "WITCH_ANY_GY"));
+        assertFalse(CardErrataEngine.hasFlag(catalog, WITCH, "1999-12-20", "WITCH_ANY_GY"));
+        assertTrue(CardErrataEngine.hasFlag(catalog, WITCH, "1999-12-20", "WITCH_FIELD_ONLY"));
+        assertFalse(CardErrataEngine.hasFlag(catalog, WITCH, "1999-12-20", "HOPT"));
         assertTrue(CardErrataEngine.hasFlag(catalog, WITCH, "2017-04-01", "HOPT"));
 
         // Crush Card Virus: 1999-07-08 3-turn draw destroy -> 2015-01-01 nerfed
@@ -966,10 +967,11 @@ public class RpgEnginesTest {
         assertFalse(dDome.banlistChanges.isEmpty());
         assertFalse(dDome.aiChanges.isEmpty());
 
-        // 1999-12-20: Sangan official errata revision
+        // 1999-12-20: Sangan & Witch of the Black Forest official Jump 2000 #3-4 ruling errata
         TimelineEngine.TimelineDigest dErrata = TimelineEngine.buildDigestAtDate(catalog, opps, "1999-12-20");
-        assertFalse("1999-12-20 must surface Sangan errata", dErrata.errataChanges.isEmpty());
+        assertEquals("1999-12-20 must surface both Sangan and Witch errata", 2, dErrata.errataChanges.size());
         assertEquals(26202165, dErrata.errataChanges.get(0).errata.cardId);
+        assertEquals(78010363, dErrata.errataChanges.get(1).errata.cardId);
 
         // Forward multi-month transition 1999-03-27 -> 1999-05-27 aggregates Expert Rule + Booster 2 + Vol.3 + AI changes
         TimelineEngine.TimelineDigest range = TimelineEngine.buildDigestForTransition(
