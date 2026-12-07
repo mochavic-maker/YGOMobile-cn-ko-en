@@ -941,15 +941,26 @@ public class RpgAiStrategy {
             return activateIdle(fissure);
         }
 
-        // 2) Raigeki: one-sided wipe — preserve unless it earns real value (multi-kill, answers threat we
-        //    can't beat in battle, protects a Boss from post-Vol.3 Flip monsters, or secures immediate lethal!)
+        // 2) Raigeki: one-sided wipe — preserve unless it earns real value (multi-kill, answers a face-up
+        //    threat we can't beat in battle, protects a Boss/big direct push from a lone Set monster, or
+        //    secures immediate lethal!). NEVER waste Limited Raigeki on a lone Set monster when we have
+        //    NO real attack follow-up (e.g. only Set Sangan/Witch on board & in hand, or under Swords / M2)!
+        boolean loneFaceDown = oppMons.size() == 1 && oppHasFaceDown && !oppHasFaceUp;
+        int myFollowUpAtk = state.getTotalFaceUpAtk(0) + myBestInHand;
         CmdEntry raigeki = findActivatable(p, RpgAiCardKnowledge.RAIGEKI);
         if (raigeki != null) {
-            boolean worthIt = oppMons.size() >= 2
-                    || oppStrongestThreat >= myEffectiveBest
-                    || (flipMonstersExist && oppHasFaceDown && myEffectiveBest >= state.eraBossAtk)
-                    || clearForLethal
-                    || ((isExodiaStyle() || isBurnStyle()) && oppStrongestThreat >= state.eraTypicalLowerAtk);
+            boolean worthIt;
+            if (loneFaceDown) {
+                worthIt = clearForLethal
+                        || (canAttackThisTurn && flipMonstersExist && myEffectiveBest >= state.eraBossAtk)
+                        || (canAttackThisTurn && myFollowUpAtk >= 2500);
+            } else {
+                worthIt = oppMons.size() >= 2
+                        || oppStrongestThreat >= myEffectiveBest
+                        || (flipMonstersExist && oppHasFaceDown && canAttackThisTurn && myEffectiveBest >= state.eraBossAtk)
+                        || clearForLethal
+                        || ((isExodiaStyle() || isBurnStyle()) && oppStrongestAtk >= state.eraTypicalLowerAtk);
+            }
             if (worthIt) {
                 return activateIdle(raigeki);
             }
@@ -1009,13 +1020,23 @@ public class RpgAiStrategy {
 
         // 5) Tribute to the Doomed: costs a discard (-1), so ONLY use against threats we can't beat over
         //    in battle (or for immediate lethal / pre-errata Exodia Sangan discard combo / Sinister Serpent free fodder)!
+        //    Never go -1 discarding for a lone Set monster when we have no real attack follow-up!
         CmdEntry ttd = findActivatable(p, RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED);
         if (ttd != null && canSafelyDiscard(1)) {
             boolean hasFreeSerpent = state.hasCardInHand(RpgAiCardKnowledge.SINISTER_SERPENT);
-            boolean bigThreat = oppStrongestThreat >= myEffectiveBest
-                    || (oppMons.size() == 1 && clearForLethal)
-                    || (hasFreeSerpent && oppStrongestThreat >= state.eraTypicalLowerAtk)
-                    || (isExodiaStyle() && state.isPreErrataSanganEra() && hasSearcherInHand());
+            boolean exodiaDiscardCombo = isExodiaStyle() && state.isPreErrataSanganEra() && hasSearcherInHand();
+            boolean bigThreat;
+            if (loneFaceDown) {
+                bigThreat = clearForLethal
+                        || exodiaDiscardCombo
+                        || (canAttackThisTurn && (myEffectiveBest >= state.eraBossAtk
+                        || (hasFreeSerpent && myFollowUpAtk >= state.eraTypicalLowerAtk)));
+            } else {
+                bigThreat = oppStrongestThreat >= myEffectiveBest
+                        || (oppMons.size() == 1 && clearForLethal)
+                        || (hasFreeSerpent && oppStrongestThreat >= state.eraTypicalLowerAtk)
+                        || exodiaDiscardCombo;
+            }
             if (bigThreat) {
                 return activateIdle(ttd);
             }

@@ -3128,6 +3128,97 @@ public class RpgAiStrategyTest {
         sumWeak.lastOppSummonedAtk = 2400;
         assertEquals("MUST Solemn Jinzo summon",
                 0, stratWeak.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 8) Exact 2nd user duel log Turn 2: At 8000 LP with Solemn + 1 face-down Mirror Force,
+        //    opponent fires Harpie's Feather Duster -> MUST NOT pay 4000 LP just to save 1 face-down trap!
+        RpgAiDuelState t2Hfd = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        t2Hfd.myProtocolPlayer = 0;
+        t2Hfd.turnPlayer = 1;
+        t2Hfd.turnCount = 2;
+        t2Hfd.lp[0] = 8000;
+        t2Hfd.lp[1] = 8000;
+        t2Hfd.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t2Hfd, 0, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1100, 1200);
+        placeSetBackrow(t2Hfd, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        placeSetBackrow(t2Hfd, 0, 1, RpgAiCardKnowledge.MIRROR_FORCE);
+        t2Hfd.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+        RpgAiStrategy stratT2 = new RpgAiStrategy(t2Hfd, null, "GOOD_STUFF");
+        assertEquals("T2: At 8000 LP, MUST NOT pay 4000 LP to Solemn Feather Duster when only protecting 1 face-down trap",
+                -1, stratT2.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+    }
+
+    @Test
+    public void raigekiConservedAgainstLoneSetMonsterWithoutStrongFollowUp() {
+        // 1) Exact user duel log Turn 5: Kaiba AI has Set Witch + Set Sangan on board and Raigeki + Sangan in hand,
+        //    opponent only has 1 Set monster (Magician of Faith) -> MUST NOT waste Limited Raigeki!
+        RpgAiDuelState t5 = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        t5.myProtocolPlayer = 0;
+        t5.turnPlayer = 0;
+        t5.turnCount = 5;
+        t5.lp[0] = 4000;
+        t5.lp[1] = 8000;
+        t5.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t5, 0, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1100, 1200);
+        placeMonster(t5, 0, 1, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        placeMonster(t5, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        addHandCard(t5, RpgAiCardKnowledge.RAIGEKI);
+        addHandCard(t5, RpgAiCardKnowledge.SANGAN);
+
+        RpgAiStrategy stratT5 = new RpgAiStrategy(t5, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt p5 = new RpgAiStrategy.IdleCmdPrompt();
+        p5.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.RAIGEKI, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p5.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        p5.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        p5.canBattle = true;
+        p5.canEnd = true;
+        int respT5 = stratT5.chooseIdleCmd(p5);
+        assertFalse("T5: Must NOT waste Raigeki on 1 lone Set monster with no attacker follow-up!",
+                respT5 == 5); // 5 = activate index 0 (Raigeki)
+
+        // 2) Exact Turn 9: Opponent has 2 monsters (face-up Gemini Elf + Set Man-Eater Bug) -> SHOULD fire Raigeki!
+        placeMonster(t5, 1, 1, 69140098, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        assertEquals("T9: Against 2+ opponent monsters, SHOULD activate Raigeki (5)!",
+                5, stratT5.chooseIdleCmd(p5));
+
+        // 3) Boss follow-up against 1 lone Set monster in M1 (e.g. Summoned Skull 2500 ready to swing) -> SHOULD fire Raigeki!
+        RpgAiDuelState bossState = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        bossState.myProtocolPlayer = 0;
+        bossState.turnPlayer = 0;
+        bossState.turnCount = 6;
+        bossState.lp[0] = 8000;
+        bossState.lp[1] = 8000;
+        bossState.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(bossState, 0, 2, 70781052, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(bossState, 1, 2, RpgAiCardKnowledge.MAN_EATER_BUG, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 450, 600);
+        addHandCard(bossState, RpgAiCardKnowledge.RAIGEKI);
+        RpgAiStrategy stratBoss = new RpgAiStrategy(bossState, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt pBoss = new RpgAiStrategy.IdleCmdPrompt();
+        pBoss.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.RAIGEKI, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        pBoss.canBattle = true;
+        pBoss.canEnd = true;
+        assertEquals("With 2500 Boss ready to attack in M1 vs lone Set Flip threat, SHOULD activate Raigeki (5)!",
+                5, stratBoss.chooseIdleCmd(pBoss));
+
+        // 4) Single 1850 beater in hand vs 1 lone Set monster (not lethal) -> conserve Raigeki and summon beater!
+        RpgAiDuelState beaterState = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        beaterState.myProtocolPlayer = 0;
+        beaterState.turnPlayer = 0;
+        beaterState.turnCount = 4;
+        beaterState.lp[0] = 8000;
+        beaterState.lp[1] = 8000;
+        beaterState.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(beaterState, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        addHandCard(beaterState, RpgAiCardKnowledge.RAIGEKI);
+        addHandCard(beaterState, 7359741); // 机械猎手 1850
+        RpgAiStrategy stratBeater = new RpgAiStrategy(beaterState, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt pBeater = new RpgAiStrategy.IdleCmdPrompt();
+        pBeater.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.RAIGEKI, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        pBeater.summonable.add(new RpgAiStrategy.CmdEntry(7359741, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        pBeater.canBattle = true;
+        pBeater.canEnd = true;
+        assertEquals("With single 1850 beater vs 1 lone Set monster (non-lethal), conserve Raigeki and Normal Summon (0)!",
+                0, stratBeater.chooseIdleCmd(pBeater));
     }
 
 
