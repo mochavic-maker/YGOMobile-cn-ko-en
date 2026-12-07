@@ -11,7 +11,7 @@ import cn.garymb.ygomobile.rpg.model.RpgProfile;
 
 /**
  * Empirical OCG 1999 AI bounty calibrator derived from real native {@code ocgcore} full round-robin
- * Bradley-Terry Elo benchmarks across all 44 distinct meta-change milestones (19,984 real duels,
+ * Bradley-Terry Elo benchmarks across all 45 distinct meta-change milestones (20,512 real duels,
  * balanced first/second games per pairing with exact 1999 OCG rules & pre-errata Lua scripts).
  *
  * <p>Guarantees that within every single timeline era, an AI opponent's win/draw/loss token bounty
@@ -421,6 +421,22 @@ public final class EraBountyCalibrator {
                 "ai_fusion_stein", 1435, 40.9,
                 "ai_mill_morphing", 1419, 38.6,
                 "ai_street_novice", 1146, 10.2
+        )));
+
+        // 2000-03-16: Empirical calibration (N=12, 8 gpp, 528 games — Jump #16 Last Will nerf)
+        list.add(new EraSnapshot("2000-03-16", 120, 300, era(
+                "ai_exodia_master", 1625, 67.0,
+                "ai_vol1_yugi", 1617, 65.9,
+                "ai_starter_kaiba", 1592, 62.5,
+                "ai_burn_mage", 1580, 60.8,
+                "ai_weekend_challenger", 1557, 57.4,
+                "ai_bandit_keith", 1545, 55.7,
+                "ai_flip_control", 1537, 54.5,
+                "ai_equip_beat", 1467, 44.3,
+                "ai_virus_control", 1459, 43.2,
+                "ai_mill_morphing", 1435, 39.8,
+                "ai_fusion_stein", 1427, 38.6,
+                "ai_street_novice", 1159, 10.2
         )));
 
         // 2000-04-01: Empirical calibration (N=12, 8 gpp, 528 games)
@@ -940,7 +956,7 @@ public final class EraBountyCalibrator {
                 : null;
     }
 
-    /** Returns all 44 built-in calibrated milestone dates in chronological order. */
+    /** Returns all 45 built-in calibrated milestone dates in chronological order. */
     public static List<String> getCalibratedMilestoneDates() {
         List<String> dates = new ArrayList<>(SNAPSHOTS.size());
         for (EraSnapshot snap : SNAPSHOTS) {

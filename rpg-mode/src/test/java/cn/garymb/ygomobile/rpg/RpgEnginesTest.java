@@ -1535,11 +1535,14 @@ public class RpgEnginesTest {
                 lw1999Section.contains("c85602018.consume_credits"));
         assertFalse("1999-12-16 Last Will must NOT have SetCountLimit(1) on lingering trigger",
                 lw1999Section.contains("SetCountLimit(1)"));
-        // 2) 2000-03-20 Jump #16 ruling: own monster from any location, once per copy
+        // 2) 2000-03-20 Jump #16 ruling: own monster from any location, once per copy, triggers immediately on EVENT_CHAIN_END
         String luaLastWillJump = cn.garymb.ygomobile.rpg.engine.RpgHistoricalLuaBuilder.buildScript(null, "2000-03-20");
         assertTrue("2000-03-20 must override Last Will (85602018)", luaLastWillJump.contains("c85602018={}"));
         String lwJumpSection = luaLastWillJump.substring(luaLastWillJump.indexOf("c85602018={}"));
-        assertTrue("2000-03-20 Last Will must be once-per-copy", lwJumpSection.contains("e1:SetCountLimit(1)"));
+        assertTrue("2000-03-20 Last Will must enforce strict once-per-copy reset",
+                lwJumpSection.contains("box.used=true") && lwJumpSection.contains("e1:Reset()") && lwJumpSection.contains("e2:Reset()"));
+        assertTrue("2000-03-20 Last Will must register EVENT_CHAIN_END so Cannon Soldier triggers immediately in Main 1",
+                lwJumpSection.contains("EVENT_CHAIN_END"));
         assertFalse("2000-03-20 Last Will must still allow hand/deck-to-GY (no LOCATION_MZONE filter)",
                 lwJumpSection.contains("IsPreviousLocation(LOCATION_MZONE)"));
         // 3) 2000-04-20+ Valuable Book 2 / EX-R: delegates to modern scripts.zip (field-to-GY, once per copy)
