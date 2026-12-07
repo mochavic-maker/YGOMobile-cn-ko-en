@@ -57,7 +57,7 @@ import cn.garymb.ygomobile.rpg.util.RpgDiagLog;
 public final class RpgAiEloTrendDialog {
 
     private static final String PRESET_TOP5 = "TOP5";
-    private static final String PRESET_TOP8 = "TOP8";
+    private static final String PRESET_TOP10 = "TOP10";
     private static final String PRESET_CANON = "CANON";
     private static final String PRESET_ALL = "ALL";
 
@@ -259,18 +259,31 @@ public final class RpgAiEloTrendDialog {
         scroll.addView(body);
         root.addView(scroll);
 
-        // 2a. Controls bar (Scope toggle + Preset pills)
-        HorizontalScrollView controlsScroll = new HorizontalScrollView(activity);
-        controlsScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout controlsRow = new LinearLayout(activity);
-        controlsRow.setOrientation(LinearLayout.HORIZONTAL);
-        controlsRow.setGravity(Gravity.CENTER_VERTICAL);
-        controlsScroll.addView(controlsRow);
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+        // 2a. Controls bar Row 1: Timeline scope toggle (截至当前 / 全时间线)
+        final HorizontalScrollView scopeScroll = new HorizontalScrollView(activity);
+        scopeScroll.setHorizontalScrollBarEnabled(false);
+        final LinearLayout scopeRow = new LinearLayout(activity);
+        scopeRow.setOrientation(LinearLayout.HORIZONTAL);
+        scopeRow.setGravity(Gravity.CENTER_VERTICAL);
+        scopeScroll.addView(scopeRow);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cLp.bottomMargin = dp(activity, 8);
-        controlsScroll.setLayoutParams(cLp);
-        body.addView(controlsScroll);
+        sLp.bottomMargin = dp(activity, 6);
+        scopeScroll.setLayoutParams(sLp);
+        body.addView(scopeScroll);
+
+        // 2b. Controls bar Row 2: Contestant count / preset pills (Top 5 / Top 10 / 原著角色 / 全部选手)
+        HorizontalScrollView presetScroll = new HorizontalScrollView(activity);
+        presetScroll.setHorizontalScrollBarEnabled(false);
+        final LinearLayout presetRow = new LinearLayout(activity);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        presetRow.setGravity(Gravity.CENTER_VERTICAL);
+        presetScroll.addView(presetRow);
+        LinearLayout.LayoutParams pRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pRowLp.bottomMargin = dp(activity, 8);
+        presetScroll.setLayoutParams(pRowLp);
+        body.addView(presetScroll);
 
         // 2b. Live Scrub Readout Card
         LinearLayout readoutCard = new LinearLayout(activity);
@@ -457,13 +470,15 @@ public final class RpgAiEloTrendDialog {
         };
 
         final Runnable rebuildControls = () -> {
-            controlsRow.removeAllViews();
+            scopeRow.removeAllViews();
+            presetRow.removeAllViews();
 
             boolean hasSeparateCurrent = currentSnapshots.size() >= 2
                     && currentSnapshots.size() < allSnapshots.size();
 
             if (hasSeparateCurrent) {
-                controlsRow.addView(makeFilterPill(activity,
+                scopeScroll.setVisibility(View.VISIBLE);
+                scopeRow.addView(makeFilterPill(activity,
                         "截至当前 (" + safeCurDate.substring(2) + ")",
                         !state.fullTimeline,
                         "#2563EB",
@@ -480,7 +495,7 @@ public final class RpgAiEloTrendDialog {
                             RpgDiagLog.log("ELO_CHART", "scope=CURRENT snapshots=" + state.snapshots.size());
                             refreshAll[0].run();
                         }));
-                controlsRow.addView(makeFilterPill(activity,
+                scopeRow.addView(makeFilterPill(activity,
                         "全时间线 (99~00)",
                         state.fullTimeline,
                         "#2563EB",
@@ -497,26 +512,20 @@ public final class RpgAiEloTrendDialog {
                             RpgDiagLog.log("ELO_CHART", "scope=FULL snapshots=" + state.snapshots.size());
                             refreshAll[0].run();
                         }));
-
-                View div = new View(activity);
-                div.setBackgroundColor(Color.parseColor("#334155"));
-                LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(activity, 1), dp(activity, 18));
-                divLp.setMarginStart(dp(activity, 4));
-                divLp.setMarginEnd(dp(activity, 8));
-                div.setLayoutParams(divLp);
-                controlsRow.addView(div);
+            } else {
+                scopeScroll.setVisibility(View.GONE);
             }
 
             String[][] presets = {
                     {PRESET_TOP5, "Top 5"},
-                    {PRESET_TOP8, "Top 8"},
+                    {PRESET_TOP10, "Top 10"},
                     {PRESET_CANON, "原著角色"},
                     {PRESET_ALL, "全部选手"}
             };
             for (final String[] p : presets) {
                 final String key = p[0];
                 final String label = p[1];
-                controlsRow.addView(makeFilterPill(activity,
+                presetRow.addView(makeFilterPill(activity,
                         label,
                         key.equals(state.activePreset),
                         "#0D9488",
@@ -723,8 +732,8 @@ public final class RpgAiEloTrendDialog {
         if (PRESET_TOP5.equals(preset)) {
             return EraBountyCalibrator.getTopOpponentIdsAt(last, 5);
         }
-        if (PRESET_TOP8.equals(preset)) {
-            return EraBountyCalibrator.getTopOpponentIdsAt(last, 8);
+        if (PRESET_TOP10.equals(preset)) {
+            return EraBountyCalibrator.getTopOpponentIdsAt(last, 10);
         }
         Set<String> present = new LinkedHashSet<>();
         for (EraBountyCalibrator.EloTimelineSnapshot snap : snapshots) {
