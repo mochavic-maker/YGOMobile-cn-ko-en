@@ -1038,20 +1038,21 @@ public class RpgEnginesTest {
     @Test
     public void canonDuels1999LoadReconstruct40CardsHaveAvatarsAndRegisterTimelineDates() {
         List<cn.garymb.ygomobile.rpg.model.OcgCanonDuel> duels = catalog.getCanonDuels();
-        assertEquals("Should contain all 25 core-card-gated 1999~2000 canon duels", 25, duels.size());
+        assertEquals("Should contain all 19 Anime/Movie 1999~2000 canon duels", 19, duels.size());
 
         File avatarsDir = new File("src/main/assets/rpg/avatars");
         List<String> eventDates = TimelineEngine.getTimelineEventDates(catalog, AiDeckGenerator.getDemoOpponents());
 
-        // Exact core-card OCG first-release unlock dates must register as timeline events
+        // Exact Japanese theatrical release / TV Tokyo broadcast dates must register as timeline events
         String[] expectedUnlockDates = {
-                "1999-07-22", "1999-08-26", "1999-09-23",
-                "1999-11-18", "1999-12-01", "1999-12-18",
-                "2000-01-27", "2000-03-01", "2000-07-13",
-                "2000-09-28", "2000-12-14", "2000-12-23"
+                "1999-03-06",
+                "2000-04-18", "2000-04-25", "2000-05-16", "2000-05-23", "2000-05-30",
+                "2000-06-20", "2000-07-04", "2000-07-11", "2000-08-01", "2000-08-08",
+                "2000-08-22", "2000-09-12", "2000-10-03", "2000-10-10", "2000-10-24",
+                "2000-11-14", "2000-11-28", "2000-12-12"
         };
         for (String d : expectedUnlockDates) {
-            assertTrue("Canon duel unlock date " + d + " must be registered as a timeline event date",
+            assertTrue("Canon duel broadcast/release date " + d + " must be registered as a timeline event date",
                     eventDates.contains(d));
             TimelineEngine.TimelineDigest digest = TimelineEngine.buildDigestAtDate(
                     catalog, AiDeckGenerator.getDemoOpponents(), d);
@@ -1059,56 +1060,57 @@ public class RpgEnginesTest {
                     digest.newCanonDuels.isEmpty());
         }
 
-        // Verify progressive unlocking across 1999~2000 (0 on Vol.1 launch day, 14 by end of 1999, 25 by end of 2000)
+        // Verify progressive unlocking across 1999~2000 (0 on Vol.1 launch day, 1 Movie in 1999, 19 total by end of 2000)
         assertEquals("No canon duel should unlock prematurely on 1999-02-04",
                 0, TimelineEngine.getAvailableCanonDuels(catalog, "1999-02-04").size());
-        assertEquals("2 duels unlock on 1999-07-22 (Vol.4 Summoned Skull)",
-                2, TimelineEngine.getAvailableCanonDuels(catalog, "1999-07-22").size());
-        assertEquals("14 core-card-gated duels should unlock by 1999-12-31",
-                14, TimelineEngine.getAvailableCanonDuels(catalog, "1999-12-31").size());
-        assertEquals("All 25 core-card-gated duels should unlock by 2000-12-31",
-                25, TimelineEngine.getAvailableCanonDuels(catalog, "2000-12-31").size());
+        assertEquals("1999 Movie duel unlocks on 1999-03-06",
+                1, TimelineEngine.getAvailableCanonDuels(catalog, "1999-03-06").size());
+        assertEquals("1 Movie duel should unlock by 1999-12-31",
+                1, TimelineEngine.getAvailableCanonDuels(catalog, "1999-12-31").size());
+        assertEquals("DM Ep.1 unlocks on 2000-04-18",
+                2, TimelineEngine.getAvailableCanonDuels(catalog, "2000-04-18").size());
+        assertEquals("All 19 Anime/Movie duels should unlock by 2000-12-31",
+                19, TimelineEngine.getAvailableCanonDuels(catalog, "2000-12-31").size());
 
-        // Verify exact-date-only query (used by Canon Duels tab so players only battle in that era's card pool)
+        // Verify exact-date-only query (used by Canon Duels tab so players only battle on exact broadcast/release dates)
         assertEquals(0, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-02-04").size());
-        assertEquals(2, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-07-22").size());
+        assertEquals(1, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-03-06").size());
         assertEquals("Later date without its own canon duel must NOT carry over earlier duels",
-                0, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-07-23").size());
-        assertEquals(4, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-11-18").size());
-        assertEquals(2, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-12-18").size());
-        assertEquals(3, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-09-28").size());
-        assertEquals(3, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-12-14").size());
+                0, TimelineEngine.getCanonDuelsOnDate(catalog, "1999-03-07").size());
+        assertEquals(1, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-04-18").size());
+        assertEquals(1, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-07-11").size());
+        assertEquals(1, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-10-10").size());
+        assertEquals(1, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-12-12").size());
         assertEquals("Year-end non-canon date must show 0 exact-day duels",
                 0, TimelineEngine.getCanonDuelsOnDate(catalog, "2000-12-31").size());
         java.util.Set<String> canonDates = TimelineEngine.getCanonDuelDates(catalog);
-        assertEquals(12, canonDates.size());
+        assertEquals(19, canonDates.size());
         for (String d : expectedUnlockDates) {
             assertTrue("Calendar canon date set must include " + d, canonDates.contains(d));
         }
 
-        // Verify ascending order by originalDate in JSON, strict core-card OCG date matching,
-        // zero unreleased/future card leakage, 40-card deck reconstruction, and bundled avatars
-        String prevOrigDate = "";
+        // Verify Anime/Movie-only policy, exact broadcast-date alignment (timelineDate == originalDate),
+        // ascending chronological order, 40-card deck reconstruction, and bundled avatars
+        String prevDate = "";
         for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : duels) {
             assertNotNull(duel.id);
-            assertTrue("Original date must be <= 2000-12-31: " + duel.id,
-                    duel.originalDate.compareTo("2000-12-31") <= 0);
-            assertTrue("Canon duels must be sorted ascending by originalDate: " + duel.id,
-                    duel.originalDate.compareTo(prevOrigDate) >= 0);
-            prevOrigDate = duel.originalDate;
+            assertTrue("Canon duels must be Anime or Movie only (no manga): " + duel.id + " (" + duel.mediaType + ")",
+                    "DM_ANIME".equals(duel.mediaType) || "MOVIE".equals(duel.mediaType));
+            assertEquals("duel.timelineDate must equal exact broadcast/release originalDate: " + duel.id,
+                    duel.originalDate, duel.timelineDate);
+            assertTrue("Broadcast/release date must be within 1999-02-04..2000-12-31: " + duel.id,
+                    duel.timelineDate.compareTo("1999-02-04") >= 0
+                            && duel.timelineDate.compareTo("2000-12-31") <= 0);
+            assertTrue("Canon duels must be sorted ascending by timelineDate: " + duel.id,
+                    duel.timelineDate.compareTo(prevDate) >= 0);
+            prevDate = duel.timelineDate;
 
             assertNotNull("coreCardIds must be defined for " + duel.id, duel.coreCardIds);
             assertFalse("coreCardIds must be non-empty for " + duel.id, duel.coreCardIds.isEmpty());
-            String maxCoreRelease = "";
             for (Integer coreId : duel.coreCardIds) {
-                String relDate = catalog.getEarliestReleaseDate(coreId);
-                assertNotNull("Core card " + coreId + " in " + duel.id + " must exist in 1999~2000 OCG catalog", relDate);
-                if (relDate.compareTo(maxCoreRelease) > 0) {
-                    maxCoreRelease = relDate;
-                }
+                assertNotNull("Core card " + coreId + " in " + duel.id + " must resolve via findCardOrCanon",
+                        catalog.findCardOrCanon(coreId));
             }
-            assertEquals("duel.timelineDate must equal max first OCG release date of coreCardIds for " + duel.id,
-                    maxCoreRelease, duel.timelineDate);
 
             assertNotNull(duel.sideA);
             assertNotNull(duel.sideB);
@@ -1124,7 +1126,7 @@ public class RpgEnginesTest {
                         cn.garymb.ygomobile.rpg.engine.CanonDuelDeckBuilder.buildDeck(catalog, duel, side, duel.timelineDate);
                 assertEquals("Reconstructed canon deck must be exactly 40 cards: " + duel.id + "/" + side.characterName,
                         40, built.main.size());
-                // 100% of canon cards must be preserved (including non-core future cards via findCardOrCanon)
+                // 100% of canon cards must be preserved (including future anime cards via findCardOrCanon)
                 for (Integer cid : side.canonCardIds) {
                     RpgCard meta = catalog.findCardOrCanon(cid);
                     assertNotNull("Missing card metadata for canon card " + cid, meta);
@@ -1155,12 +1157,9 @@ public class RpgEnginesTest {
             }
         }
 
-        // Verify Vol.7 cards (Kuriboh 40640057, Mirror Force 44095762) are NOT released in 1999,
-        // release on 2000-01-27, while post-2000 non-core canon card Copycat (88032456) never leaks into shop catalog
-        assertFalse("Kuriboh must NOT be released in 1999", TimelineEngine.isCardReleased(catalog, 40640057, "1999-12-31"));
-        assertTrue("Kuriboh releases on 2000-01-27 (Vol.7)", TimelineEngine.isCardReleased(catalog, 40640057, "2000-01-27"));
-        assertFalse("Mirror Force must NOT be released in 1999", TimelineEngine.isCardReleased(catalog, 44095762, "1999-12-31"));
-        assertTrue("Mirror Force releases on 2000-01-27 (Vol.7)", TimelineEngine.isCardReleased(catalog, 44095762, "2000-01-27"));
+        // Verify post-2000 future canon cards (e.g. Dark Sage 92377303, Copycat 88032456) never leak into 1999~2000 shop catalog
+        assertNull("Post-2000 Dark Sage (92377303) must NOT leak into 1999~2000 shop catalog", catalog.findCard(92377303));
+        assertNotNull("Post-2000 Dark Sage (92377303) must resolve via findCardOrCanon", catalog.findCardOrCanon(92377303));
         assertNull("Post-2000 Copycat (88032456) must NOT leak into 1999~2000 shop catalog", catalog.findCard(88032456));
         assertNotNull("Post-2000 Copycat (88032456) must resolve via findCardOrCanon", catalog.findCardOrCanon(88032456));
     }
@@ -1168,7 +1167,7 @@ public class RpgEnginesTest {
     @Test
     public void canonDuelsHaveEmpiricalWinRateEloAndTierBenchmarks() {
         List<cn.garymb.ygomobile.rpg.model.OcgCanonDuel> duels = catalog.getCanonDuels();
-        assertEquals(25, duels.size());
+        assertEquals(19, duels.size());
         java.util.Set<String> validTiers = new java.util.HashSet<>(java.util.Arrays.asList("S", "A", "B", "C", "D"));
         for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : duels) {
             assertTrue("Side A must have benchmark stats: " + duel.id, duel.sideA.hasBenchmarkStats());
@@ -1198,7 +1197,7 @@ public class RpgEnginesTest {
     @Test
     public void profileCanonDuelClearTrackingWorks() {
         RpgProfile p = new RpgProfile();
-        String duelId = "canon_1996_11_19_manga_yugi_kaiba_school";
+        String duelId = "canon_1999_03_06_movie_yugi_kaiba";
         assertEquals(0, p.getCanonDuelClearedCount(duelId));
         assertFalse(p.isCanonDuelModeCleared(duelId, RpgProfile.CANON_MODE_ROLE_A));
 
@@ -1681,15 +1680,15 @@ public class RpgEnginesTest {
                             cn.garymb.ygomobile.rpg.engine.CanonCharacterCardRegistry.isForbiddenRivalAce(side.characterId, id));
                 }
                 // Key core-card synergy checks:
-                if ("canon_1998_02_10_manga_yugi_weevil".equals(duel.id) && "weevil".equals(side.characterId)) {
+                if ("canon_2000_05_16_dm_ep05_yugi_weevil".equals(duel.id) && "weevil".equals(side.characterId)) {
                     assertTrue("Weevil Cocoon deck should pad Petit Moth (58192742) to make Cocoon playable!",
                             built.main.contains(58192742));
                 }
-                if ("canon_1998_03_10_manga_yugi_mako".equals(duel.id) && "mako".equals(side.characterId)) {
+                if ("canon_2000_05_30_dm_ep07_yugi_mako".equals(duel.id) && "mako".equals(side.characterId)) {
                     assertTrue("Mako Ocean deck should include Umi (22702055) and Water support",
                             built.main.contains(22702055) && (built.main.contains(77027445) || built.main.contains(2370081)));
                 }
-                if ("canon_1998_04_28_manga_joey_rex".equals(duel.id) && "rex".equals(side.characterId)) {
+                if ("canon_2000_07_04_dm_ep12_joey_rex".equals(duel.id) && "rex".equals(side.characterId)) {
                     assertTrue("Rex Dinosaur deck should prioritize Wasteland (23424603) and Raise Body Heat (51267887)",
                             built.main.contains(23424603) && built.main.contains(51267887));
                 }
@@ -1699,8 +1698,8 @@ public class RpgEnginesTest {
 
     @Test
     public void canonDuelPaddingMatchesEventDateCardPoolStrength() {
-        boolean checkedDeathTYugi = false;
-        boolean checkedDeathTKaiba = false;
+        boolean checkedEp01Yugi = false;
+        boolean checkedEp01Kaiba = false;
         for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel duel : catalog.canonDuels) {
             List<RpgCard> pool = TimelineEngine.getReleasedCards(catalog, duel.timelineDate);
             OcgBanlist banlist = TimelineEngine.getActiveBanlist(catalog, duel.timelineDate);
@@ -1750,22 +1749,22 @@ public class RpgEnginesTest {
                                         + ", expected ATK>=" + eraAtkFloor + " or DEF>=" + eraDefFloor + ")",
                                 meetsEra);
                     }
-                    if ("canon_1997_07_01_manga_yugi_kaiba_deatht".equals(duel.id)) {
-                        assertTrue("Death-T 终战 (" + side.characterName + ") padded normal monster must match 1999-08-26 era strength: "
+                    if ("canon_2000_04_18_dm_ep01_yugi_kaiba".equals(duel.id)) {
+                        assertTrue("DM Ep.1 (" + side.characterName + ") padded normal monster must match 2000-04-18 era strength: "
                                         + c.nameCn + " (" + c.atk + "/" + c.def + ")",
                                 c.atk >= eraAtkFloor || c.def >= eraDefFloor);
                     }
                 }
 
-                if ("canon_1997_07_01_manga_yugi_kaiba_deatht".equals(duel.id)) {
-                    assertEquals("1999-08-26", duel.timelineDate);
+                if ("canon_2000_04_18_dm_ep01_yugi_kaiba".equals(duel.id)) {
+                    assertEquals("2000-04-18", duel.timelineDate);
                     if ("seto_kaiba".equals(side.characterId)) {
-                        checkedDeathTKaiba = true;
-                        assertTrue("Death-T Kaiba (1999-08-26) should include Mechanicalchaser (7359741) or La Jinn (97590747)",
+                        checkedEp01Kaiba = true;
+                        assertTrue("DM Ep.1 Kaiba (2000-04-18) should include Mechanicalchaser (7359741) or La Jinn (97590747)",
                                 built.main.contains(7359741) || built.main.contains(97590747));
                     } else if ("yami_yugi".equals(side.characterId)) {
-                        checkedDeathTYugi = true;
-                        assertTrue("Death-T Yugi (1999-08-26) should include era-viable walls/flips/searchers",
+                        checkedEp01Yugi = true;
+                        assertTrue("DM Ep.1 Yugi (2000-04-18) should include era-viable walls/flips/searchers",
                                 built.main.contains(13039848) || built.main.contains(15025844)
                                         || built.main.contains(54652250) || built.main.contains(31560081)
                                         || built.main.contains(26202165));
@@ -1773,7 +1772,7 @@ public class RpgEnginesTest {
                 }
             }
         }
-        assertTrue("Death-T Yugi & Kaiba must both be present and verified", checkedDeathTYugi && checkedDeathTKaiba);
+        assertTrue("DM Ep.1 Yugi & Kaiba must both be present and verified", checkedEp01Yugi && checkedEp01Kaiba);
     }
 
     @Test
@@ -1787,8 +1786,9 @@ public class RpgEnginesTest {
             assertTrue("outroDialogue must have >= 2 lines for " + duel.id, duel.outroDialogue.size() >= 2);
             assertTrue("canonWinnerSide must be A or B for " + duel.id,
                     "A".equals(duel.canonWinnerSide) || "B".equals(duel.canonWinnerSide));
-            if ("canon_1998_11_17_manga_yugi_kaiba_castle".equals(duel.id)
-                    || "canon_1999_11_09_manga_joey_rarehunter".equals(duel.id)) {
+            if ("canon_2000_04_25_dm_ep02_yugi_pegasus".equals(duel.id)
+                    || "canon_2000_10_03_dm_ep24_yugi_kaiba_castle".equals(duel.id)
+                    || "canon_2000_10_24_dm_ep27_kaiba_pegasus".equals(duel.id)) {
                 assertEquals("Canonical winner must be Side B for " + duel.id, "B", duel.canonWinnerSide);
             }
             assertNotNull("Missing outroSideAWin for " + duel.id, duel.outroSideAWin);
@@ -1886,7 +1886,7 @@ public class RpgEnginesTest {
                 }
             }
         }
-        assertTrue("Should validate all 3 EXODIA_DRAW canon decks", exodiaDecksChecked >= 3);
+        assertTrue("Should validate DM Ep.1 EXODIA_DRAW canon deck", exodiaDecksChecked >= 1);
     }
 
     @Test

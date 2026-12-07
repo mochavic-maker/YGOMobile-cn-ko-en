@@ -49,6 +49,8 @@ public final class CanonCharacterCardRegistry {
     public static final String CHAR_PUPPETEER = "puppeteer";
     public static final String CHAR_ESPA_ROBA = "espa_roba";
     public static final String CHAR_ARKANA = "arkana";
+    public static final String CHAR_YAMI_BAKURA = "yami_bakura";
+    public static final String CHAR_TEA = "tea_gardner";
 
     private static Set<Integer> setOf(Integer... ids) {
         return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(ids)));
@@ -314,6 +316,22 @@ public final class CanonCharacterCardRegistry {
                 46986414, 99789342, 63391643, 25774450, 13723605, 50930991, 13945283,
                 31560081, 78010363, 26202165, 91939608, 40619825, 91595718, 59197169,
                 72302403, 58775978, 83764718, 70828912, 55144522, 79571449, 44095762, 62279055
+        ));
+
+        // 暗貘良 (Morphing Jar + Change of Heart + Occult Flip/Fiend/Control)
+        map.put(CHAR_YAMI_BAKURA, setOf(
+                33508719, 15150365, 55875323, 54652250, 17358176,
+                26202165, 78010363, 13945283, 31560081, 7089711, 34124316, 46461247, 77827521,
+                4031928, 24068492, 55144522, 79571449, 83764718, 53129443, 4206964,
+                44095762, 19613556, 72302403, 59197169, 66788016, 41420027
+        ));
+
+        // 真崎杏子 (Shining Friendship + Fairies + Magician of Faith + Light/Life support)
+        map.put(CHAR_TEA, setOf(
+                82085619, 31560081, 38142739, 99030164, 60694662, 67629977, 90925163,
+                31122090, 53493204, 13945283, 26202165, 78010363,
+                12607053, 1557499, 39897277, 19159413, 47852924, 72302403,
+                55144522, 79571449, 83764718, 53129443, 4206964, 44095762, 66788016, 12580477
         ));
 
         CURATED_CHARACTER_POOLS = Collections.unmodifiableMap(map);

@@ -297,9 +297,9 @@ public final class RpgTimelineDigestDialog {
             }
         }
 
-        // 7. Canon Manga/Anime/Movie Duels
+        // 7. Canon Anime/Movie Duels
         if (!digest.newCanonDuels.isEmpty()) {
-            content.addView(makeSectionTitle(activity, "🎬 原著经典对决解锁（" + digest.newCanonDuels.size() + "）", "#F472B6"));
+            content.addView(makeSectionTitle(activity, "🎬 动画/剧场版经典对决解锁（" + digest.newCanonDuels.size() + "）", "#F472B6"));
             for (cn.garymb.ygomobile.rpg.model.OcgCanonDuel cd : digest.newCanonDuels) {
                 LinearLayout card = makeSectionCard(activity, "#DB2777");
                 card.setOrientation(LinearLayout.HORIZONTAL);
@@ -325,7 +325,7 @@ public final class RpgTimelineDigestDialog {
                 info.addView(makeItemTitle(activity,
                         "[" + cd.getMediaLabelCn() + "] " + cd.title, "#FBCFE8"));
                 info.addView(makeBodyText(activity,
-                        vsNames + " · " + cd.episodeLabel + "（原作 " + cd.originalDate + "）", "#38BDF8"));
+                        vsNames + " · " + cd.episodeLabel + "（首播/上映 " + cd.timelineDate + "）", "#38BDF8"));
                 if (cd.coreUnlockNote != null && !cd.coreUnlockNote.isEmpty()) {
                     info.addView(makeBodyText(activity, "🔑 " + cd.coreUnlockNote, "#FDE68A"));
                 }

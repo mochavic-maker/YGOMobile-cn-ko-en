@@ -3464,8 +3464,8 @@ public class RpgHomeActivity extends AppCompatActivity {
 
             String[][] filters = {
                     {"ALL", "当日全部 (" + todayDuels.size() + ")"},
-                    {"MANGA", "原作漫画"},
-                    {"SCREEN", "动画/剧场版"},
+                    {"DM_ANIME", "DM动画"},
+                    {"MOVIE", "剧场版"},
                     {"UNCLEARED", "未全通关"}
             };
             for (final String[] f : filters) {
@@ -3481,9 +3481,9 @@ public class RpgHomeActivity extends AppCompatActivity {
             actionCol.addView(filterScroll);
         }
 
-        TextView note = makeSubtleText("🎬 当日（" + curDate + "）对决还原：" + todayDuels.size()
+        TextView note = makeSubtleText("🎬 当日（" + curDate + "）动画/剧场版对决还原：" + todayDuels.size()
                 + " 场（当日已通关 " + clearedTodayModes + "/" + totalTodayModes
-                + " · 截至当日累计 " + clearedUnlockedModes + "/" + totalUnlockedModes + " 模式 · 仅限当日环境卡池挑战）");
+                + " · 截至当日累计 " + clearedUnlockedModes + "/" + totalUnlockedModes + " 模式 · 按日本首播/上映日解锁）");
         note.setPadding(0, todayDuels.isEmpty() ? 0 : dp(6), 0, 0);
         actionCol.addView(note);
         layoutTabActions.addView(actionCol);
@@ -3491,8 +3491,8 @@ public class RpgHomeActivity extends AppCompatActivity {
         // Filter today's exact-date duels (already sorted ascending by originalDate)
         List<OcgCanonDuel> filtered = new ArrayList<>();
         for (OcgCanonDuel d : todayDuels) {
-            if ("MANGA".equals(canonFilterMode) && !"MANGA".equals(d.mediaType)) continue;
-            if ("SCREEN".equals(canonFilterMode) && "MANGA".equals(d.mediaType)) continue;
+            if ("DM_ANIME".equals(canonFilterMode) && !"DM_ANIME".equals(d.mediaType)) continue;
+            if ("MOVIE".equals(canonFilterMode) && !"MOVIE".equals(d.mediaType)) continue;
             if ("UNCLEARED".equals(canonFilterMode) && profile.getCanonDuelClearedCount(d.id) >= 4) continue;
             filtered.add(d);
         }
@@ -3586,8 +3586,7 @@ public class RpgHomeActivity extends AppCompatActivity {
             tvHead.setTextColor(Color.parseColor(duelClearedCount == 4 ? "#6EE7B7" : "#FBCFE8"));
             card.addView(tvHead);
 
-            String dateLine = duel.episodeLabel + " · 原作日期 " + duel.originalDate
-                    + " · 核心卡 OCG 解锁日 " + duel.timelineDate;
+            String dateLine = duel.episodeLabel + " · 首播/上映日 " + duel.timelineDate;
             TextView tvDate = makeSubtleText(dateLine);
             tvDate.setTextColor(Color.parseColor("#38BDF8"));
             card.addView(tvDate);
