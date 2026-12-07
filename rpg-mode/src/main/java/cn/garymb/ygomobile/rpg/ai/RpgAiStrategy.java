@@ -3838,20 +3838,20 @@ public class RpgAiStrategy {
             }
 
             case RpgAiCardKnowledge.SOLEMN_JUDGMENT:
+                // Never stack a second Solemn Judgment on top of our own unnegated negate!
+                if (hasActiveUnnegatedMyChain(
+                        RpgAiCardKnowledge.SOLEMN_JUDGMENT,
+                        RpgAiCardKnowledge.MAGIC_JAMMER,
+                        RpgAiCardKnowledge.SEVEN_TOOLS,
+                        RpgAiCardKnowledge.HORN_OF_HEAVEN)) {
+                    return 0;
+                }
                 // Only pay half LP to negate genuinely game-swinging opponent cards/summons or lethal threats!
                 if (oppTopChain && shouldSolemnOpponentSpellOrTrap(top.code)) {
                     return 900;
                 }
-                if (!state.isMyTurn() && state.currentChain.isEmpty()) {
-                    // Negating a big monster summon (calibrated to boss/high-threat threshold)
-                    int summonCode = state.lastOppSummonedCode;
-                    int summonAtk = summonCode != 0 ? state.lastOppSummonedAtk : state.getStrongestAtk(1);
-                    if (summonAtk >= state.eraBossAtk
-                            || isMustTrapHoleEffectMonster(summonCode)
-                            || (summonAtk >= state.eraHighThreatAtk && summonAtk > state.getStrongestAtk(0) && state.lp[0] <= 4000)
-                            || state.lp[0] <= 2500) {
-                        return 750;
-                    }
+                if (!state.isMyTurn() && state.currentChain.isEmpty() && shouldSolemnOpponentSummon()) {
+                    return 750;
                 }
                 return 0;
 
@@ -4380,34 +4380,310 @@ public class RpgAiStrategy {
     }
 
     /**
-     * Half-LP discipline for Solemn Judgment against opponent Spells/Traps:
+     * Evaluates whether paying HALF our LP for Solemn Judgment against an opponent's Spell/Trap is
+     * genuinely worth it. Follows real competitive OCG Solemn Judgment economics:
      * <ul>
-     *   <li>NEVER pay half LP to negate pure backrow removal (Feather Duster / Heavy Storm / Giant Trunade /
-     *       MST) when Solemn Judgment is AI's ONLY Spell/Trap on the field — Solemn goes to GY either way,
-     *       so negating burns half LP for literally 0 extra cards saved!</li>
-     *   <li>Conserve half LP instead of blindly negating +0 looting spells (Graceful Charity / Card Destruction)
-     *       when LP is already below 5000.</li>
+     *   <li>Half LP costs MUCH MORE at high LP (e.g., 4000 LP at 8000 LP) than at low LP (e.g., 400 LP at 800 LP).</li>
+     *   <li>Never waste 4000 LP on Dark Hole / Raigeki solely to protect spent/weak monsters (e.g. a face-up
+     *       750 ATK Needle Worm + face-down flip when opponent has no lethal board) or GY searchers (Sangan/Witch).</li>
+     *   <li>At low LP (even < 1000 LP), paying half LP to stop lethal/game-swinging threats is high-value
+     *       because Solemn Judgment can never self-kill.</li>
+     *   <li>Never negate +0 hand filtering (Graceful Charity / Card Destruction) or 1-for-1 single-target
+     *       removal/hand-rips at full LP (cost >= 3000).</li>
      * </ul>
      */
     private boolean shouldSolemnOpponentSpellOrTrap(int code) {
         if (!RpgAiCardKnowledge.HIGH_THREAT_SPELLS_TO_NEGATE.contains(code)) {
             return false;
         }
-        if (state.lp[0] < 1000) {
+        int myLp = state.lp[0];
+        if (myLp <= 0) {
             return false;
         }
-        if (isPureBackrowRemovalSpell(code) && state.getSpellTraps(0).size() <= 1) {
-            return false;
+        int lpCost = (myLp + 1) / 2;
+        boolean heavyCost = lpCost >= 3000;     // LP >= 6000 (e.g. paying 3000-4000 LP!)
+        boolean moderateCost = lpCost >= 1500;  // LP >= 3000 (paying 1500-2999 LP)
+        boolean survivalStyle = "MILL_MORPHING".equals(style)
+                || "EXODIA_DRAW".equals(style)
+                || "BURN_WALL".equals(style);
+
+        // Gather board metrics
+        List<RpgAiDuelState.CardSlot> myMons = state.getMonsters(0);
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        int myRealCount = 0; // excludes Sangan/Witch GY searchers that benefit from going to GY
+        int myAttackPosCount = 0;
+        int myBestAtk = 0;
+        int myTotalFaceUpAtk = 0;
+        boolean myHasUnflippedHighValueFlip = false;
+        for (RpgAiDuelState.CardSlot m : myMons) {
+            if (m == null) continue;
+            boolean isGySearcher = m.code == RpgAiCardKnowledge.SANGAN
+                    || m.code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST;
+            if (!isGySearcher) {
+                myRealCount++;
+            }
+            int atk = Math.max(0, m.atk > 0 ? m.atk : state.getCardBaseAtk(m.code));
+            if (atk > myBestAtk) myBestAtk = atk;
+            if (m.isFaceUp() && m.isAttackPos()) {
+                myAttackPosCount++;
+                myTotalFaceUpAtk += atk;
+            }
+            if (m.isFaceDown() && (m.code == RpgAiCardKnowledge.MORPHING_JAR
+                    || m.code == RpgAiCardKnowledge.CYBER_JAR
+                    || m.code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH
+                    || (survivalStyle && m.code == RpgAiCardKnowledge.NEEDLE_WORM))) {
+                myHasUnflippedHighValueFlip = true;
+            }
         }
+        int oppBestAtk = 0;
+        int oppTotalAtk = 0;
+        for (RpgAiDuelState.CardSlot m : oppMons) {
+            if (m == null) continue;
+            int atk = Math.max(0, m.atk > 0 ? m.atk : state.getCardBaseAtk(m.code));
+            if (atk > oppBestAtk) oppBestAtk = atk;
+            if (m.isFaceUp() && m.isAttackPos()) oppTotalAtk += atk;
+        }
+        boolean myHasBoss = myBestAtk >= state.eraBossAtk;
+        boolean myHasRealThreat = myBestAtk >= state.eraTypicalLowerAtk;
+
+        // 1. Pure Backrow Removal (HFD / Heavy Storm / Trunade / MST / etc.)
+        if (isPureBackrowRemovalSpell(code)) {
+            int myBackrow = state.getSpellTraps(0).size();
+            if (myBackrow <= 1) {
+                return false; // Solemn is our ONLY backrow -> never pay half LP to protect nothing!
+            }
+            if (!heavyCost) {
+                return true; // Mid/low LP protecting 1+ other backrow card is solid
+            }
+            // At 6000+ LP (cost >= 3000): only protect 2+ OTHER backrow cards, or a critical face-up floodgate/stall
+            if (myBackrow >= 3) return true;
+            boolean hasCriticalFaceUpBackrow = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                    || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.TOON_WORLD)
+                    || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.IMPERIAL_ORDER)
+                    || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.ROYAL_DECREE)
+                    || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MIRROR_WALL);
+            return hasCriticalFaceUpBackrow || (oppTotalAtk >= myLp);
+        }
+
+        // 2. Monster Board Wipes (Dark Hole / Raigeki)
+        if (code == RpgAiCardKnowledge.DARK_HOLE || code == RpgAiCardKnowledge.RAIGEKI) {
+            if (myRealCount == 0) {
+                return false; // Empty board or only Sangan/Witch -> let it resolve!
+            }
+            // If opponent is Dark-Holing away their own equally-strong or stronger board, don't pay half LP!
+            if (code == RpgAiCardKnowledge.DARK_HOLE
+                    && oppMons.size() >= myRealCount
+                    && oppBestAtk >= myBestAtk + 300) {
+                return false;
+            }
+            // Lethal prevention: wiping our board lets opponent kill us this turn!
+            boolean wipeExposesLethal = !state.isMyTurn()
+                    && (oppTotalAtk + state.eraTypicalLowerAtk >= myLp)
+                    && (oppTotalAtk > 0 || myLp <= state.eraHighThreatAtk);
+            if (wipeExposesLethal) {
+                return true;
+            }
+            if (heavyCost) {
+                // Paying 3000-4000 LP: ONLY save a genuinely major board!
+                // Never pay 4000 LP to save a 750 ATK spent Needle Worm + 1 face-down flip!
+                if (survivalStyle) {
+                    // Mill/Exodia/Burn decks value LP as their survival clock!
+                    return (myHasBoss && myRealCount >= 2 && oppMons.isEmpty())
+                            || (myRealCount >= 3 && myHasRealThreat);
+                }
+                return (myHasBoss && myRealCount >= 2)
+                        || (myRealCount >= 3 && myHasRealThreat)
+                        || (myBestAtk >= 2400 && oppMons.isEmpty());
+            }
+            if (moderateCost) {
+                // Paying 1500-2999 LP: worth saving a Boss or 2+ combat-viable monsters / key unflipped engine
+                return myHasBoss
+                        || (myRealCount >= 2 && (myHasRealThreat || myHasUnflippedHighValueFlip));
+            }
+            // Cheap cost (< 1500 LP): worth saving 2+ monsters, any solid beater, or key unflipped flip
+            return myRealCount >= 2 || myHasRealThreat || myHasUnflippedHighValueFlip;
+        }
+
+        // 3. +0 Hand Filtering (Graceful Charity / Card Destruction)
         if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY || code == RpgAiCardKnowledge.CARD_DESTRUCTION) {
-            // Only pay half LP to negate +0 hand cycling when we have a comfortable LP cushion
-            return state.lp[0] >= 5000;
+            // Card Destruction threatening Exodia pieces in our hand is always worth stopping
+            if (code == RpgAiCardKnowledge.CARD_DESTRUCTION && "EXODIA_DRAW".equals(style)) {
+                for (RpgAiDuelState.CardSlot h : state.hand[0]) {
+                    if (h != null && RpgAiCardKnowledge.EXODIA_PIECES.contains(h.code)) {
+                        return true;
+                    }
+                }
+            }
+            // Otherwise NEVER pay 3000-4000 LP for a +0 hand filter; only negate when LP cost is cheap!
+            return !moderateCost && state.hand[1].size() >= 2;
         }
-        if (code == RpgAiCardKnowledge.TOON_WORLD || code == RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED
-                || code == RpgAiCardKnowledge.NOBLEMAN_OF_CROSSOUT) {
-            return state.lp[0] >= 3000 || state.getMonsters(0).size() <= 1;
+
+        // 4. +1 Draw / Tutor (Pot of Greed / Painful Choice)
+        if (code == RpgAiCardKnowledge.POT_OF_GREED || code == RpgAiCardKnowledge.PAINFUL_CHOICE) {
+            if (heavyCost) {
+                // At 6000+ LP, only trade 3000-4000 LP to deny opponent an out when we dominate the board
+                return myBestAtk >= state.eraHighThreatAtk && oppMons.isEmpty() && !survivalStyle;
+            }
+            return true;
+        }
+
+        // 5. Hand-Rip Spells (Delinquent Duo / Confiscation / Forceful Sentry)
+        if (code == RpgAiCardKnowledge.DELINQUENT_DUO) {
+            if (state.hand[0].size() < 2) return false;
+            return !heavyCost || (state.hand[0].size() >= 3 && lpCost <= 3000);
+        }
+        if (code == RpgAiCardKnowledge.CONFISCATION || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) {
+            // 1-for-1 hand rip: only worth negating at cheap LP cost (< 1500 LP)
+            return !moderateCost && state.hand[0].size() >= 2;
+        }
+
+        // 6. Control Steal (Change of Heart / Brain Control / Snatch Steal)
+        if (code == RpgAiCardKnowledge.CHANGE_OF_HEART
+                || code == RpgAiCardKnowledge.BRAIN_CONTROL
+                || code == RpgAiCardKnowledge.SNATCH_STEAL) {
+            if (myMons.isEmpty()) return false;
+            boolean stealEnablesLethal = (oppTotalAtk + myBestAtk) >= myLp;
+            if (stealEnablesLethal) return true;
+            if (heavyCost) {
+                return myHasBoss || (code == RpgAiCardKnowledge.SNATCH_STEAL && myBestAtk >= state.eraHighThreatAtk);
+            }
+            return myHasRealThreat || myHasUnflippedHighValueFlip;
+        }
+
+        // 7. Revival (Monster Reborn / Premature Burial / Call of the Haunted)
+        if (code == RpgAiCardKnowledge.MONSTER_REBORN
+                || code == RpgAiCardKnowledge.PREMATURE_BURIAL
+                || code == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED) {
+            int bestGyAtk = getBestRevivableMonsterAtk(code == RpgAiCardKnowledge.MONSTER_REBORN);
+            if (bestGyAtk + oppTotalAtk >= myLp && bestGyAtk >= 1000) {
+                return true; // prevents lethal!
+            }
+            if (heavyCost) {
+                return bestGyAtk >= state.eraBossAtk;
+            }
+            return bestGyAtk >= state.eraTypicalLowerAtk;
+        }
+
+        // 8. Single-Target Monster Removal (Trap Hole / Tribute / Nobleman / Thousand Knives / Widespread Ruin)
+        if (code == RpgAiCardKnowledge.TRAP_HOLE
+                || code == RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED
+                || code == RpgAiCardKnowledge.NOBLEMAN_OF_CROSSOUT
+                || code == RpgAiCardKnowledge.THOUSAND_KNIVES
+                || code == RpgAiCardKnowledge.WIDESPREAD_RUIN) {
+            boolean pushingLethal = state.isMyTurn() && myTotalFaceUpAtk >= state.lp[1];
+            if (pushingLethal) return true;
+            if (heavyCost) {
+                return myHasBoss;
+            }
+            if (moderateCost) {
+                return myHasBoss || (code == RpgAiCardKnowledge.NOBLEMAN_OF_CROSSOUT && myHasUnflippedHighValueFlip);
+            }
+            return myHasRealThreat || myHasUnflippedHighValueFlip;
+        }
+
+        // 9. Stall / Field / Continuous (Swords of Revealing Light / Toon World)
+        if (code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT) {
+            if (myTotalFaceUpAtk >= state.lp[1] && myTotalFaceUpAtk > 0) return true; // lethal right now!
+            return !moderateCost && myTotalFaceUpAtk >= 2500 && oppMons.isEmpty();
+        }
+        if (code == RpgAiCardKnowledge.TOON_WORLD) {
+            return lpCost <= 2000;
+        }
+
+        // 10. Battle Blowout Traps (Mirror Force / Mirror Wall)
+        if (code == RpgAiCardKnowledge.MIRROR_FORCE || code == RpgAiCardKnowledge.MIRROR_WALL) {
+            if (myAttackPosCount >= 2 || myHasBoss || (state.isMyTurn() && myTotalFaceUpAtk >= state.lp[1])) {
+                return true;
+            }
+            return !heavyCost && myAttackPosCount >= 1 && myHasRealThreat;
+        }
+
+        // 11. Burn / Direct Damage Traps (Ring of Destruction / Magic Cylinder / Ceasefire)
+        if (code == RpgAiCardKnowledge.RING_OF_DESTRUCTION
+                || code == RpgAiCardKnowledge.MAGIC_CYLINDER
+                || code == RpgAiCardKnowledge.CEASEFIRE) {
+            int estBurn = (code == RpgAiCardKnowledge.CEASEFIRE)
+                    ? (myMons.size() + oppMons.size()) * 500
+                    : Math.max(myBestAtk, oppBestAtk);
+            if (estBurn >= myLp) return true; // stops lethal burn!
+            return estBurn >= lpCost || !heavyCost;
+        }
+
+        // 12. Game-deciding Blowouts, Floodgates & Combo Enablers
+        //     (Crush Card Virus, Imperial Order, Royal Decree, Limiter Removal, Solemn Judgment,
+        //      Last Will, Polymerization, Dark Magic Curtain)
+        if (code == RpgAiCardKnowledge.POLYMERIZATION || code == RpgAiCardKnowledge.DARK_MAGIC_CURTAIN) {
+            return !heavyCost || oppMons.size() >= 1 || state.hand[1].size() >= 3;
         }
         return true;
+    }
+
+    /** Evaluates whether paying HALF our LP to negate an opponent's Normal/Flip/Special Summon is worth it. */
+    private boolean shouldSolemnOpponentSummon() {
+        int myLp = state.lp[0];
+        if (myLp <= 0) return false;
+        int lpCost = (myLp + 1) / 2;
+        boolean heavyCost = lpCost >= 3000;
+
+        int summonCode = state.lastOppSummonedCode;
+        int summonAtk = summonCode != 0 ? state.lastOppSummonedAtk : state.getStrongestAtk(1);
+        int myBestAtk = state.getStrongestAtk(0);
+        int oppTotalAtk = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+            if (m != null && m.isFaceUp() && m.isAttackPos()) {
+                oppTotalAtk += Math.max(0, m.atk > 0 ? m.atk : state.getCardBaseAtk(m.code));
+            }
+        }
+
+        // 1. Immediate lethal summon prevention (even at very low LP!)
+        if (summonAtk >= myLp || (state.getMonsters(0).isEmpty() && oppTotalAtk + summonAtk >= myLp && summonAtk >= 1000)) {
+            return true;
+        }
+        // 2. Game-breaking effect monsters (Jinzo locks traps, Cyber-Stein/Cannon Soldier/Catapult Turtle OTK)
+        if (summonCode == RpgAiCardKnowledge.JINZO
+                || summonCode == RpgAiCardKnowledge.CYBER_STEIN
+                || summonCode == RpgAiCardKnowledge.CANNON_SOLDIER
+                || summonCode == RpgAiCardKnowledge.CATAPULT_TURTLE) {
+            return true;
+        }
+        if (isMustTrapHoleEffectMonster(summonCode)) {
+            return !heavyCost || summonAtk >= state.eraBossAtk;
+        }
+        // 3. Boss monster summon (e.g. Summoned Skull 2500, Blue-Eyes 3000)
+        if (summonAtk >= state.eraBossAtk) {
+            return !heavyCost || summonAtk > myBestAtk;
+        }
+        // 4. High-threat beater at moderate/low LP when we can't beat over it
+        if (summonAtk >= state.eraHighThreatAtk && summonAtk > myBestAtk && lpCost <= 2000) {
+            return true;
+        }
+        // 5. Low-LP survival (< 2500 LP): stop any genuine combat threat, never waste on 300 ATK weaklings
+        if (myLp <= 2500 && (summonAtk >= state.eraTypicalLowerAtk
+                || (state.getMonsters(0).isEmpty() && summonAtk >= 1200))) {
+            return true;
+        }
+        return false;
+    }
+
+    private int getBestRevivableMonsterAtk(boolean includeMyGrave) {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot g : state.grave[1]) {
+            if (g == null) continue;
+            RpgCard card = state.lookupCard(g.code);
+            if ((card != null && !card.isMonster()) || (card == null && (g.type & 0x1) == 0 && g.atk <= 0)) continue;
+            int atk = Math.max(0, g.atk > 0 ? g.atk : (card != null ? card.atk : state.getCardBaseAtk(g.code)));
+            if (atk > best) best = atk;
+        }
+        if (includeMyGrave) {
+            for (RpgAiDuelState.CardSlot g : state.grave[0]) {
+                if (g == null) continue;
+                RpgCard card = state.lookupCard(g.code);
+                if ((card != null && !card.isMonster()) || (card == null && (g.type & 0x1) == 0 && g.atk <= 0)) continue;
+                int atk = Math.max(0, g.atk > 0 ? g.atk : (card != null ? card.atk : state.getCardBaseAtk(g.code)));
+                if (atk > best) best = atk;
+            }
+        }
+        return best;
     }
 
     private boolean isPureBackrowRemovalSpell(int code) {

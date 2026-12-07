@@ -255,7 +255,8 @@ public class RpgAiStrategyTest {
         state.currentChain.add(new RpgAiDuelState.ChainLink(RpgAiCardKnowledge.SPARKS, 1, RpgAiDuelState.LOC_SZONE, 0, 0));
         assertEquals(-1, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
 
-        // Opponent plays Raigeki -> Solemn Judgment SHOULD ACTIVATE (0)!
+        // Opponent plays Raigeki against our Summoned Skull -> Solemn Judgment SHOULD ACTIVATE (0)!
+        placeMonster(state, 0, 2, 70781052, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
         state.currentChain.clear();
         state.currentChain.add(new RpgAiDuelState.ChainLink(RpgAiCardKnowledge.RAIGEKI, 1, RpgAiDuelState.LOC_SZONE, 0, 0));
         assertEquals(0, strategy.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
@@ -2759,10 +2760,15 @@ public class RpgAiStrategyTest {
         assertEquals("T16: At 4450 LP, MUST NOT pay half LP (Solemn) to negate Graceful Charity (-1)!",
                 -1, strat5.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
 
+        // When AI has lethal on board (e.g. Summoned Skull 2500 + Gemini Elf 1900 vs 3500 LP),
+        // negating Swords of Revealing Light closes the game -> SHOULD ACTIVATE (0)!
+        s5.lp[1] = 3500;
+        placeMonster(s5, 0, 2, 70781052, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(s5, 0, 3, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
         s5.currentChain.clear();
         s5.currentChain.add(new RpgAiDuelState.ChainLink(
                 RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
-        assertEquals("T16: SHOULD negate Swords of Revealing Light with Solemn Judgment (0)!",
+        assertEquals("T16: SHOULD negate Swords of Revealing Light with Solemn Judgment when holding lethal (0)!",
                 0, strat5.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
 
         // 6) Defensive Kunai with Chain: MUST NOT interrupt when opponent attacks our face-down Penguin Soldier!
@@ -2996,6 +3002,132 @@ public class RpgAiStrategyTest {
         pDup.ssetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SOLEMN_JUDGMENT, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
         assertEquals("Different trap (Solemn Judgment) SHOULD still be set alongside Mirror Force",
                 (1 << 16) + 4, setStrat.chooseIdleCmd(pDup));
+    }
+
+    @Test
+    public void solemnJudgmentAppliesCompetitiveLpEconomicsAndBoardValueGating() {
+        // 1) Exact user duel log Turn 4: MILL_MORPHING AI at 8000 LP controls face-up spent Needle Worm (750)
+        //    + face-down Penguin Soldier (750/500), opponent empty board activates Dark Hole ->
+        //    MUST NOT burn 4000 LP to save two weak/spent monsters!
+        RpgAiDuelState t4 = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        t4.myProtocolPlayer = 0;
+        t4.turnPlayer = 1;
+        t4.turnCount = 4;
+        t4.lp[0] = 8000;
+        t4.lp[1] = 7250;
+        t4.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t4, 0, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 600);
+        placeMonster(t4, 0, 1, 93920745, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 750, 500); // 企鹅士兵
+        placeSetBackrow(t4, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        t4.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.DARK_HOLE, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy stratT4 = new RpgAiStrategy(t4, null, "MILL_MORPHING");
+        assertEquals("T4: Must NOT pay 4000 LP at 8000 LP to Solemn Dark Hole over spent Needle Worm + Penguin Soldier",
+                -1, stratT4.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 2) Turn 10: At 4000 LP (cost 2000) protecting Boss Summoned Skull (2500) + Wall of Illusion against Raigeki -> SHOULD Solemn!
+        RpgAiDuelState t10 = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        t10.myProtocolPlayer = 0;
+        t10.turnPlayer = 1;
+        t10.turnCount = 10;
+        t10.lp[0] = 4000;
+        t10.lp[1] = 6650;
+        t10.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t10, 0, 2, 70781052, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200); // 恶魔召唤
+        placeMonster(t10, 0, 1, RpgAiCardKnowledge.WALL_OF_ILLUSION, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 1850);
+        placeSetBackrow(t10, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        t10.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.RAIGEKI, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy stratT10 = new RpgAiStrategy(t10, null, "MILL_MORPHING");
+        assertEquals("T10: SHOULD pay 2000 LP at 4000 LP to protect Summoned Skull + Wall of Illusion from Raigeki",
+                0, stratT10.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 3) Low LP (< 1000 LP, e.g. 800 LP -> cost 400 LP!) against lethal Raigeki -> MUST Solemn to survive!
+        RpgAiDuelState lowLp = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        lowLp.myProtocolPlayer = 0;
+        lowLp.turnPlayer = 1;
+        lowLp.turnCount = 14;
+        lowLp.lp[0] = 800;
+        lowLp.lp[1] = 3000;
+        lowLp.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(lowLp, 0, 2, 13039848, RpgAiDuelState.POS_FACEUP_DEFENSE, 1300, 2000); // 岩石巨兵
+        placeMonster(lowLp, 1, 2, 69140098, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);   // 双生精灵
+        placeSetBackrow(lowLp, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        lowLp.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.RAIGEKI, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy stratLow = new RpgAiStrategy(lowLp, null, "GOOD_STUFF");
+        assertEquals("At 800 LP, paying 400 LP to prevent lethal Raigeki is highest-value Solemn -> MUST activate",
+                0, stratLow.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 4) Full LP (8000) against +0 Graceful Charity -> MUST NOT burn 4000 LP!
+        RpgAiDuelState gc = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        gc.myProtocolPlayer = 0;
+        gc.turnPlayer = 1;
+        gc.lp[0] = 8000;
+        gc.lp[1] = 8000;
+        gc.phase = RpgAiDuelState.PHASE_MAIN1;
+        gc.hand[1].add(new RpgAiDuelState.CardSlot());
+        gc.hand[1].add(new RpgAiDuelState.CardSlot());
+        placeSetBackrow(gc, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        gc.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.GRACEFUL_CHARITY, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy stratGc = new RpgAiStrategy(gc, null, "GOOD_STUFF");
+        assertEquals("Must NOT pay 4000 LP at 8000 LP to negate +0 Graceful Charity",
+                -1, stratGc.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 5) Only Sangan on board against Dark Hole -> let Sangan search, NEVER Solemn!
+        RpgAiDuelState sanganOnly = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        sanganOnly.myProtocolPlayer = 0;
+        sanganOnly.turnPlayer = 1;
+        sanganOnly.lp[0] = 4000;
+        sanganOnly.lp[1] = 8000;
+        sanganOnly.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(sanganOnly, 0, 2, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        placeSetBackrow(sanganOnly, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        sanganOnly.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.DARK_HOLE, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy stratSangan = new RpgAiStrategy(sanganOnly, null, "GOOD_STUFF");
+        assertEquals("Must NOT pay half LP to Solemn Dark Hole when only Sangan is on board",
+                -1, stratSangan.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 6) Never double-stack Solemn Judgment on our own unnegated Solemn Judgment!
+        RpgAiDuelState dbl = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        dbl.myProtocolPlayer = 0;
+        dbl.turnPlayer = 1;
+        dbl.lp[0] = 2000;
+        dbl.lp[1] = 5000;
+        dbl.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(dbl, 0, 2, 70781052, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeSetBackrow(dbl, 0, 1, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        placeSetBackrow(dbl, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        dbl.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.RAIGEKI, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        dbl.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.SOLEMN_JUDGMENT, 0, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy stratDbl = new RpgAiStrategy(dbl, null, "GOOD_STUFF");
+        assertEquals("Must NOT stack a 2nd Solemn Judgment on top of our own unnegated Solemn",
+                -1, stratDbl.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        // 7) Summon gating at 2000 LP: NEVER waste Solemn on a 300 ATK Magician of Faith when we hold a 2500 Boss,
+        //    but DO negate Jinzo (77585513)!
+        RpgAiDuelState sumWeak = new RpgAiDuelState(catalog, tributeRule, "2000-04-18");
+        sumWeak.myProtocolPlayer = 0;
+        sumWeak.turnPlayer = 1;
+        sumWeak.lp[0] = 2000;
+        sumWeak.lp[1] = 5000;
+        sumWeak.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(sumWeak, 0, 2, 70781052, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeSetBackrow(sumWeak, 0, 2, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        sumWeak.lastOppSummonedCode = RpgAiCardKnowledge.MAGICIAN_OF_FAITH;
+        sumWeak.lastOppSummonedAtk = 300;
+        RpgAiStrategy stratWeak = new RpgAiStrategy(sumWeak, null, "GOOD_STUFF");
+        assertEquals("Must NOT Solemn a 300 ATK summon at 2000 LP when we control a 2500 Boss",
+                -1, stratWeak.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
+
+        sumWeak.lastOppSummonedCode = RpgAiCardKnowledge.JINZO;
+        sumWeak.lastOppSummonedAtk = 2400;
+        assertEquals("MUST Solemn Jinzo summon",
+                0, stratWeak.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)));
     }
 
 
