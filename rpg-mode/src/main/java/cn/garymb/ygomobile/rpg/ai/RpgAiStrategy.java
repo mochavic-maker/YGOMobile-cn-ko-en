@@ -2909,6 +2909,11 @@ public class RpgAiStrategy {
             if (e.code == RpgAiCardKnowledge.ROYAL_DECREE && isDarkVirusStyle()) {
                 continue;
             }
+            // Don't overcommit duplicate non-stackable battle/floodgate traps (e.g. 2nd Mirror Force)
+            // onto the field at once where a single Harpie's Feather Duster / Heavy Storm wipes both!
+            if (shouldAvoidDuplicateTrapSet(e.code)) {
+                continue;
+            }
             if (freeSzone == 1 && !isEmergencyLastSzoneTrapAllowed(e.code)) {
                 continue;
             }
@@ -3019,6 +3024,42 @@ public class RpgAiStrategy {
             }
         }
         return false;
+    }
+
+    private boolean hasCardInMySzone(int code) {
+        for (RpgAiDuelState.CardSlot s : state.getSpellTraps(0)) {
+            if (s != null && s.code == code) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Non-stackable battle/floodgate traps where setting a 2nd copy alongside the 1st copy
+     * provides zero same-chain value and only exposes both copies to Harpie's Feather Duster
+     * or Heavy Storm. Keep the 2nd copy safely in hand unless forced by the 6-card hand limit.
+     */
+    private boolean shouldAvoidDuplicateTrapSet(int code) {
+        if (!hasCardInMySzone(code)) {
+            return false;
+        }
+        boolean nonStackable = code == RpgAiCardKnowledge.MIRROR_FORCE
+                || code == RpgAiCardKnowledge.WABOKU
+                || code == RpgAiCardKnowledge.MIRROR_WALL
+                || code == RpgAiCardKnowledge.GRAVITY_BIND
+                || code == RpgAiCardKnowledge.ROYAL_DECREE
+                || code == RpgAiCardKnowledge.IMPERIAL_ORDER
+                || code == RpgAiCardKnowledge.ANTI_SPELL_FRAGRANCE
+                || code == RpgAiCardKnowledge.TORNADO_WALL;
+        if (!nonStackable) {
+            return false;
+        }
+        boolean hasSixCardHandLimit = state.ruleSet != null && !state.ruleSet.deckOutCompareLp;
+        if (hasSixCardHandLimit && state.hand[0].size() > 6) {
+            return false;
+        }
+        return true;
     }
 
     private boolean hasRealTrapInSsetable(IdleCmdPrompt p) {
@@ -3623,7 +3664,10 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                return 950;
+                if (!state.isMyTurn() && state.isBattlePhase() && shouldActivateMirrorForce()) {
+                    return 950;
+                }
+                return 0;
 
             case RpgAiCardKnowledge.MIRROR_WALL:
                 if (hasActiveUnnegatedMyChain(
@@ -3649,7 +3693,8 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1
+                        && shouldInterruptOpponentAttack(false)) {
                     return 840;
                 }
                 return 0;
@@ -4058,7 +4103,8 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1
+                        && shouldActivateMagicCylinder()) {
                     return 940;
                 }
                 return 0;
@@ -4072,7 +4118,8 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1
+                        && shouldActivateWidespreadRuin()) {
                     return 910;
                 }
                 return 0;
@@ -4088,7 +4135,8 @@ public class RpgAiStrategy {
                         RpgAiCardKnowledge.WABOKU)) {
                     return 0;
                 }
-                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1) {
+                if (!state.isMyTurn() && state.isBattlePhase() && state.lastAttackerLocalCtrl == 1
+                        && shouldInterruptOpponentAttack(false)) {
                     return 850;
                 }
                 return 0;
@@ -4372,6 +4420,199 @@ public class RpgAiStrategy {
     }
 
     /**
+     * Evaluates whether activating Mirror Force on the current incoming opponent attack earns real value.
+     * Prevents wasting Mirror Force on losing/suicide attacks (e.g. Witch of the Black Forest 1100 ATK
+     * suiciding into our 2500 ATK Summoned Skull) or lone weak searcher pokes when our LP is healthy,
+     * while still firing eagerly on multi-monster board wipes, lethal/strong direct attacks, combat
+     * losses/trades, and D.D. Warrior suicide-banish attacks against our strong monsters.
+     */
+    private boolean shouldActivateMirrorForce() {
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        int oppAtkCount = 0;
+        int oppNonFieldGySearcherCount = 0;
+        int oppTotalAtkPosAtk = 0;
+        int oppOtherMaxAtk = 0;
+        for (RpgAiDuelState.CardSlot m : oppMons) {
+            if (m != null && m.isFaceUp() && m.isAttackPos()) {
+                int atk = Math.max(0, m.atk > 0 ? m.atk : state.getCardBaseAtk(m.code));
+                oppAtkCount++;
+                oppTotalAtkPosAtk += atk;
+                if (m.code != RpgAiCardKnowledge.SANGAN
+                        && m.code != RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) {
+                    oppNonFieldGySearcherCount++;
+                }
+                if (m.sequence != state.lastAttackerSeq && atk > oppOtherMaxAtk) {
+                    oppOtherMaxAtk = atk;
+                }
+            }
+        }
+
+        RpgAiDuelState.CardSlot att = (state.lastAttackerLocalCtrl == 1
+                && state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7)
+                ? state.mzone[1][state.lastAttackerSeq] : null;
+        RpgAiDuelState.CardSlot def = (state.lastDefenderLocalCtrl == 0
+                && state.lastDefenderSeq >= 0 && state.lastDefenderSeq < 7)
+                ? state.mzone[0][state.lastDefenderSeq] : null;
+
+        if (att == null) {
+            return oppAtkCount > 0 || !oppMons.isEmpty();
+        }
+        int attAtk = Math.max(0, att.atk > 0 ? att.atk : state.getCardBaseAtk(att.code));
+        boolean attIsFieldGySearcher = att.code == RpgAiCardKnowledge.SANGAN
+                || att.code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST;
+
+        boolean defWinsCleanly = false;
+        boolean defBlocksCleanly = false;
+        int defAtk = 0;
+        int defVal = 0;
+        if (def != null) {
+            defAtk = Math.max(0, def.atk > 0 ? def.atk : state.getCardBaseAtk(def.code));
+            defVal = Math.max(0, def.def > 0 ? def.def : state.getCardBaseDef(def.code));
+            if (def.isFaceUp() && def.isAttackPos()) {
+                defWinsCleanly = defAtk > attAtk && att.code != RpgAiCardKnowledge.DD_WARRIOR;
+            } else if (def.isDefensePos()) {
+                defBlocksCleanly = defVal >= attAtk && att.code != RpgAiCardKnowledge.DD_WARRIOR;
+            }
+        }
+
+        // 1) Multi-monster Mirror Force board wipe (2+ opponent face-up Attack Position monsters):
+        //    Only skip if ALL their Attack monsters are Sangan/Witch AND we already win/block this battle.
+        if (oppAtkCount >= 2) {
+            if (oppNonFieldGySearcherCount == 0 && (defWinsCleanly || defBlocksCleanly)
+                    && oppTotalAtkPosAtk < state.lp[0]) {
+                return false;
+            }
+            if (oppAtkCount >= 3
+                    || oppTotalAtkPosAtk >= state.lp[0]
+                    || oppOtherMaxAtk >= state.eraTypicalLowerAtk
+                    || oppOtherMaxAtk >= 1200
+                    || (!defWinsCleanly && !defBlocksCleanly)) {
+                return true;
+            }
+        }
+
+        // 2) Single Attack Position monster: evaluate the actual combat outcome
+        if (def != null) {
+            if (att.code == RpgAiCardKnowledge.DD_WARRIOR
+                    && (defAtk >= state.eraHighThreatAtk || defVal >= 1800)) {
+                return true;
+            }
+            if (def.isFaceUp() && def.isAttackPos()) {
+                if (defWinsCleanly) {
+                    return false; // Our monster already destroys the attacker AND deals battle damage!
+                }
+                if (defAtk == attAtk) {
+                    return defAtk >= 1200 || !attIsFieldGySearcher;
+                }
+                int battleDmg = Math.max(0, attAtk - defAtk);
+                if (battleDmg >= state.lp[0]) {
+                    return true;
+                }
+                if (attIsFieldGySearcher && RpgAiCardKnowledge.isSearcherMonster(def.code)
+                        && state.lp[0] - battleDmg >= 2500) {
+                    return false;
+                }
+                return true;
+            }
+
+            // Defender is in Defense Position (face-up or face-down)
+            if (defBlocksCleanly) {
+                return false; // Our Defense wall already blocks for 0 damage and deals recoil!
+            }
+            if (attIsFieldGySearcher && defVal <= 800 && state.lp[0] >= 2500) {
+                return false; // Don't waste Mirror Force on a lone Sangan/Witch poking weak Flip/searcher bait
+            }
+            if (def.isFaceDown()) {
+                if (attAtk <= 1200) {
+                    return false;
+                }
+                if ((def.code == RpgAiCardKnowledge.MAN_EATER_BUG
+                        || def.code == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                        || def.code == RpgAiCardKnowledge.HANE_HANE
+                        || def.code == RpgAiCardKnowledge.WALL_OF_ILLUSION)
+                        && oppAtkCount <= 1 && attAtk < state.eraBossAtk && state.lp[0] >= 3000) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // 3) Direct attack (empty Monster Zone)
+        if (attAtk >= state.lp[0] || state.lp[0] - attAtk <= 2000) {
+            return true;
+        }
+        if (attIsFieldGySearcher && state.lp[0] - attAtk >= 2500) {
+            return false; // Don't waste Mirror Force on a lone Sangan/Witch direct poke at healthy LP
+        }
+        if (attAtk < 1000 && state.lp[0] - attAtk >= 2500) {
+            return false;
+        }
+        return attAtk >= state.eraTypicalLowerAtk || attAtk >= 1200 || state.lp[0] <= 4000;
+    }
+
+    /**
+     * Evaluates whether activating Magic Cylinder earns real value (immediate lethal burn, or stopping
+     * a real threatening attack without wasting it on a suicide attack our monster already beats cleanly).
+     */
+    private boolean shouldActivateMagicCylinder() {
+        RpgAiDuelState.CardSlot att = (state.lastAttackerLocalCtrl == 1
+                && state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7)
+                ? state.mzone[1][state.lastAttackerSeq] : null;
+        if (att == null) {
+            return true;
+        }
+        int attAtk = Math.max(0, att.atk > 0 ? att.atk : state.getCardBaseAtk(att.code));
+        if (attAtk <= 0) {
+            return false;
+        }
+        if (attAtk >= state.lp[1]) {
+            return true; // Immediate lethal burn!
+        }
+        RpgAiDuelState.CardSlot def = (state.lastDefenderLocalCtrl == 0
+                && state.lastDefenderSeq >= 0 && state.lastDefenderSeq < 7)
+                ? state.mzone[0][state.lastDefenderSeq] : null;
+        if (def != null) {
+            if (def.isFaceUp() && def.isAttackPos()) {
+                int defAtk = Math.max(0, def.atk > 0 ? def.atk : state.getCardBaseAtk(def.code));
+                if (defAtk > attAtk && att.code != RpgAiCardKnowledge.DD_WARRIOR) {
+                    return false; // We already destroy the attacker AND inflict battle damage!
+                }
+            } else if (def.isDefensePos()) {
+                int defVal = Math.max(0, def.def > 0 ? def.def : state.getCardBaseDef(def.code));
+                if (defVal >= attAtk && att.code != RpgAiCardKnowledge.DD_WARRIOR) {
+                    return false;
+                }
+            }
+        }
+        return attAtk >= state.lp[0] || attAtk >= 1200 || (attAtk >= 800 && state.lp[0] <= 2500);
+    }
+
+    /**
+     * Evaluates whether activating Widespread Ruin earns real value. Since it destroys the opponent's
+     * highest-ATK Attack Position monster (not necessarily the current attacker), sniping a high-ATK
+     * boss sitting in Attack Position is valuable even if a weaker monster declared the attack.
+     */
+    private boolean shouldActivateWidespreadRuin() {
+        RpgAiDuelState.CardSlot att = (state.lastAttackerLocalCtrl == 1
+                && state.lastAttackerSeq >= 0 && state.lastAttackerSeq < 7)
+                ? state.mzone[1][state.lastAttackerSeq] : null;
+        if (att != null) {
+            int attAtk = Math.max(0, att.atk > 0 ? att.atk : state.getCardBaseAtk(att.code));
+            int otherMaxAtk = 0;
+            for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+                if (m != null && m.isFaceUp() && m.isAttackPos() && m.sequence != state.lastAttackerSeq) {
+                    int atk = Math.max(0, m.atk > 0 ? m.atk : state.getCardBaseAtk(m.code));
+                    if (atk > otherMaxAtk) otherMaxAtk = atk;
+                }
+            }
+            if (otherMaxAtk > attAtk && otherMaxAtk >= state.eraTypicalLowerAtk) {
+                return true;
+            }
+        }
+        return shouldActivateMirrorForce();
+    }
+
+    /**
      * Evaluates whether an incoming opponent attack warrants spending Waboku or defensive Kunai with Chain.
      * Avoids wasting battle traps when our attacked monster ALREADY wins/walls the combat cleanly
      * or when a face-down reactive Flip/Bounce monster (Man-Eater Bug, Penguin Soldier, Hane-Hane,
@@ -4395,7 +4636,7 @@ public class RpgAiStrategy {
 
         if (def.isFaceUp() && def.isAttackPos()) {
             int defAtk = Math.max(0, def.atk > 0 ? def.atk : state.getCardBaseAtk(def.code));
-            if (defAtk > attAtk) {
+            if (defAtk > attAtk && att.code != RpgAiCardKnowledge.DD_WARRIOR) {
                 return false; // We already win this combat cleanly!
             }
             return true;

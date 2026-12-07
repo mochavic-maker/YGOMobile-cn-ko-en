@@ -198,6 +198,7 @@ public final class RpgAiCardKnowledge {
     public static final int MORPHING_JAR_2 = 79106360;         // 混沌壶 (CA)
     public static final int NEEDLE_WORM = 81843628;            // 针虫
     public static final int WALL_OF_ILLUSION = 13945283;       // 幻影壁
+    public static final int DD_WARRIOR = 37043180;             // 异次元战士 (Booster 7)
     public static final int LORD_OF_D = 17985575;              // 龙之支配者 (EX)
     public static final int CANNON_SOLDIER = 11384280;         // 加农炮兵
     public static final int CATAPULT_TURTLE = 95727991;        // 弹射龟

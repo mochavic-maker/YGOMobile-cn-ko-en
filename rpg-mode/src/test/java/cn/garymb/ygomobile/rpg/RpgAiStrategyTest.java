@@ -2913,6 +2913,91 @@ public class RpgAiStrategyTest {
                 1, spResp[1] & 0xFF);
     }
 
+    @Test
+    public void mirrorForceAndBattleTrapsRespectCombatOutcomeAndAvoidDuplicateSet() {
+        final int SUMMONED_SKULL = 70781052;
+        final int NEO_THE_MAGIC_SWORDSMAN = 50930991;
+
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "2000-03-23");
+        state.turnPlayer = 1; // Opponent's turn
+        state.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        state.lp[0] = 8000;
+        state.lp[1] = 8000;
+        RpgAiStrategy strat = new RpgAiStrategy(state, null, "GOOD_STUFF");
+
+        // 1) Exact duel-log regression (T9): Opponent's lone Witch (1100 ATK) suicides into AI's Summoned Skull (2500 ATK)
+        placeMonster(state, 0, 2, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        state.lastAttackerLocalCtrl = 1;
+        state.lastAttackerSeq = 2;
+        state.lastDefenderLocalCtrl = 0;
+        state.lastDefenderSeq = 2;
+
+        assertEquals("Mirror Force MUST NOT fire when lone 1100 Witch suicides into 2500 Summoned Skull",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+        assertEquals("Magic Cylinder MUST NOT fire when lone 1100 Witch suicides into 2500 Summoned Skull",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MAGIC_CYLINDER)));
+        assertEquals("Widespread Ruin MUST NOT fire when lone 1100 Witch suicides into 2500 Summoned Skull",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.WIDESPREAD_RUIN)));
+        assertEquals("Negate Attack MUST NOT fire when lone 1100 Witch suicides into 2500 Summoned Skull",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.NEGATE_ATTACK)));
+
+        // 2) Multi-monster Mirror Force board wipe: opponent ALSO has Summoned Skull (2500 ATK) in Attack Position
+        placeMonster(state, 1, 3, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        assertEquals("Mirror Force SHOULD fire when wiping Witch + 2500 Summoned Skull together",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+        assertEquals("Widespread Ruin SHOULD fire to snipe the 2500 Summoned Skull in Attack Position",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.WIDESPREAD_RUIN)));
+
+        // 3) D.D. Warrior (1200 ATK) suicide-banish attack into our 2500 Summoned Skull -> Mirror Force MUST save boss!
+        state.mzone[1][3] = null;
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.DD_WARRIOR, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        assertEquals("Mirror Force SHOULD stop D.D. Warrior from banishing our 2500 Summoned Skull",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+
+        // 4) Mutual crash (2500 vs 2500) -> Mirror Force MUST fire to win +1 board!
+        placeMonster(state, 1, 2, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        assertEquals("Mirror Force SHOULD fire on mutual 2500 vs 2500 crash",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+
+        // 5) Direct attack: lone Witch (1100 ATK) poking at 8000 LP -> hold Mirror Force; lethal or 1700 Neo -> fire!
+        state.mzone[0][2] = null;
+        state.lastDefenderLocalCtrl = 0;
+        state.lastDefenderSeq = -1;
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        assertEquals("Mirror Force should NOT burn itself on a lone Witch direct poke at 8000 LP",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+        state.lp[0] = 1000;
+        assertEquals("Mirror Force MUST stop lethal Witch direct attack at 1000 LP",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+        state.lp[0] = 8000;
+        placeMonster(state, 1, 2, NEO_THE_MAGIC_SWORDSMAN, RpgAiDuelState.POS_FACEUP_ATTACK, 1700, 1000);
+        assertEquals("Mirror Force SHOULD stop a real 1700 ATK direct attacker",
+                0, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MIRROR_FORCE)));
+
+        // 6) Exact duel-log regression (T2): when 1 Mirror Force is already set on field, do NOT set a 2nd Mirror Force!
+        RpgAiDuelState setState = new RpgAiDuelState(catalog, tributeRule, "2000-03-23");
+        setState.turnPlayer = 0;
+        setState.phase = RpgAiDuelState.PHASE_MAIN1;
+        setState.lp[0] = 8000;
+        setState.lp[1] = 8000;
+        placeSetBackrow(setState, 0, 2, RpgAiCardKnowledge.MIRROR_FORCE);
+        addHandCard(setState, RpgAiCardKnowledge.MIRROR_FORCE);
+        RpgAiStrategy setStrat = new RpgAiStrategy(setState, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt pDup = new RpgAiStrategy.IdleCmdPrompt();
+        pDup.ssetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MIRROR_FORCE, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        pDup.canBattle = false;
+        pDup.canEnd = true;
+        assertEquals("Must NOT set a 2nd Mirror Force onto S/T zone while 1st Mirror Force is already set",
+                7, setStrat.chooseIdleCmd(pDup));
+
+        // Different trap (e.g. Solemn Judgment) alongside existing Mirror Force IS still set!
+        addHandCard(setState, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        pDup.ssetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SOLEMN_JUDGMENT, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        assertEquals("Different trap (Solemn Judgment) SHOULD still be set alongside Mirror Force",
+                (1 << 16) + 4, setStrat.chooseIdleCmd(pDup));
+    }
+
 
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
