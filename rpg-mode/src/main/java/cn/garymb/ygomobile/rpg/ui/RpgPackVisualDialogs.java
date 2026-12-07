@@ -1071,15 +1071,9 @@ public final class RpgPackVisualDialogs {
             String statsText;
             if (card.isMonster()) {
                 String typeTag = (card.typesCn != null && !card.typesCn.isEmpty()) ? (card.typesCn + " · ") : "";
-                statsText = String.format(Locale.US, "%sLv.%d %s/%s · ATK %d / DEF %d",
-                        typeTag, card.level,
-                        card.attribute != null ? card.attribute : "",
-                        card.race != null ? card.race : "",
-                        card.atk, card.def);
+                statsText = typeTag + card.formatMonsterStatsCn();
             } else {
-                statsText = (card.typesCn != null && !card.typesCn.isEmpty())
-                        ? card.typesCn
-                        : (card.cardType != null ? card.cardType : "魔法/陷阱");
+                statsText = card.getDisplayTypeCn();
             }
             tvDetailStats.setText(statsText);
 
@@ -1452,13 +1446,8 @@ public final class RpgPackVisualDialogs {
         layout.addView(tvName);
 
         String stats = card.isMonster()
-                ? String.format(Locale.US, "Lv.%d %s/%s  ATK %d / DEF %d  ·  已有 ×%d",
-                card.level,
-                card.attribute != null ? card.attribute : "",
-                card.race != null ? card.race : "",
-                card.atk, card.def, owned)
-                : ((card.typesCn != null && !card.typesCn.isEmpty() ? card.typesCn
-                : (card.cardType != null ? card.cardType : "魔法/陷阱")) + "  ·  已有 ×" + owned);
+                ? (card.formatMonsterStatsCn() + "  ·  已有 ×" + owned)
+                : (card.getDisplayTypeCn() + "  ·  已有 ×" + owned);
         TextView tvStats = new TextView(activity);
         tvStats.setText(stats + (errataBadge.isEmpty() ? "" : "\n⟪" + errataBadge + "⟫"));
         tvStats.setTextColor(Color.parseColor("#94A3B8"));

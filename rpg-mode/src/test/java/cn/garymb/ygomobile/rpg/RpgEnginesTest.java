@@ -2206,4 +2206,48 @@ public class RpgEnginesTest {
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.clearCustomSnapshots();
         }
     }
+
+    @Test
+    public void allCatalogCardsFormatChineseAttributeRaceAndStats() {
+        // Exact card from user screenshot: 暗晦之城 (62121)
+        RpgCard castle = catalog.findCardOrCanon(62121);
+        assertNotNull("Expected Castle of Dark Illusions (62121) in catalog", castle);
+        assertEquals("暗", castle.getAttributeCn());
+        assertEquals("恶魔族", castle.getRaceCn());
+        assertEquals("4星 暗/恶魔族  攻 920 / 守 1930", castle.formatMonsterStatsCn());
+
+        // Verify 100% of monster cards across all packs, events, and canon catalog map cleanly to Chinese!
+        List<RpgCard> allCards = new ArrayList<>();
+        for (OcgPack p : catalog.packs) {
+            if (p.cards != null) allCards.addAll(p.cards);
+        }
+        for (OcgEvent ev : catalog.events) {
+            if (ev.rewardCards != null) allCards.addAll(ev.rewardCards);
+        }
+        if (catalog.canonCardCatalog != null) {
+            allCards.addAll(catalog.canonCardCatalog);
+        }
+        int monsterChecked = 0;
+        for (RpgCard c : allCards) {
+            if (c.isMonster()) {
+                monsterChecked++;
+                String attrCn = c.getAttributeCn();
+                String raceCn = c.getRaceCn();
+                String statsCn = c.formatMonsterStatsCn();
+                assertFalse("Attribute must be localized to Chinese for " + c.id + ": " + attrCn,
+                        attrCn.matches(".*[A-Za-z].*"));
+                assertFalse("Race must be localized to Chinese for " + c.id + ": " + raceCn,
+                        raceCn.matches(".*[A-Za-z].*"));
+                assertFalse("Monster stats must not contain English ATK/DEF/Lv for " + c.id + ": " + statsCn,
+                        statsCn.matches(".*[A-Za-z].*"));
+                assertTrue("Stats must contain 攻 and 守: " + statsCn,
+                        statsCn.contains("攻 ") && statsCn.contains("守 "));
+            } else {
+                String typeCn = c.getDisplayTypeCn();
+                assertFalse("Spell/Trap display type must be Chinese for " + c.id + ": " + typeCn,
+                        typeCn.matches(".*[A-Za-z].*"));
+            }
+        }
+        assertTrue("Expected hundreds of monsters checked", monsterChecked > 500);
+    }
 }

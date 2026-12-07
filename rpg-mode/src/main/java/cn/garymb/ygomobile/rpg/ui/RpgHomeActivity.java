@@ -1637,9 +1637,8 @@ public class RpgHomeActivity extends AppCompatActivity {
             infoCol.addView(tvTitle);
 
             String stats = card.isMonster()
-                    ? String.format(Locale.US, "Lv.%d %s/%s ATK %d / DEF %d (%s)",
-                    card.level, card.attribute, card.race, card.atk, card.def, card.setCode)
-                    : card.cardType + " (" + card.setCode + ")";
+                    ? (card.formatMonsterStatsCn() + " (" + card.setCode + ")")
+                    : (card.getDisplayTypeCn() + " (" + card.setCode + ")");
             infoCol.addView(makeSubtleText(stats));
 
             String effectiveDesc = CardErrataEngine.getEffectiveDescCn(catalog, card, profile.currentTimelineDate);
