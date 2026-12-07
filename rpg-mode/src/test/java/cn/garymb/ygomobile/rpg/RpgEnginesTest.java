@@ -708,6 +708,54 @@ public class RpgEnginesTest {
     }
 
     @Test
+    public void allErrataRevisionsHaveCompleteStandaloneChineseDescriptions() {
+        assertNotNull(catalog.errataRecords);
+        assertTrue("Expected at least 100 errata records", catalog.errataRecords.size() >= 100);
+        for (OcgCardErrata rec : catalog.errataRecords) {
+            assertNotNull("revisions null for " + rec.cardId, rec.revisions);
+            assertFalse("revisions empty for " + rec.cardId, rec.revisions.isEmpty());
+            for (OcgCardErrata.Revision rev : rec.revisions) {
+                String tag = rec.cardId + " " + rec.nameCn + " v" + rev.versionIndex;
+                assertNotNull("descCn null for " + tag, rev.descCn);
+                assertTrue("descCn too short for " + tag + ": " + rev.descCn, rev.descCn.length() >= 15);
+                assertFalse("descCn must not be diff stub (参考现行版) for " + tag,
+                        rev.descCn.contains("参考现行版"));
+                assertFalse("descCn must not contain placeholder label (勘误前初版) for " + tag,
+                        rev.descCn.contains("勘误前初版"));
+                assertFalse("descCn must not contain raw label (勘误后】) for " + tag,
+                        rev.descCn.contains("勘误后】"));
+                assertFalse("descCn must not contain CR for " + tag, rev.descCn.contains("\r"));
+                if (rev.effectiveDate != null && !rev.effectiveDate.isEmpty()) {
+                    String expectedPrefix = "【" + rev.effectiveDate.replace("-", ".");
+                    assertTrue("descCn date prefix mismatch for " + tag + ": " + rev.descCn,
+                            rev.descCn.startsWith(expectedPrefix));
+                }
+            }
+        }
+
+        // Spot-check 2000-04-20 MR cards reported by user (Ameba, Electric Snake, Darkness Approaches)
+        RpgCard ameba = catalog.findCard(95174353);
+        RpgCard electricSnake = catalog.findCard(11324436);
+        RpgCard darknessApproaches = catalog.findCard(80168720);
+        assertNotNull(ameba);
+        assertNotNull(electricSnake);
+        assertNotNull(darknessApproaches);
+
+        String amebaDesc = CardErrataEngine.getEffectiveDescCn(catalog, ameba, "2000-04-20");
+        assertTrue(amebaDesc.contains("控制权转移给对方") && amebaDesc.contains("2000"));
+        assertFalse(amebaDesc.contains("参考现行版"));
+
+        String snakeDesc = CardErrataEngine.getEffectiveDescCn(catalog, electricSnake, "2000-04-20");
+        assertTrue(snakeDesc.contains("从手卡送去墓地") && snakeDesc.contains("抽2张卡"));
+        assertFalse(snakeDesc.contains("参考现行版"));
+
+        String darkDesc = CardErrataEngine.getEffectiveDescCn(catalog, darknessApproaches, "2000-04-20");
+        assertTrue(darkDesc.startsWith("【2000.04.20 初版】"));
+        assertTrue(darkDesc.contains("丢弃2张手卡") && darkDesc.contains("保持原本表示形式变成里侧表示"));
+        assertFalse(darkDesc.contains("参考现行版"));
+    }
+
+    @Test
     public void tournamentEngineSupportsRandomBracketsAndChampionSettlement() {
         TournamentEngine.setAutoDuelExecutorForTest(
                 (cat, nameA, mainA, extraA, styleA, nameB, mainB, extraB, styleB, rule, date, aFirst, rec, rng) -> {
