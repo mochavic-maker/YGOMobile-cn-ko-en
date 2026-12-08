@@ -6,6 +6,10 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -28,6 +32,7 @@ import cn.garymb.ygomobile.rpg.model.OcgRuleSet;
 import cn.garymb.ygomobile.rpg.model.RpgCard;
 import cn.garymb.ygomobile.rpg.model.RpgCatalog;
 import cn.garymb.ygomobile.rpg.model.RpgProfile;
+import cn.garymb.ygomobile.rpg.util.RpgDiagLog;
 
 /**
  * Rich visual modal displaying everything that happened at a selected OCG timeline date
@@ -171,22 +176,38 @@ public final class RpgTimelineDigestDialog {
         if (!digest.banlistChanges.isEmpty()) {
             content.addView(makeSectionTitle(activity, "🚫 禁限卡表变更（" + digest.banlistChanges.size() + "）", "#F87171"));
             for (OcgBanlist bl : digest.banlistChanges) {
+                OcgBanlist prevBl = TimelineEngine.getPreviousBanlist(catalog, bl);
+                List<Integer> newlyUnlimited = TimelineEngine.getNewlyUnlimitedCardIds(prevBl, bl);
+                RpgDiagLog.log("BANLIST_DIFF", "render " + bl.effectiveDate
+                        + " vs " + (prevBl != null ? prevBl.effectiveDate : "NONE")
+                        + " F=" + (bl.forbidden != null ? bl.forbidden.size() : 0)
+                        + " L=" + (bl.limited != null ? bl.limited.size() : 0)
+                        + " S=" + (bl.semiLimited != null ? bl.semiLimited.size() : 0)
+                        + " freed=" + newlyUnlimited.size());
                 LinearLayout card = makeSectionCard(activity, "#DC2626");
                 card.addView(makeItemTitle(activity, bl.name + "（" + bl.effectiveDate + " 生效）", "#FCA5A5"));
                 if (bl.description != null && !bl.description.isEmpty()) {
                     card.addView(makeBodyText(activity, bl.description, "#CBD5E1"));
                 }
                 if (bl.forbidden != null && !bl.forbidden.isEmpty()) {
-                    card.addView(makeBodyText(activity,
-                            "• 禁止卡（0张）：" + resolveCardNames(catalog, bl.forbidden), "#F87171"));
+                    card.addView(makeBanlistBodyText(activity,
+                            "• 禁止卡（0张）：" + TimelineEngine.formatBanlistCardsWithDelta(catalog, prevBl, bl, bl.forbidden),
+                            "#F87171", true));
                 }
                 if (bl.limited != null && !bl.limited.isEmpty()) {
-                    card.addView(makeBodyText(activity,
-                            "• 限制卡（1张）：" + resolveCardNames(catalog, bl.limited), "#FBBF24"));
+                    card.addView(makeBanlistBodyText(activity,
+                            "• 限制卡（1张）：" + TimelineEngine.formatBanlistCardsWithDelta(catalog, prevBl, bl, bl.limited),
+                            "#FBBF24", false));
                 }
                 if (bl.semiLimited != null && !bl.semiLimited.isEmpty()) {
-                    card.addView(makeBodyText(activity,
-                            "• 准限制卡（2张）：" + resolveCardNames(catalog, bl.semiLimited), "#38BDF8"));
+                    card.addView(makeBanlistBodyText(activity,
+                            "• 准限制卡（2张）：" + TimelineEngine.formatBanlistCardsWithDelta(catalog, prevBl, bl, bl.semiLimited),
+                            "#38BDF8", false));
+                }
+                if (!newlyUnlimited.isEmpty()) {
+                    card.addView(makeBanlistBodyText(activity,
+                            "• 解除限制（3张）：" + TimelineEngine.formatBanlistCardsWithDelta(catalog, prevBl, bl, newlyUnlimited),
+                            "#34D399", false));
                 }
                 content.addView(card);
             }
@@ -438,6 +459,45 @@ public final class RpgTimelineDigestDialog {
         tv.setTextColor(Color.parseColor(colorHex));
         tv.setTextSize(12f);
         tv.setPadding(0, dp(activity, 2), 0, 0);
+        return tv;
+    }
+
+    private static TextView makeBanlistBodyText(Activity activity, String text, String baseColorHex, boolean isRedBase) {
+        TextView tv = new TextView(activity);
+        tv.setTextColor(Color.parseColor(baseColorHex));
+        tv.setTextSize(12f);
+        tv.setPadding(0, dp(activity, 2), 0, 0);
+        SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+        int upColor = Color.parseColor(isRedBase ? "#FEF08A" : "#FB7185");
+        int downColor = Color.parseColor("#34D399");
+        int i = 0;
+        while (i < text.length()) {
+            if (text.charAt(i) == '(') {
+                int close = text.indexOf(')', i + 1);
+                if (close > i + 1) {
+                    char first = text.charAt(i + 1);
+                    if (first == '↑' || first == '↓') {
+                        boolean allSame = true;
+                        for (int k = i + 2; k < close; k++) {
+                            if (text.charAt(k) != first) {
+                                allSame = false;
+                                break;
+                            }
+                        }
+                        if (allSame) {
+                            ssb.setSpan(new ForegroundColorSpan(first == '↑' ? upColor : downColor),
+                                    i, close + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            ssb.setSpan(new StyleSpan(Typeface.BOLD),
+                                    i, close + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            i++;
+        }
+        tv.setText(ssb);
         return tv;
     }
 

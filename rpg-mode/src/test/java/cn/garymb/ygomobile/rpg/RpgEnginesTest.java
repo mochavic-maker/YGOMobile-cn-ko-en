@@ -2301,4 +2301,93 @@ public class RpgEnginesTest {
         }
         assertTrue("Expected hundreds of monsters checked", monsterChecked > 500);
     }
+
+    @Test
+    public void banlistChangeArrowsAndUnlimitedDiffTest() {
+        // 1) Synthetic matrix covering all 16 transitions across Forbidden(0)/Limited(1)/Semi(2)/Unlimited(3)
+        OcgBanlist prev = new OcgBanlist();
+        prev.effectiveDate = "2000-01-01";
+        prev.forbidden = java.util.Arrays.asList(100, 101, 102, 103);
+        prev.limited = java.util.Arrays.asList(200, 201, 202, 203);
+        prev.semiLimited = java.util.Arrays.asList(300, 301, 302, 303);
+
+        OcgBanlist curr = new OcgBanlist();
+        curr.effectiveDate = "2000-06-01";
+        curr.forbidden = java.util.Arrays.asList(100, 200, 300, 400); // 0->0, 1->0, 2->0, 3->0
+        curr.limited = java.util.Arrays.asList(101, 201, 301, 401);   // 0->1, 1->1, 2->1, 3->1
+        curr.semiLimited = java.util.Arrays.asList(102, 202, 302, 402); // 0->2, 1->2, 2->2, 3->2
+        // 103 (0->3), 203 (1->3), 303 (2->3), 403 (3->3) are unlimited in curr
+
+        assertEquals("", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 100));
+        assertEquals("(↑)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 200));
+        assertEquals("(↑↑)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 300));
+        assertEquals("(↑↑↑)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 400));
+
+        assertEquals("(↓)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 101));
+        assertEquals("", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 201));
+        assertEquals("(↑)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 301));
+        assertEquals("(↑↑)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 401));
+
+        assertEquals("(↓↓)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 102));
+        assertEquals("(↓)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 202));
+        assertEquals("", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 302));
+        assertEquals("(↑)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 402));
+
+        assertEquals("(↓↓↓)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 103));
+        assertEquals("(↓↓)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 203));
+        assertEquals("(↓)", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 303));
+        assertEquals("", TimelineEngine.formatBanlistChangeSuffix(prev, curr, 403));
+
+        List<Integer> freed = TimelineEngine.getNewlyUnlimitedCardIds(prev, curr);
+        assertEquals(java.util.Arrays.asList(103, 203, 303), freed);
+
+        // 2) Real catalog check: 2000-05-15 (exact screen from user screenshot)
+        OcgBanlist bl20000515 = TimelineEngine.getActiveBanlist(catalog, "2000-05-15");
+        assertEquals("2000-05-15", bl20000515.effectiveDate);
+        OcgBanlist prev20000515 = TimelineEngine.getPreviousBanlist(catalog, bl20000515);
+        assertNotNull(prev20000515);
+        assertEquals("2000-04-01", prev20000515.effectiveDate);
+
+        String limitedLine0515 = TimelineEngine.formatBanlistCardsWithDelta(
+                catalog, prev20000515, bl20000515, bl20000515.limited);
+        assertTrue("Harpie's Feather Duster moved 2->1 so must show (↑): " + limitedLine0515,
+                limitedLine0515.contains("鹰身女妖的羽毛扫(↑)"));
+        assertTrue("Dark Hole unchanged at 1 so must NOT have parens: " + limitedLine0515,
+                limitedLine0515.contains("黑洞、") && !limitedLine0515.contains("黑洞("));
+        String semiLine0515 = TimelineEngine.formatBanlistCardsWithDelta(
+                catalog, prev20000515, bl20000515, bl20000515.semiLimited);
+        assertEquals("强夺(↑)、死者苏生、天使的施舍", semiLine0515);
+        assertTrue(TimelineEngine.getNewlyUnlimitedCardIds(prev20000515, bl20000515).isEmpty());
+
+        // 3) Real catalog check: 2000-04-01 (Trap Hole loosened from Limited 1 -> Unlimited 3 = (↓↓))
+        OcgBanlist bl20000401 = TimelineEngine.getActiveBanlist(catalog, "2000-04-01");
+        OcgBanlist prev20000401 = TimelineEngine.getPreviousBanlist(catalog, bl20000401);
+        assertNotNull(prev20000401);
+        assertEquals("1999-08-26", prev20000401.effectiveDate);
+        List<Integer> freed0401 = TimelineEngine.getNewlyUnlimitedCardIds(prev20000401, bl20000401);
+        assertEquals("Trap Hole was freed from Limited(1) to Unlimited(3)",
+                "落穴(↓↓)",
+                TimelineEngine.formatBanlistCardsWithDelta(catalog, prev20000401, bl20000401, freed0401));
+        String limitedLine0401 = TimelineEngine.formatBanlistCardsWithDelta(
+                catalog, prev20000401, bl20000401, bl20000401.limited);
+        assertTrue("Pot of Greed jumped 3->1 so must show (↑↑): " + limitedLine0401,
+                limitedLine0401.contains("强欲之壶(↑↑)"));
+        assertTrue("Dark Hole remained at 1 so must NOT show parens: " + limitedLine0401,
+                !limitedLine0401.contains("黑洞("));
+
+        // 4) Real catalog check: 2000-11-01 (Snatch Steal & Monster Reborn 2->1 (↑), Jinzo 3->1 (↑↑), Imperial Order 3->2 (↑))
+        OcgBanlist bl20001101 = TimelineEngine.getActiveBanlist(catalog, "2000-11-01");
+        OcgBanlist prev20001101 = TimelineEngine.getPreviousBanlist(catalog, bl20001101);
+        assertNotNull(prev20001101);
+        assertEquals("2000-08-15", prev20001101.effectiveDate);
+        String limitedLine1101 = TimelineEngine.formatBanlistCardsWithDelta(
+                catalog, prev20001101, bl20001101, bl20001101.limited);
+        assertTrue(limitedLine1101.contains("强夺(↑)"));
+        assertTrue(limitedLine1101.contains("死者苏生(↑)"));
+        assertTrue(limitedLine1101.contains("人造人-念力震慑者(↑↑)"));
+        String semiLine1101 = TimelineEngine.formatBanlistCardsWithDelta(
+                catalog, prev20001101, bl20001101, bl20001101.semiLimited);
+        assertTrue(semiLine1101.contains("王宫的敕命(↑)"));
+        assertTrue(!semiLine1101.contains("天使的施舍("));
+    }
 }

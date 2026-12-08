@@ -185,6 +185,111 @@ public final class TimelineEngine {
         return fallback;
     }
 
+    /**
+     * Returns the immediately preceding historical OCG banlist strictly before {@code current.effectiveDate},
+     * or {@code null} if {@code current} is the earliest banlist (meaning every card previously allowed 3 copies).
+     */
+    public static OcgBanlist getPreviousBanlist(RpgCatalog catalog, OcgBanlist current) {
+        if (catalog == null || catalog.banlists == null || current == null
+                || current.effectiveDate == null || current.effectiveDate.isEmpty()) {
+            return null;
+        }
+        OcgBanlist prev = null;
+        for (OcgBanlist candidate : catalog.banlists) {
+            if (candidate == null || candidate.effectiveDate == null || candidate.effectiveDate.isEmpty()) {
+                continue;
+            }
+            if (candidate.effectiveDate.compareTo(current.effectiveDate) < 0) {
+                if (prev == null || candidate.effectiveDate.compareTo(prev.effectiveDate) > 0) {
+                    prev = candidate;
+                }
+            }
+        }
+        return prev;
+    }
+
+    /**
+     * Returns bare directional arrows representing the tier shift of {@code cardId} from {@code previous}
+     * to {@code current}: each {@code ↑} means 1 tier stricter (3->2->1->0), each {@code ↓} means 1 tier
+     * looser (0->1->2->3), and empty string means unchanged.
+     */
+    public static String formatBanlistChangeArrows(OcgBanlist previous, OcgBanlist current, int cardId) {
+        int prevMax = previous != null ? previous.getMaxCopies(cardId) : 3;
+        int currMax = current != null ? current.getMaxCopies(cardId) : 3;
+        int delta = prevMax - currMax; // >0 = stricter (↑), <0 = looser (↓)
+        if (delta == 0) {
+            return "";
+        }
+        char arrow = delta > 0 ? '↑' : '↓';
+        int steps = Math.abs(delta);
+        StringBuilder sb = new StringBuilder(steps);
+        for (int i = 0; i < steps; i++) {
+            sb.append(arrow);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Returns parenthesized change suffix such as {@code "(↑)"} or {@code "(↓↓)"} when {@code cardId}'s
+     * banlist tier changed between {@code previous} and {@code current}, or {@code ""} if unchanged.
+     */
+    public static String formatBanlistChangeSuffix(OcgBanlist previous, OcgBanlist current, int cardId) {
+        String arrows = formatBanlistChangeArrows(previous, current, cardId);
+        return arrows.isEmpty() ? "" : ("(" + arrows + ")");
+    }
+
+    /**
+     * Returns card IDs that were Forbidden/Limited/Semi-Limited in {@code previous} and became
+     * Unlimited (3 copies) in {@code current}, preserving category order (Forbidden -> Limited -> Semi-Limited).
+     */
+    public static List<Integer> getNewlyUnlimitedCardIds(OcgBanlist previous, OcgBanlist current) {
+        List<Integer> freed = new ArrayList<>();
+        if (previous == null) {
+            return freed;
+        }
+        Set<Integer> seen = new LinkedHashSet<>();
+        collectFreedIds(previous.forbidden, current, seen, freed);
+        collectFreedIds(previous.limited, current, seen, freed);
+        collectFreedIds(previous.semiLimited, current, seen, freed);
+        return freed;
+    }
+
+    private static void collectFreedIds(List<Integer> prevTier,
+                                        OcgBanlist current,
+                                        Set<Integer> seen,
+                                        List<Integer> out) {
+        if (prevTier == null) return;
+        for (Integer id : prevTier) {
+            if (id == null || !seen.add(id)) continue;
+            int currMax = current != null ? current.getMaxCopies(id) : 3;
+            if (currMax >= 3) {
+                out.add(id);
+            }
+        }
+    }
+
+    /**
+     * Formats a banlist tier's card names joined by {@code "、"}, appending {@code "(↑)"} / {@code "(↓↓)"}
+     * only for cards whose limit changed relative to {@code previous}.
+     */
+    public static String formatBanlistCardsWithDelta(RpgCatalog catalog,
+                                                     OcgBanlist previous,
+                                                     OcgBanlist current,
+                                                     List<Integer> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Integer id : ids) {
+            if (id == null) continue;
+            if (sb.length() > 0) sb.append("、");
+            RpgCard c = catalog != null ? catalog.findCard(id) : null;
+            String name = c != null ? c.getDisplayName() : String.valueOf(id);
+            sb.append(name).append(formatBanlistChangeSuffix(previous, current, id));
+        }
+        return sb.toString();
+    }
+
     /** Returns all unique card passcodes released on or before currentDate (packs + promo events). */
     public static Set<Integer> getReleasedCardIds(RpgCatalog catalog, String currentDate) {
         Set<Integer> ids = new LinkedHashSet<>();
@@ -580,6 +685,11 @@ public final class TimelineEngine {
                     digest.banlistChanges.add(b);
                 }
             }
+            Collections.sort(digest.banlistChanges, (a, b) -> {
+                String da = a.effectiveDate != null ? a.effectiveDate : "";
+                String db = b.effectiveDate != null ? b.effectiveDate : "";
+                return da.compareTo(db);
+            });
         }
         for (cn.garymb.ygomobile.rpg.model.OcgCardErrata err : catalog.getErrataRecords()) {
             if (!err.in1999Catalog || err.revisions == null) continue;

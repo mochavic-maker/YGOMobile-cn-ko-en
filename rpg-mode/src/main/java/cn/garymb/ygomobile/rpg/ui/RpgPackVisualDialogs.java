@@ -1027,6 +1027,10 @@ public final class RpgPackVisualDialogs {
             }
         };
 
+        final OcgBanlist prevBanlist = (banlistMode && activeBanlist != null)
+                ? TimelineEngine.getPreviousBanlist(catalog, activeBanlist)
+                : null;
+
         final java.util.function.Consumer<RpgCard> selectCard = card -> {
             if (card == null) {
                 clearDetailEmpty.run();
@@ -1057,6 +1061,9 @@ public final class RpgPackVisualDialogs {
             int rarityColor = parseRarityColor(rarity);
             int owned = profile.getOwnedCount(card.id);
             String limitBadge = activeBanlist != null ? activeBanlist.getLimitBadge(card.id) : "";
+            String banChangeSuffix = (banlistMode && activeBanlist != null && !limitBadge.isEmpty())
+                    ? TimelineEngine.formatBanlistChangeSuffix(prevBanlist, activeBanlist, card.id)
+                    : "";
             String errataBadge = CardErrataEngine.getVersionBadge(catalog, card.id, profile.currentTimelineDate);
             String effectiveDesc = CardErrataEngine.getEffectiveDescCn(catalog, card, profile.currentTimelineDate);
 
@@ -1065,7 +1072,7 @@ public final class RpgPackVisualDialogs {
             ivDetailArt.setOnClickListener(v -> showCardDetailDialog(activity, catalog, profile, card));
 
             tvDetailName.setText("[" + rarity.code + "] " + card.getDisplayName()
-                    + (limitBadge.isEmpty() ? "" : " 【" + limitBadge + "】"));
+                    + (limitBadge.isEmpty() ? "" : " 【" + limitBadge + banChangeSuffix + "】"));
             tvDetailName.setTextColor(rarityColor);
 
             String statsText;
@@ -1202,7 +1209,8 @@ public final class RpgPackVisualDialogs {
 
             final TextView tvTopLeft;
             if (banlistMode) {
-                String badgeText = maxCopies == 0 ? "禁止" : (maxCopies == 1 ? "限制" : "准限");
+                String arrows = TimelineEngine.formatBanlistChangeArrows(prevBanlist, activeBanlist, card.id);
+                String badgeText = (maxCopies == 0 ? "禁止" : (maxCopies == 1 ? "限制" : "准限")) + arrows;
                 int badgeBg = maxCopies == 0 ? Color.parseColor("#DC2626")
                         : (maxCopies == 1 ? Color.parseColor("#EA580C") : Color.parseColor("#CA8A04"));
                 int badgeFg = maxCopies == 2 ? Color.parseColor("#0F172A") : Color.WHITE;
