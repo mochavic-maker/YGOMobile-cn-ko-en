@@ -3221,7 +3221,130 @@ public class RpgAiStrategyTest {
                 0, stratBeater.chooseIdleCmd(pBeater));
     }
 
+    @Test
+    public void battleRetaliationRoutingProtectsBossFromDdWarriorAndWallOfIllusion() {
+        final int RED_EYES = 74677422;       // 真红眼黑龙 (Lv7, 2400/2000)
+        final int BEHEADED_BEAUTY = 16899564; // 斩首的美女 (Lv4, 1600/800)
+        final int GEMINI_ELF = 69140098;     // 双生精灵 (Lv4, 1900/900)
+        final int DD_WARRIOR = RpgAiCardKnowledge.DD_WARRIOR; // 异次元的战士 (Lv4, 1200/1000)
+        final int WALL_OF_ILLUSION = RpgAiCardKnowledge.WALL_OF_ILLUSION; // 幻影壁 (Lv4, 1000/1850)
 
+        // 1) Exact user replay T6: AI has Red-Eyes (2400, M3=seq 2) + 斩首的美女 (1600, M4=seq 3),
+        //    opponent has face-up DEF D.D. Warrior (1200/1000, M2=seq 1) + face-down Magician of Faith (M3=seq 2).
+        //    AI MUST send 斩首的美女 (index 1) into D.D. Warrior (item 0), NOT Red-Eyes (index 0)!
+        RpgAiDuelState state = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        state.myProtocolPlayer = 0;
+        state.turnPlayer = 0;
+        state.turnCount = 6;
+        state.lp[0] = 4800;
+        state.lp[1] = 5600;
+        state.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(state, 0, 2, RED_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 2400, 2000);
+        placeMonster(state, 0, 3, BEHEADED_BEAUTY, RpgAiDuelState.POS_FACEUP_ATTACK, 1600, 800);
+        placeMonster(state, 1, 1, DD_WARRIOR, RpgAiDuelState.POS_FACEUP_DEFENSE, 1200, 1000);
+        placeMonster(state, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+
+        RpgAiStrategy strat = new RpgAiStrategy(state, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt bp = new RpgAiStrategy.BattleCmdPrompt();
+        // Red-Eyes is listed FIRST (index 0) just like in T6!
+        bp.attackable.add(new RpgAiStrategy.CmdEntry(RED_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        bp.attackable.add(new RpgAiStrategy.CmdEntry(BEHEADED_BEAUTY, 0, 0, RpgAiDuelState.LOC_MZONE, 3, 0, 0, 1));
+        bp.canMain2 = true;
+        bp.canEnd = true;
+
+        int battleCmd = strat.chooseBattleCmd(bp);
+        assertEquals("Attack #1 must declare attack (opcode 1)", 1, battleCmd & 0xFFFF);
+        assertEquals("Attack #1 MUST use 斩首的美女 (index 1), NOT Red-Eyes (index 0), to clear D.D. Warrior!",
+                1, battleCmd >>> 16);
+
+        // Verify attack target selection for 斩首的美女 selects D.D. Warrior (item index 0, seq 1)
+        ByteBuffer targetBuf = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        targetBuf.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        targetBuf.putInt(DD_WARRIOR).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 1).put((byte) 0);
+        targetBuf.putInt(0).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        targetBuf.flip();
+        byte[] targetResp = strat.chooseSelectCard(targetBuf);
+        assertEquals("斩首的美女 MUST target D.D. Warrior (index 0) to trade cleanly!", 0, targetResp[1] & 0xFF);
+
+        // After 斩首的美女 & D.D. Warrior banish each other, Red-Eyes cleanly attacks face-down Magician of Faith!
+        state.mzone[0][3] = null;
+        state.mzone[1][1] = null;
+        RpgAiStrategy.BattleCmdPrompt bp2 = new RpgAiStrategy.BattleCmdPrompt();
+        bp2.attackable.add(new RpgAiStrategy.CmdEntry(RED_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        bp2.canMain2 = true;
+        bp2.canEnd = true;
+        int battleCmd2 = strat.chooseBattleCmd(bp2);
+        assertEquals("Attack #2: Red-Eyes cleanly attacks remaining face-down monster", (0 << 16) + 1, battleCmd2);
+
+        // 2) Lone high-ATK boss (Red-Eyes 2400) vs lone face-up DEF D.D. Warrior (1000 DEF):
+        //    MUST hold back (do NOT suicide 2400 boss for 0 damage)!
+        RpgAiDuelState loneState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        loneState.myProtocolPlayer = 0;
+        loneState.turnPlayer = 0;
+        loneState.turnCount = 6;
+        loneState.lp[0] = 5000;
+        loneState.lp[1] = 5000;
+        loneState.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(loneState, 0, 2, RED_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 2400, 2000);
+        placeMonster(loneState, 1, 1, DD_WARRIOR, RpgAiDuelState.POS_FACEUP_DEFENSE, 1200, 1000);
+        RpgAiStrategy loneStrat = new RpgAiStrategy(loneState, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt loneBp = new RpgAiStrategy.BattleCmdPrompt();
+        loneBp.attackable.add(new RpgAiStrategy.CmdEntry(RED_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        loneBp.canMain2 = true;
+        loneBp.canEnd = true;
+        int loneCmd = loneStrat.chooseBattleCmd(loneBp);
+        assertTrue("Lone Red-Eyes MUST NOT suicide into 0-damage DEF D.D. Warrior (should enter M2=2 or End=3)",
+                loneCmd == 2 || loneCmd == 3);
+
+        // 3) Lone Red-Eyes vs face-up ATK D.D. Warrior (1200) when opponent LP <= 1200 (IMMEDIATE LETHAL!) -> MUST attack!
+        loneState.lp[1] = 1200;
+        placeMonster(loneState, 1, 1, DD_WARRIOR, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        assertEquals("Immediate lethal over ATK D.D. Warrior MUST still attack!",
+                1, loneStrat.chooseBattleCmd(loneBp));
+
+        // 4) Stolen monster + Red-Eyes vs DEF D.D. Warrior -> MUST send stolen monster into D.D. Warrior!
+        RpgAiDuelState stolenState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        stolenState.myProtocolPlayer = 0;
+        stolenState.turnPlayer = 0;
+        stolenState.turnCount = 6;
+        stolenState.lp[0] = 5000;
+        stolenState.lp[1] = 5000;
+        stolenState.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(stolenState, 0, 2, RED_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 2400, 2000);
+        placeMonster(stolenState, 0, 3, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        stolenState.mzone[0][3].owner = 1;
+        stolenState.mzone[0][3].temporaryControl = true;
+        placeMonster(stolenState, 1, 1, DD_WARRIOR, RpgAiDuelState.POS_FACEUP_DEFENSE, 1200, 1000);
+        RpgAiStrategy stolenStrat = new RpgAiStrategy(stolenState, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt stolenBp = new RpgAiStrategy.BattleCmdPrompt();
+        stolenBp.attackable.add(new RpgAiStrategy.CmdEntry(RED_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        stolenBp.attackable.add(new RpgAiStrategy.CmdEntry(GEMINI_ELF, 0, 0, RpgAiDuelState.LOC_MZONE, 3, 0, 0, 1));
+        stolenBp.canMain2 = true;
+        stolenBp.canEnd = true;
+        assertEquals("Stolen Gemini Elf (index 1) MUST trade into D.D. Warrior before Red-Eyes!",
+                (1 << 16) + 1, stolenStrat.chooseBattleCmd(stolenBp));
+
+        // 5) Red-Eyes (Lv7 2400) + Gemini Elf (Lv4 1900) vs face-up DEF Wall of Illusion (1850 DEF):
+        //    MUST send Lv4 Gemini Elf (index 1) so 2-tribute Red-Eyes is NOT bounced back to hand!
+        RpgAiDuelState wallState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        wallState.myProtocolPlayer = 0;
+        wallState.turnPlayer = 0;
+        wallState.turnCount = 6;
+        wallState.lp[0] = 6000;
+        wallState.lp[1] = 6000;
+        wallState.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(wallState, 0, 2, RED_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 2400, 2000);
+        placeMonster(wallState, 0, 3, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(wallState, 1, 1, WALL_OF_ILLUSION, RpgAiDuelState.POS_FACEUP_DEFENSE, 1000, 1850);
+        RpgAiStrategy wallStrat = new RpgAiStrategy(wallState, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt wallBp = new RpgAiStrategy.BattleCmdPrompt();
+        wallBp.attackable.add(new RpgAiStrategy.CmdEntry(RED_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        wallBp.attackable.add(new RpgAiStrategy.CmdEntry(GEMINI_ELF, 0, 0, RpgAiDuelState.LOC_MZONE, 3, 0, 0, 1));
+        wallBp.canMain2 = true;
+        wallBp.canEnd = true;
+        assertEquals("Lv4 Gemini Elf (index 1) MUST clear Wall of Illusion instead of bouncing Lv7 Red-Eyes!",
+                (1 << 16) + 1, wallStrat.chooseBattleCmd(wallBp));
+    }
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;

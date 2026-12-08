@@ -163,6 +163,7 @@ public class RpgAiStrategy {
     private int lastDecisionTurn = -1;
     private int idleActionsThisTurn = 0;
     private int pendingAttackerSeq = -1;
+    private int pendingAttackTargetSeq = -1;
     private int pendingActivatingCode = 0;
     private int deferredTributeToMain2Turn = -1;
 
@@ -389,6 +390,7 @@ public class RpgAiStrategy {
             idleActionsThisTurn = 0;
         }
         pendingAttackerSeq = -1;
+        pendingAttackTargetSeq = -1;
         pendingActivatingCode = 0;
         state.lastCardHintCode = 0;
 
@@ -3257,28 +3259,38 @@ public class RpgAiStrategy {
                 }
                 if (smallest != null) {
                     pendingAttackerSeq = smallest.sequence;
+                    pendingAttackTargetSeq = -1;
                     return (smallest.index << 16) + 1;
                 }
             } else {
-                // Find best profitable attack among attackable monsters
+                // Find best profitable (attacker, target) pairing among attackable monsters.
+                // Evaluates battle-retaliation targets (D.D. Warrior banish, Wall of Illusion bounce)
+                // across ALL attackable monsters so cheaper beaters clear retaliation threats while
+                // high-ATK bosses stay alive to clear clean targets or attack directly!
                 CmdEntry bestAttacker = null;
+                int bestTargetSeq = -1;
                 int bestPriority = Integer.MIN_VALUE;
+                int[] targetSeqOut = new int[] { -1 };
                 for (CmdEntry a : p.attackable) {
                     int myAtk = getFieldMonsterAtk(0, a.sequence, a.code);
-                    int prio = evaluateBestAttackForMonster(a, myAtk, oppMons);
+                    targetSeqOut[0] = -1;
+                    int prio = evaluateBestAttackForMonster(a, myAtk, oppMons, p.attackable, targetSeqOut);
                     if (prio > bestPriority) {
                         bestPriority = prio;
                         bestAttacker = a;
+                        bestTargetSeq = targetSeqOut[0];
                     }
                 }
                 if (bestAttacker != null && bestPriority > 0) {
                     pendingAttackerSeq = bestAttacker.sequence;
+                    pendingAttackTargetSeq = bestTargetSeq;
                     return (bestAttacker.index << 16) + 1;
                 }
             }
         }
 
         pendingAttackerSeq = -1;
+        pendingAttackTargetSeq = -1;
         // Go to Main Phase 2 if we have traps to set, stolen monster to Cannon, or weak monsters to flip to DEF
         if (p.canMain2 && shouldEnterMain2()) {
             return 2;
@@ -3312,7 +3324,127 @@ public class RpgAiStrategy {
         return openBoard && (pantherAtk >= state.lp[1] || maxPantherAttacks * pantherAtk >= state.lp[1]);
     }
 
+    private static boolean isBattleBanishRetaliation(int code) {
+        return code == RpgAiCardKnowledge.DD_WARRIOR;
+    }
+
+    private static boolean isBattleBounceRetaliation(int code) {
+        return code == RpgAiCardKnowledge.WALL_OF_ILLUSION;
+    }
+
+    /**
+     * Estimates how painful it is to lose (banish/bounce) our attacking monster in battle retaliation.
+     * Temporarily stolen monsters cost 0 (banishing opponent's own monster is a net gain!);
+     * Tribute / Fusion / Ritual / equipped bosses have significantly higher loss value than Lv4 beaters.
+     */
+    private int computeAttackerLossValue(int seq, int code, int myAtk) {
+        if (isStolenSlot(seq)) return 0;
+        RpgAiDuelState.CardSlot slot = (seq >= 0 && seq < 7) ? state.mzone[0][seq] : null;
+        int actualCode = (code != 0) ? code : (slot != null ? slot.code : 0);
+        int level = Math.max(slot != null ? slot.level : 0, state.getCardLevel(actualCode));
+        int baseAtk = state.getCardBaseAtk(actualCode);
+        int val = Math.max(0, myAtk);
+        if (level >= 7 || (slot != null && (slot.type & 0xC0) != 0)) {
+            val += 600;
+        } else if (level >= 5) {
+            val += 350;
+        }
+        if (baseAtk > 0 && myAtk > baseAtk) {
+            val += 300;
+        }
+        return val;
+    }
+
+    private boolean isAttackerLegallyAbleToAttack(CmdEntry a, int atk, List<RpgAiDuelState.CardSlot> oppMons,
+                                                  RpgAiDuelState.CardSlot target) {
+        if (a.code == RpgAiCardKnowledge.PANTHER_WARRIOR
+                && !canPantherWarriorAttackProfitably(a.sequence, atk, false)) {
+            return false;
+        }
+        boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        if (messengerActive && atk >= 1500) {
+            return false;
+        }
+        if (RpgAiCardKnowledge.isToonMonster(a.code)) {
+            for (RpgAiDuelState.CardSlot opp : oppMons) {
+                if (opp.isFaceUp() && RpgAiCardKnowledge.isToonMonster(opp.code) && opp != target) {
+                    if (!(target.isFaceUp() && RpgAiCardKnowledge.isToonMonster(target.code))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean hasCheaperEligibleAttackerForBanish(List<CmdEntry> allAttackable, int mySeq, int myLossVal,
+                                                        RpgAiDuelState.CardSlot opp,
+                                                        List<RpgAiDuelState.CardSlot> oppMons) {
+        if (allAttackable == null || allAttackable.size() <= 1) return false;
+        for (CmdEntry other : allAttackable) {
+            if (other.sequence == mySeq) continue;
+            int otherAtk = getFieldMonsterAtk(0, other.sequence, other.code);
+            if (!isAttackerLegallyAbleToAttack(other, otherAtk, oppMons, opp)) continue;
+            int otherLoss = computeAttackerLossValue(other.sequence, other.code, otherAtk);
+            if (otherLoss >= myLossVal) continue;
+            if (opp.isAttackPos()) {
+                int recoil = Math.max(0, opp.atk - otherAtk);
+                if (recoil == 0 || (recoil <= 600 && recoil < state.lp[0] - 1500)) {
+                    return true;
+                }
+            } else {
+                int recoil = Math.max(0, opp.def - otherAtk);
+                if (recoil == 0 || (recoil <= 500 && recoil < state.lp[0] - 1500)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean hasCheaperEligibleAttackerForBounce(List<CmdEntry> allAttackable, int mySeq, int myLossVal,
+                                                        RpgAiDuelState.CardSlot opp,
+                                                        List<RpgAiDuelState.CardSlot> oppMons) {
+        if (allAttackable == null || allAttackable.size() <= 1) return false;
+        for (CmdEntry other : allAttackable) {
+            if (other.sequence == mySeq) continue;
+            int otherAtk = getFieldMonsterAtk(0, other.sequence, other.code);
+            if (!isAttackerLegallyAbleToAttack(other, otherAtk, oppMons, opp)) continue;
+            int otherLoss = computeAttackerLossValue(other.sequence, other.code, otherAtk);
+            if (otherLoss >= myLossVal) continue;
+            int needed = opp.isAttackPos() ? opp.atk : opp.def;
+            if (otherAtk > needed) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasStrongerFollowUpAttacker(List<CmdEntry> allAttackable, int mySeq, int myAtk,
+                                                List<RpgAiDuelState.CardSlot> oppMons) {
+        if (allAttackable == null || allAttackable.size() <= 1) return false;
+        boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        for (CmdEntry other : allAttackable) {
+            if (other.sequence == mySeq) continue;
+            int otherAtk = getFieldMonsterAtk(0, other.sequence, other.code);
+            if (messengerActive && otherAtk >= 1500) continue;
+            if (other.code == RpgAiCardKnowledge.PANTHER_WARRIOR
+                    && !canPantherWarriorAttackProfitably(other.sequence, otherAtk, false)) continue;
+            if (otherAtk >= Math.max(1800, myAtk + 300)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private int evaluateBestAttackForMonster(CmdEntry attacker, int myAtk, List<RpgAiDuelState.CardSlot> oppMons) {
+        return evaluateBestAttackForMonster(attacker, myAtk, oppMons, Collections.singletonList(attacker), null);
+    }
+
+    private int evaluateBestAttackForMonster(CmdEntry attacker, int myAtk, List<RpgAiDuelState.CardSlot> oppMons,
+                                             List<CmdEntry> allAttackable, int[] bestTargetSeqOut) {
         if (attacker.code == RpgAiCardKnowledge.PANTHER_WARRIOR
                 && !canPantherWarriorAttackProfitably(attacker.sequence, myAtk, false)) {
             return -1;
@@ -3338,48 +3470,123 @@ public class RpgAiStrategy {
                 legalTargets = oppToons;
             } else if (attacker.desc != 0) {
                 // Direct attack over opponent's non-Toon board!
+                if (bestTargetSeqOut != null) bestTargetSeqOut[0] = -1;
                 return 1900 + myAtk;
             }
         }
 
         int bestTargetScore = -1;
+        int bestTargetSeq = -1;
         boolean isSearcher = RpgAiCardKnowledge.isSearcherMonster(attacker.code);
         boolean isStolen = isStolenSlot(attacker.sequence);
+        int myLossVal = computeAttackerLossValue(attacker.sequence, attacker.code, myAtk);
+        boolean hasStrongerFollowUp = hasStrongerFollowUpAttacker(allAttackable, attacker.sequence, myAtk, oppMons);
 
         for (RpgAiDuelState.CardSlot opp : legalTargets) {
-            if (opp.isFaceUp() && opp.isAttackPos()) {
+            int score = -1;
+            if (opp.isFaceUp() && isBattleBanishRetaliation(opp.code)) {
+                // Mandatory battle-banish retaliation (e.g. D.D. Warrior):
+                // 1) Immediate lethal always wins.
+                if (opp.isAttackPos() && myAtk > opp.atk && (myAtk - opp.atk) >= state.lp[1]) {
+                    score = 10000 + (myAtk - opp.atk);
+                } else if (hasCheaperEligibleAttackerForBanish(allAttackable, attacker.sequence, myLossVal, opp, oppMons)) {
+                    // NEVER banish a boss like Red-Eyes (2400) when a cheaper beater like Headless Knight (1600)
+                    // or a stolen monster can clear D.D. Warrior instead!
+                    score = -1;
+                } else if (isStolen) {
+                    // Trading opponent's stolen monster for their D.D. Warrior is a massive +1!
+                    int recoil = opp.isAttackPos() ? Math.max(0, opp.atk - myAtk) : Math.max(0, opp.def - myAtk);
+                    if (recoil < state.lp[0] - 1500) {
+                        score = 2200 + (opp.isAttackPos() ? opp.atk : opp.def) - recoil;
+                    }
+                } else if (opp.isAttackPos()) {
+                    if (myAtk > opp.atk) {
+                        if (hasStrongerFollowUp) {
+                            // Cheaper beater clears D.D. Warrior so our bigger boss survives to crush the board!
+                            score = 1850 + (myAtk - opp.atk) / 2;
+                        } else if (myLossVal >= 2000) {
+                            // Lone boss vs ATK D.D. Warrior: prefer killing clean targets first
+                            score = 900 + (myAtk - opp.atk) / 2;
+                        } else {
+                            score = 1400 + (myAtk - opp.atk) / 2;
+                        }
+                    } else if (myAtk == opp.atk
+                            || (hasStrongerFollowUp && (opp.atk - myAtk) <= 600
+                            && (opp.atk - myAtk) < state.lp[0] - 1500)) {
+                        score = 1750 - (opp.atk - myAtk);
+                    }
+                } else {
+                    // Face-up DEF D.D. Warrior (1000 DEF):
+                    if (myAtk >= opp.def) {
+                        if (hasStrongerFollowUp) {
+                            // Cheaper beater clears DEF D.D. Warrior first, keeping our high-ATK boss alive!
+                            score = 1850 - Math.max(0, myAtk - opp.def) / 8;
+                        } else if (myLossVal >= 2000) {
+                            // Lone high-value boss (e.g. Red-Eyes 2400) vs 0-damage DEF D.D. Warrior:
+                            // hold back and force opponent to switch to ATK & take 1200+ LP or let us draw removal!
+                            score = -1;
+                        } else {
+                            // Lone normal Lv4 beater: acceptable 1-for-1 trade if no clean target exists
+                            score = 850;
+                        }
+                    } else if (hasStrongerFollowUp && (opp.def - myAtk) <= 500
+                            && (opp.def - myAtk) < state.lp[0] - 1500) {
+                        score = 1600 - (opp.def - myAtk);
+                    }
+                }
+            } else if (opp.isFaceUp() && opp.isAttackPos()) {
                 if (myAtk > opp.atk) {
                     // Prefer using the smallest attacker that beats this target, saving big beaters for direct hits;
                     // prioritize temporarily stolen attackers (+80) so they are always utilized before returning at EP!
-                    int score = 2000 + opp.atk - (myAtk - opp.atk) / 4 + (isStolen ? 80 : 0);
-                    if (opp.atk <= 1000 && opp.code == RpgAiCardKnowledge.WALL_OF_ILLUSION) score -= 400;
-                    bestTargetScore = Math.max(bestTargetScore, score);
+                    score = 2000 + opp.atk - (myAtk - opp.atk) / 4 + (isStolen ? 80 : 0);
+                    if (isBattleBounceRetaliation(opp.code)) {
+                        if (hasCheaperEligibleAttackerForBounce(allAttackable, attacker.sequence, myLossVal, opp, oppMons)
+                                && myLossVal >= 2200) {
+                            score = -1;
+                        } else {
+                            score -= (myLossVal >= 2200 ? 900 : 400);
+                        }
+                    }
                 } else if (myAtk == opp.atk) {
                     // Crash trade if stolen, searcher, or we have more monsters
                     if (isStolen || isSearcher || state.getMonsters(0).size() > oppMons.size()) {
-                        bestTargetScore = Math.max(bestTargetScore, 800 + opp.atk / 2);
+                        score = 800 + opp.atk / 2;
                     }
                 } else {
-                    // Suicide ONLY for Exodia/Virus Sangan/Witch search if LP is safe, or stolen monster crash
+                    // Suicide ONLY for stolen monster crash if LP is safe
                     if (isStolen && (opp.atk - myAtk) < state.lp[0] - 1500) {
-                        bestTargetScore = Math.max(bestTargetScore, 300);
+                        score = 300;
                     }
                 }
             } else if (opp.isFaceUp() && opp.isDefensePos()) {
                 if (myAtk > opp.def) {
-                    int score = 1500 + opp.def / 2 + (isStolen ? 80 : 0);
-                    if (opp.code == RpgAiCardKnowledge.WALL_OF_ILLUSION) score -= 500;
-                    bestTargetScore = Math.max(bestTargetScore, score);
+                    // Prefer the smallest attacker that cleanly beats DEF, saving bigger bosses for face-down/direct hits!
+                    score = 1500 + opp.def / 2 - (myAtk - opp.def) / 4 + (isStolen ? 80 : 0);
+                    if (isBattleBounceRetaliation(opp.code)) {
+                        if (hasCheaperEligibleAttackerForBounce(allAttackable, attacker.sequence, myLossVal, opp, oppMons)
+                                && myLossVal >= 2200) {
+                            score = -1;
+                        } else {
+                            score -= (myLossVal >= 2200 ? 850 : 500);
+                        }
+                    }
                 }
             } else {
                 // Face-down defense monster: poke if our ATK beats the era's typical Set DEF.
                 // Prefer using temporarily stolen monsters first to absorb Flip/recoil risk and save our beaters!
                 int threshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
                 if (myAtk >= threshold || isStolen) {
-                    int score = 900 + Math.min(myAtk, 2500) / 4 + (isStolen ? 450 : 0);
-                    bestTargetScore = Math.max(bestTargetScore, score);
+                    score = 900 + Math.min(myAtk, 2500) / 4 + (isStolen ? 450 : 0);
                 }
             }
+
+            if (score > bestTargetScore) {
+                bestTargetScore = score;
+                bestTargetSeq = opp.sequence;
+            }
+        }
+        if (bestTargetSeqOut != null) {
+            bestTargetSeqOut[0] = bestTargetSeq;
         }
         return bestTargetScore;
     }
@@ -5216,6 +5423,7 @@ public class RpgAiStrategy {
         // sys 30 (ocgcore processor.cpp Battle Replay: "Do you want to re-select an attack target?")
         // Cancel the replay if our attacking monster can no longer profitably attack any opponent monster!
         if ((desc == 30 || desc == 211) && state.isBattlePhase()) {
+            pendingAttackTargetSeq = -1;
             List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
             if (!oppMons.isEmpty() && pendingAttackerSeq >= 0 && pendingAttackerSeq < 7) {
                 RpgAiDuelState.CardSlot att = state.mzone[0][pendingAttackerSeq];
@@ -5474,20 +5682,56 @@ public class RpgAiStrategy {
     private int scoreAttackTarget(SelectCardItem item, int attackerAtk) {
         RpgAiDuelState.CardSlot slot = state.getCard(item.localCtrl, item.location, item.sequence);
         if (slot == null) return 0;
+        RpgAiDuelState.CardSlot attackerSlot = (pendingAttackerSeq >= 0 && pendingAttackerSeq < 7)
+                ? state.mzone[0][pendingAttackerSeq] : null;
+        int attackerCode = attackerSlot != null ? attackerSlot.code : 0;
+        boolean attackerStolen = pendingAttackerSeq >= 0 && isStolenSlot(pendingAttackerSeq);
+        int attackerLossVal = pendingAttackerSeq >= 0
+                ? computeAttackerLossValue(pendingAttackerSeq, attackerCode, attackerAtk)
+                : attackerAtk;
+        int plannedBonus = (pendingAttackTargetSeq >= 0 && item.sequence == pendingAttackTargetSeq) ? 12000 : 0;
+
+        if (slot.isFaceUp() && isBattleBanishRetaliation(slot.code)) {
+            if (slot.isAttackPos() && attackerAtk > slot.atk && (attackerAtk - slot.atk) >= state.lp[1]) {
+                return 30000 + (attackerAtk - slot.atk); // Immediate lethal
+            }
+            if (attackerStolen) {
+                return 11000 + (slot.isAttackPos() ? slot.atk : slot.def) + plannedBonus;
+            }
+            // If chooseBattleCmd explicitly assigned this cheaper attacker to clear D.D. Warrior, honor it!
+            if (plannedBonus > 0) {
+                return plannedBonus + (slot.isAttackPos() ? slot.atk : slot.def);
+            }
+            // Otherwise (e.g. Battle Replay or boss attacker): strongly avoid ramming a high-ATK boss into D.D. Warrior
+            if (attackerLossVal >= 2000) {
+                return -2000 - attackerLossVal + (slot.isAttackPos() ? (attackerAtk - slot.atk) : 0);
+            }
+            return (slot.isAttackPos() && attackerAtk >= slot.atk) ? (3500 + slot.atk) : 2500;
+        }
+
         if (slot.isFaceUp() && slot.isAttackPos()) {
             if (attackerAtk > slot.atk) {
-                // Maximize damage / remove biggest killable threat
-                return 10000 + slot.atk;
+                int s = 10000 + slot.atk + plannedBonus;
+                if (isBattleBounceRetaliation(slot.code)) {
+                    s -= (attackerLossVal >= 2200 ? 7000 : 2500);
+                }
+                return s;
             }
-            if (attackerAtk == slot.atk) return 3000 + slot.atk;
+            if (attackerAtk == slot.atk) return 3000 + slot.atk + plannedBonus;
             return -5000 - (slot.atk - attackerAtk);
         }
         if (slot.isFaceUp() && slot.isDefensePos()) {
-            if (attackerAtk > slot.def) return 6000 + slot.def;
+            if (attackerAtk > slot.def) {
+                int s = 6000 + slot.def + plannedBonus;
+                if (isBattleBounceRetaliation(slot.code)) {
+                    s -= (attackerLossVal >= 2200 ? 7000 : 2500);
+                }
+                return s;
+            }
             return -4000 - (slot.def - attackerAtk);
         }
         // Face-down defense
-        return 4500;
+        return 4500 + plannedBonus;
     }
 
     private int scoreFriendlyBuffTarget(SelectCardItem item) {
