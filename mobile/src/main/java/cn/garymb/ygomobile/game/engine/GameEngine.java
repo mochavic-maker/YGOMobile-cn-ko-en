@@ -11,9 +11,11 @@ import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import cn.garymb.ygomobile.audio.SoundManager;
 import cn.garymb.ygomobile.engine.LuaScriptEngine;
+import cn.garymb.ygomobile.engine.OcgDuelEngine;
 import cn.garymb.ygomobile.network.DuelClient;
 import cn.garymb.ygomobile.network.DuelStocHandler;
 import cn.garymb.ygomobile.network.YGOProtocol;
@@ -50,6 +52,13 @@ public class GameEngine {
 
         void onChatReceived(int playerType, String message);
 
+        /**
+         * 引擎脚本日志（对齐 gframe Game::AddDebugMsg / errorlog）：ocgcore 在 process() 里上报的
+         * 脚本错误（Lua 报错、卡数据缺失等），已由 OcgDuelEngine 从 native 拉取并在主线程回调。
+         * 宿主要求：写 error.log（带时间戳）并以「[Script Error]」上屏。
+         */
+        default void onScriptLog(String message) {}
+
         void onSelectRequired(int selectType, ByteBuffer data);
 
         /** 应答确实发出（对齐 duelclient.cpp DuelClient::SendResponse L4503-4520 的按钮收起时点）：
@@ -62,6 +71,17 @@ public class GameEngine {
 
         /** Android 特有知会通道（连接/错误/撤回/操作反馈等非通讯文本）：文本显示功能已彻底移除，默认空实现，既有调用点不再产生任何展示 */
         default void onNoticeMessage(String msg) {}
+
+        /**
+         * 带收口回调的知会（用户新规格：「主机拒绝了连接」要等玩家点「确定」才继续重试）：
+         * {@code onDismissed} 在本窗收口时跑一次。
+         * <p>默认实现转普通知会后立即放行回调：接手方若不具备“窗→回调”的能力，不能把等回调的
+         * 一方（断线重连）永久挂在暂停态，宁可退回“当场就重试”的旧行为。
+         */
+        default void onNoticeMessage(String msg, Runnable onDismissed) {
+            onNoticeMessage(msg);
+            if (onDismissed != null) onDismissed.run();
+        }
 
         /** MSG_HINT 居中文本动画（duelclient.cpp L1463-1521）：sys1510/1511/1512，SpecEffectOverlay 串行队列展示 */
         default void onActionMessage(String text) {}
@@ -108,8 +128,14 @@ public class GameEngine {
         /** 效果无效居中动画（MSG_CHAIN_NEGATED/DISABLED，showcard=3）：code 为被无效连锁卡码 */
         void onNegatedAnimation(int code);
 
-        /** 回合计数居中动画（MSG_CARD_HINT CHINT_TURN，showcard=6，如光之护封剑）：code 为卡码，turnCount 为当前经过回合数(>=1) */
-        default void onTurnCounterAnimation(int code, int turnCount) {}
+        /**
+         * 回合计数居中动画（MSG_CARD_HINT 的 CHINT_TURN，duelclient.cpp L4116-4130 的 showcard=6）：
+         * 终焉倒计时/光之护封剑/波动加农炮一类脚本 {@code Card.SetTurnCounter(n)} 的展示。
+         *
+         * @param code  计数卡的当前卡码（大图用，与 C++ {@code showcardcode = pcard->code} 一致）
+         * @param count 剩余回合数（&gt;=1，对应 number.png 第 count-1 格，即数字 count）
+         */
+        default void onTurnCounterAnimation(int code, int count) {}
 
         /** 抛硬币居中动画（MSG_TOSS_COIN）：results 每项 1=正面 / 0=反面，caption 为结果日志文本 */
         default void onTossCoinAnimation(int[] results, String caption, String headsLabel, String tailsLabel) {}
@@ -143,6 +169,13 @@ public class GameEngine {
 
         /** 回放重排（上一步/从头重放）渲染冻结屏障：hold=true 同时冻结 GL 渲染（重算权威态期间保留当前帧不上屏）并抑制/清空 SpecEffectOverlay 居中特效；hold=false 落点后统一解除（驱动逆向补间与恢复正常特效接收）；默认空实现 */
         default void onReplayRenderHold(boolean hold) {}
+
+        /**
+         * 对局内链路状态（断线重连，用户规格）：side 为本地视角（0=我方含 tag 队友、1=对方），
+         * lost=true 表示该侧席位与主机的链路已中断、正在重连（服务端宽限期内）。
+         * 宿主据此在该侧头像上叠转圈动画 + 半透黑底；lost=false 即收回。
+         */
+        default void onLinkStateChanged(int side, boolean lost) {}
     }
 
     // 核心状态与基础设施（协作类经 engine. 引用访问：同包类用包级私有，network 包的 DuelStocHandler 需 public）
@@ -196,6 +229,21 @@ public class GameEngine {
     public boolean serverCapsUndo = false;
     /** 服务端支持 CTOS_ASK_RESEND（YGOProtocol.HOST_CAP_ASK_RESEND） */
     public boolean serverCapsAskResend = false;
+    /** 服务端支持 CTOS_RESUME_GAME（YGOProtocol.HOST_CAP_RESUME）：对局中掉线可接回原席位 */
+    public boolean serverCapsResume = false;
+    /** 服务端会在观战中途入座时主动补发局面快照（YGOProtocol.HOST_CAP_FIELD_SNAPSHOT）：
+     *  客户端据此不再多发一次 CTOS_REQUEST_FIELD，避免同一连接收到两批 reload/refresh */
+    public boolean serverCapsFieldSnapshot = false;
+    /** 本端与主机的链路已中断、正在重连中（用户规格：我方头像转圈 + 半透黑底） */
+    public volatile boolean selfLinkLost;
+    /** 对局中对方（含 tag 对手队）席位正在重连：下标为本地视角侧，0=我方、1=对方 */
+    public final boolean[] peerLinkLost = new boolean[2];
+    /**
+     * 本次断线反馈已由重连流程自身的知会（sys 1502 重连超时）送达：置位一次供界面在
+     * DISCONNECTED 返回流程里消耗，不再叠加同义的“与服务器连接已断开” toast。
+     * <p>重连途中被拒（sys 1403/1404/1405）不置本位：那一条知会不伴随收尾，界面不会走返回流程。
+     */
+    public volatile boolean linkLossNoticeShown;
     /** 服务端确认存在可回退锚点（STOC_UNDO_STATE） */
     public boolean undoAvailable = false;
     /** 撤回一次性闩锁：发出 CTOS_UNDO 置位，「上一次撤回的全量重同步已落地」（UndoClientCoordinator
@@ -317,10 +365,36 @@ public class GameEngine {
         this.replayPlayer = new ReplayPlayer(this);
         this.singleRunner = new SingleModeRunner(this);
         client.setListener(new DuelStocHandler(this));
+        // 引擎脚本日志（errorlog）：native 驱动线程拉到的日志经主线程转给 EngineListener.onScriptLog
+        OcgDuelEngine.setEngineLogListener(this::dispatchEngineLog);
+    }
+
+    /** 引擎脚本日志转发：native 驱动线程（服务端/残局/回放）→ 主线程 → EngineListener */
+    private void dispatchEngineLog(String message) {
+        mainHandler.post(() -> {
+            if (listener != null) listener.onScriptLog(message);
+        });
     }
 
     public void setListener(EngineListener listener) {
         this.listener = listener;
+    }
+
+    /**
+     * 决斗界面上下文（建引擎后由 YGOProActivity 注入）：提示栏需要取 Android 字符串资源
+     *（gframe 系统串 1390~1392 不带占位符，无法直接填入人名）。
+     * 必须用 Activity 而非 Application：{@code BaseActivity} 是按各 Activity 的 Resources
+     * 覆写游戏语言的，Application 上下文会退回系统语言。
+     */
+    private android.content.Context uiContext;
+
+    public void setUiContext(android.content.Context ctx) {
+        this.uiContext = ctx;
+    }
+
+    /** 界面上下文（未经 YGOProActivity 注入时可能为 null，调用方需自行退回无上下文写法） */
+    public android.content.Context uiContext() {
+        return uiContext;
     }
 
     public GameField getField() {
@@ -375,9 +449,25 @@ public class GameEngine {
     public int selectFieldCount;
 
     public void clearCommandFlags() {
+        clearCommandFlags(false);
+    }
+
+    /**
+     * 命令态清空（卡片 cmdFlag / 各可执行列表 / 阶段按钮）。
+     *
+     * @param keepActivatableHints 是否保留「此刻可发动效果段落」登记簿。置 true 的场景是
+     *  {@code MSG_SELECT_PLACE / MSG_SELECT_DISFIELD}：这两条询问属于**发动流程的中途询问**
+     *（ocgcore 非 AI 玩家无条件发 MSG_SELECT_PLACE，playerop.cpp L396-451；而从手卡发动魔法陷阱
+     *  必先进 {@code move_to_field} 选魔陷区，processor.cpp L4110-4137），玩家此时仍盯着这张卡的
+     *  详情，登记簿跟着清空会让可发动呼吸在点下「发动」的一刻凭空消失（用户反馈的
+     *  与神之假身的接触 6417578 不出呼吸即此——它从手卡发动，而盖放后发动的永续陷阱不走选区，
+     *  表现就不同）。登记簿本身仍由新一条 idle/battle/chain 询问、连锁清理、胜负/撤回与
+     *  发动卡自己的 MSG_CHAINING（{@link EffectActivatableHints#removeCode}）收口，保留不会残留发光。
+     */
+    public void clearCommandFlags(boolean keepActivatableHints) {
         activatableCards.clear();
         // 可发动效果段落登记与命令列表同生命周期：新询问到达前清空，防上一询问的发动项发光残留
-        EffectActivatableHints.clear();
+        if (!keepActivatableHints) EffectActivatableHints.clear();
         // EFFECT_YN 询问卡角呼吸绿点同样随询问/命令段清除（正常由询问窗 dismiss 自清，
         // 此处为撤回重同步/决斗结束等不经 dismiss 路径的兜底）
         field.effectYnAsking = null;
@@ -510,6 +600,82 @@ public class GameEngine {
         connection.launchWindBot(host, port, botCommands, deckFiles);
     }
 
+    /** STOC_JOIN_GAME 已到达（由 {@code DuelStocHandler} 调用）：作废「等待入房回执」看门狗。
+     * <p>对齐 gframe：C++ 在 {@code StartClient} 只对加入他人主机布 5s {@code connect_timeout_event}，
+     * 而 {@code ConnectTimeout} 以 {@code CONNECT_STATE_JOINED} 为准早退；本处把「已入房」记在
+     * 收到 JOIN_GAME 那一刻，连接成功但未入房同样能在限时内报回局域网界面。
+     */
+    public void notifyJoinAck() {
+        connection.notifyJoinAck();
+    }
+
+    /**
+     * 已连上但未收到 STOC_JOIN_GAME 时链路断开（实现见 ConnectionManager）：按 C++
+     * {@code ClientEvent(BEV_EVENT_EOF|ERROR)} 同一分支弹 sys 1402 类文案。
+     *
+     * @return true 表示本次断开发生在入房阶段（界面停在局域网/建主弹窗，不进等待界面）
+     */
+    public boolean onJoinLinkLost() {
+        return connection.onJoinLinkLost();
+    }
+
+    /** 取 gframe 既有系统串作知会文案（实现见 ConnectionManager）：供 network 包构造连接/入房失败文本 */
+    public String sysNotice(int sysId, String fallback) {
+        return connection.sysNotice(sysId, fallback);
+    }
+
+    /**
+     * 对局中本端与主机的链路中断（读线程报错/写失败，或求援用尽的应答无响应）：
+     * 尝试带原席位号接回原对局，实现见 {@code ConnectionManager#beginLinkResume}。
+     *
+     * @return true 表示已进入重连（调用方不得再按断线退界面）
+     */
+    public boolean beginLinkResume(String reason) {
+        return connection.beginLinkResume(reason);
+    }
+
+    /** STOC_RESUME_ACK：服务端已把本席位接回原对局（重同步批紧接在后） */
+    public void onResumeAck(int seat, int turn, int currentPlayer, int phase) {
+        connection.onServerResumeAck(seat, turn, currentPlayer, phase);
+    }
+
+    /** STOC_PEER_LINK_STATE：某席位掉线/重连成功/宽限耗尽 */
+    public void onPeerLinkState(int seat, int state) {
+        connection.onServerPeerLinkState(seat, state);
+    }
+
+    /**
+     * STOC_WAITING_PLAYER（本工程扩展）：服务端记下当前正在等应答的席位，并刷新已在显示的
+     * 等待提示（提示栏本来就要等下一条通讯才重画，不刷则新席位到了还挂着旧名字）。
+     */
+    public void onWaitingPlayer(int seat) {
+        hintManager.setWaitingSeat(seat);
+    }
+
+    /**
+     * 重连期间收到 {@code ERRMSG_JOINERROR}（服务端已不再保留本席位）：暂停每 2s 的自动重试，
+     * 弹一条知会，等玩家点「确定」后才再试一次（实现见 {@code ConnectionManager#onJoinRefused}）。
+     *
+     * @return true 表示该错误已被重连流程消费，调用方不再另弹错
+     */
+    public boolean onJoinRefused(int sysId, String fallback) {
+        return connection.onJoinRefused(sysId, fallback);
+    }
+
+    /** 作废进行中的重连尝试与各席链路标志（新连接建立/主动断开） */
+    public void resetLinkStates() {
+        connection.resetLinkStates();
+    }
+
+    /**
+     * 重连成功后把服务端侧的回合/当前玩家/阶段登记待回填：与撤回共用同一个
+     *「下一次 MSG_RELOAD_FIELD 落地时消费」入口（reload 不携这三项）；与撤回不同的是
+     * chainEvents 走 -1 分支，即局面并未往回走，发动账本/召唤誓约一律不回退。
+     */
+    public void applyResumeAckState(int turn, int currentPlayer, int phase) {
+        undoCoord.onLinkResumeAck(turn, currentPlayer, phase);
+    }
+
     // ==== 录像回放控制（实现见 ConnectionManager） ====
 
     public void loadReplay(String replayPath) {
@@ -582,6 +748,14 @@ public class GameEngine {
     public void onQuestionDispatched() { undoCoord.onQuestionDispatched(); }
 
     public boolean isResponseBlocked() { return undoCoord.isResponseBlocked(); }
+
+    /** 提示栏此刻是否在显「等待行动中…」（等价 gframe waitFrame>=0，真值在 DuelHintManager）：
+     *  为真说明服务端并不在等本端应答，命令菜单只能留「查看列表」（见 CmdMenuDialog） */
+    public boolean isWaitingForAction() { return hintManager.isWaitHintShowing(); }
+
+    /** 此刻是否处于撤回/重连重同步的补发窗口（reload 已落地、回退点新询问尚未挂回；实现见
+     *  UndoClientCoordinator，纯读不改任何屏障状态）：窗口内补下来的 refresh / 回合计数只落数据、不重播演出 */
+    public boolean isUndoResyncQuiet() { return undoCoord.isUndoResyncQuiet(); }
 
     public long captureQuestionToken() { return undoCoord.captureQuestionToken(); }
 
@@ -723,11 +897,66 @@ public class GameEngine {
     public void prepareNewDuel() { gate.prepareNewDuel(); }
 
     /**
+     * 会话作废：丢弃仍压在派发链上的待派发消息并复位动画闸门/持闸/定时屏障（实现见 MsgDispatchGate）。
+     * <p>与 {@link #prepareNewDuel} 的区别是本方法不排入清场动作：回放的建场自有 {@code MSG_START} 与
+     * UI 侧 {@code resetField()} 负责。录像回放退出/换片时必须走本入口，否则上一场已投喂但未派发的
+     * 消息会在下一场里继续落地，场面与居中特效双双串片（实现见 {@code ReplayPlayer.clearReplayFlags}）。
+     */
+    public void abandonPendingMsgs() { gate.abandonPendingMsgs(); }
+
+    /**
+     * 对局内堆叠自愈：场地被清（决斗中切卡组编辑、界面切换触达 hideGameUI 等）抹掉卡组与额外
+     * 堆叠后，按 {@code GameField} 在抹除前留存的张数重建一次。
+     * <p>为何必须与「谁清的场」解耦：开局堆叠只由那一条 {@code MSG_START}（观战席位不收
+     * {@code STOC_DECK_COUNT}）建立，消息流不会重发，清掉就再也建不回来，表现为双方卡组/额外
+     * 不显示或打开卡组编辑返回后消失。只在真正对局中回填：局间清场与新一局的
+     * {@code MSG_START} 各自会重建，抢先回填只会多一次无效建堆。回放由 ReplayPlayer 自建初始场。
+     */
+    public void restoreStartPilesIfPending() {
+        if (replayMode || !inDuel || field == null) return;
+        field.repairWipedPiles();
+    }
+
+    /**
      * 把一次性动作排到通讯队列尾部执行，使其与 {@code MSG_*} 同序（对齐 C++ ClientAnalyze 的单条串行链）。
      * 供会清空/重建场地的 {@code STOC_*}（STOC_DUEL_START / STOC_CHANGE_SIDE / STOC_WAITING_SIDE）使用，
      * 避免观战积压时清场插到「下一局 MSG_START 已建好的堆叠」之后；实现见 MsgDispatchGate。
      */
     public void postOnMsgQueue(Runnable action) { gate.postSerialized(action); }
+
+    // === 会话代次（主线程延时演出的作废闸门） ===
+
+    /**
+     * 决斗/回放会话代次：一次会话内不变，会话切换点（新一局硬复位 {@code prepareNewDuel}、
+     * 派发链作废 {@code abandonPendingMsgs}）递增。
+     * <p>为何需要：场地演出相当一部分是派发链上再往主线程 Handler 排的延时任务（逐张抽卡入手、
+     * 顶卡揭示、洗卡组抖动、额外洗切……），它们不在 {@code pendingMsgs} 里，闸门排空/队列丢弃都碰不到，
+     * 而 {@code PlayerField} 的各区域列表是跨会话复用的同一实例（{@code clear()} 只把元素置 null）——
+     * 旧会话排下的任务一旦逃逸到新会话，就会拿旧消息的卡码/张数去动新建的卡组与手卡（回放里即
+     *「上一个录像的卡片混进正在播的新录像」）。凡经 {@code postDelayedOnSession} 投递的任务在执行时
+     * 比对代次，不一致即静默丢弃；同会话内行为完全不变。
+     */
+    private final AtomicLong sessionEpoch = new AtomicLong();
+
+    /** 当前会话代次（诊断用） */
+    public long sessionEpoch() { return sessionEpoch.get(); }
+
+    /** 推进会话代次：作废旧会话一切已排到主线程的延时演出（实现见 MsgDispatchGate 的各硬复位入口） */
+    void advanceSessionEpoch() { sessionEpoch.incrementAndGet(); }
+
+    /**
+     * 排一次属于当前会话的主线程延时演出（见 {@code sessionEpoch}）：投递时捕获代次，
+     * 执行时代次已变（新一局开场 / 上一场回放被退出作废）即不跑任务体。
+     * <p>只用于会改写 {@code GameField} 局面/卡片动画的演出排程；纯 UI 显隐、超时兜底、
+     * 轮询器一类不得走本入口（它们不属于任何一场决斗）。
+     */
+    public void postDelayedOnSession(long delayMs, Runnable task) {
+        final long epoch = sessionEpoch.get();
+        mainHandler.postDelayed(() -> {
+            if (sessionEpoch.get() != epoch) return;
+            task.run();
+        }, delayMs);
+    }
 
     /** 确认卡片对话框显示时持有消息闸门（对齐 C++ MSG_CONFIRM_CARDS 显示面板后 actionSignal.Wait()）；实现见 MsgDispatchGate */
     public void holdMsgGateForDialog() { gate.holdMsgGateForDialog(); }
@@ -866,6 +1095,28 @@ public class GameEngine {
         viewpoint.applySpectatorViewNames();
     }
 
+    /**
+     * 观战中途接入且服务端已把当前局面补发到本端：补齐对局语境并切进决斗界面
+     *（实现在 DuelViewpointManager，不在观战席位或已在对局中时空转）。
+     *
+     * @return true 表示本次为首次进入，调用方需再按快照的换边位定档视角
+     */
+    public boolean enterSpectatorDuelFromSnapshot() {
+        return viewpoint.enterSpectatorDuelFromSnapshot();
+    }
+
+    /** 快照观战按服务端换边真值定档视角（仅首次进入后调，实现在 DuelViewpointManager）。 */
+    public void applySnapshotViewSwap(boolean swapped) {
+        viewpoint.applySnapshotViewSwap(swapped);
+    }
+
+    /** 请服务端补发当前局面（{@code CTOS_REQUEST_FIELD}，观战中途入房时用）：服务端未实现时本包被丢弃。 */
+    public void requestField() {
+        if (client != null) {
+            client.sendRequestField();
+        }
+    }
+
     /** 给定协议侧玩家索引（0/1）是否代表我方（2=平局返回 false）；单人模式下双方均为我方 */
     public boolean isSelfSide(int player) {
         if (soloMode) return player != 2;
@@ -884,6 +1135,8 @@ public class GameEngine {
     }
 
     public void release() {
+        // 注销引擎日志监听，避免 native 线程继续向已销毁的引擎派发
+        OcgDuelEngine.setEngineLogListener(null);
         replayPlayer.stop();
         singleRunner.stop();
         disconnect();

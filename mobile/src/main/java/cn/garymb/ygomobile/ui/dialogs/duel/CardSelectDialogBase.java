@@ -32,6 +32,7 @@ import cn.garymb.ygomobile.game.gamefield.GameField;
 import cn.garymb.ygomobile.game.gamefield.ClientCard;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.loader.ImageLoader;
+import cn.garymb.ygomobile.render.card.CardChainBadgeHelper;
 import cn.garymb.ygomobile.render.card.CardStatusTipHelper;
 
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
@@ -161,6 +162,8 @@ abstract class CardSelectDialogBase {
     protected DraggablePopupHelper draggableHelper;
     /** 点击查看详情 + 常显通讯状态标签（每次 build 随包装层重建） */
     protected CardStatusTipHelper tipHelper;
+    /** 卡面左下角连锁角标 / 右下角对象角标（每次 build 重建，dismiss 时释放登记） */
+    protected CardChainBadgeHelper badgeHelper;
 
     protected int mode = MODE_SELECT;
     protected String title = "选择卡片";
@@ -188,9 +191,15 @@ abstract class CardSelectDialogBase {
     /**
      * 显示序 → 协议序索引的排布表（长度 = 显示总数），在 {@link #show(View)} 时按初始
      * 选择状态构建一次，本次会话内固定不变（避免点选时卡片跳动）。
-     * 规则：沿用原有「协议序整体反转」的相对顺序，但把已选中的可选卡稳定地挪到列表末尾
+     * 规则：基础序完本移植 gframe client_card_sort（见 {@link CardListSort}），排布组成同
+     * CheckSelectSum——未选候选在前、必选卡居后、已选可选卡末尾；不可查墓期间含墓地卡整表打乱；
+     * 解放选择与排序卡序不排序
      */
     protected int[] displayOrder = new int[0];
+
+    /** 本列表是否按 client_card_sort 排布：C++ 对 MSG_SELECT_TRIBUTE（duelclient.cpp L2302-2343）与
+     *  MSG_SORT_CARD（L2418-2444）都不 sort，这两个入口需置为 false 保持协议序原样 */
+    protected boolean useClientCardSort = true;
 
     protected TextView tvTitle;
     protected SeekBar sbPage;
@@ -280,42 +289,110 @@ abstract class CardSelectDialogBase {
     }
 
     /**
-     * 显示序 → 协议序索引：沿用协议序整体反转的相对顺序（协议末位卡排在第一），
-     * 并把已选中的可选卡稳定地排到列表末尾（见 {@link #buildDisplayOrder()}）。
+     * 显示序 → 协议序索引：先按 {@link #baseDisplayOrder()} 定基础序（client_card_sort 判据，
+     * 与查看/发动窗同一口径），再把已选中的可选卡稳定排到列表末尾（见 {@link #buildDisplayOrder()}）。
      * selected/sortList/点击回调/协议响应全部经此换算取协议索引，排布仅影响槽位顺序，
-     * 不影响发送协议的索引语义。排布表未构建时兜底为纯反转。
+     * 不影响发送协议的索引语义；排布表未构建时就地补建一次。
      */
     protected int displayToProto(int displayIdx) {
         int count = getDisplayCount();
         if (displayIdx < 0 || displayIdx >= count) return -1;
+        if (displayOrder == null || displayOrder.length != count) buildDisplayOrder();
         if (displayOrder != null && displayOrder.length == count) return displayOrder[displayIdx];
-        return count - 1 - displayIdx;
+        return displayIdx;
+    }
+
+    /** 协议索引 → 卡片项（必选段在前、可选段在后） */
+    protected CardItem itemAtProto(int proto) {
+        if (proto < 0) return null;
+        return proto < mustCards.size() ? mustCards.get(proto) : cards.get(proto - mustCards.size());
     }
 
     /**
-     * 按初始选择状态构建显示排布：先保持既有「协议序整体反转」的相对顺序，再把已选中的
-     * 可选卡（非必选卡）稳定挪到末尾。必选卡与未选卡留在前段相对顺序不变，因此无预选的普通
-     * 选择弹窗排布与旧行为完全一致；仅取消选择/带预选的重弹弹窗会把已选卡沉到列表最后。
+     * 基础展示序（未做「已选卡挪末尾」调整前）：显示槽位 → 协议索引。
+     * 排序判据完本移植 gframe client_card_sort（{@link CardListSort#compare}）：控制者（己方在前）
+     * → 位置值升序 → 区内序号方向（卡组/墓地/除外/额外降序、即卡组顶与最后进入的卡排在左，
+     * 手卡/怪兽区/魔陷区升序，超量素材按宿主格+叠放序升序），墓地/除外/额外再先比连锁归属。
+     * 与查看/发动窗同一判据，同一片卡在两扇窗里左右顺序一致。
+     * 必选卡段不参与排序并按到达原序单独成段（duelclient.cpp L2383-2394 把必选卡放进
+     * selected_cards 不 sort，L2410 只排 selectsum_all），本函数只输出协议序空间的基础排布，
+     * 段的先后见 {@link #buildDisplayOrder()}；解放选择与排序卡序保持协议序原样
+     * （C++ 的 MSG_SELECT_TRIBUTE / MSG_SORT_CARD 均无 sort）。
+     */
+    protected int[] baseDisplayOrder() {
+        int count = getDisplayCount();
+        int mustCount = mustCards.size();
+        int[] base = new int[count];
+        for (int i = 0; i < count; i++) base[i] = i;
+        if (!useClientCardSort || mode == MODE_SORT || count < 2) return base;
+        GameEngine eng = engine();
+        GameField field = eng != null ? eng.getField() : null;
+        int[] ctrl = new int[count];
+        int[] loc = new int[count];
+        int[] seq = new int[count];
+        int[] sub = new int[count];
+        int[] rank = new int[count];
+        for (int p = 0; p < count; p++) {
+            CardItem item = itemAtProto(p);
+            if (item == null) {
+                rank[p] = CardListSort.RANK_NOT_IN_CHAIN;
+                continue;
+            }
+            int view = viewControler(item.controler);
+            ctrl[p] = view;
+            loc[p] = item.location;
+            seq[p] = item.sequence;
+            sub[p] = item.subSeq;
+            // 仅墓地/除外/额外需要连锁归属（client_card_sort 只在这三个分支里查链）
+            rank[p] = CardListSort.isChainAwareLocation(item.location)
+                    ? CardListSort.chainRank(field, CardStatusTipHelper.resolveLiveCard(field,
+                            view, item.location, item.sequence, item.subSeq))
+                    : 0;
+        }
+        // 只排可选段：C++ 把必选卡放进 selected_cards（duelclient.cpp L2383-2394，不 sort），
+        // L2410 只对 selectsum_all 排；必选段保持协议序原样（排布位置见 buildDisplayOrder）
+        CardListSort.insertionSort(base, mustCount, count, ctrl, loc, seq, sub, rank);
+        return base;
+    }
+
+    /**
+     * 按当前选择状态构建显示排布，三段组成对齐 client_field.cpp {@code CheckSelectSum} L1150-1160
+     * 拼出的 selectable_cards（= selectsum_cards 后接 selected_cards）：
+     * ①未选中的可选候选在前（按 client_card_sort）；②必选卡按到达原序紧随其后；
+     * ③已选中的可选卡（MSG_SELECT_UNSELECT_CARD 的第二段预选项也算）排在最末。
+     * C++ 的候选集合来自 std::set（指针序不可复现），这里保持 client_card_sort 确定序；
+     * 排布表本次会话内固定，不随点选重排（避免卡片跳动）。
+     * 最后是不可查墓期间的整表打乱（{@link CardListSort#shuffleIfGraveHidden}，同 ShowSelectCard）。
      */
     protected void buildDisplayOrder() {
         int count = getDisplayCount();
         int m = mustCards.size();
+        int[] base = baseDisplayOrder();
         int[] ordered = new int[count];
         int w = 0;
-        // 前段：未挪到末尾的卡（必选卡 + 未选可选卡），保持协议序反转的相对顺序
-        for (int d = 0; d < count; d++) {
-            int p = count - 1 - d;
-            if (!isMovedToLast(p, m)) ordered[w++] = p;
+        // ① 未选可选候选
+        for (int value : base) {
+            if (value >= m && !isMovedToLast(value, m)) ordered[w++] = value;
         }
-        // 末段：已选中的可选卡，同样按协议序反转的相对顺序追加
-        for (int d = 0; d < count; d++) {
-            int p = count - 1 - d;
-            if (isMovedToLast(p, m)) ordered[w++] = p;
+        // ② 必选卡（保持协议序）
+        for (int i = 0; i < m; i++) ordered[w++] = i;
+        // ③ 已选中的可选卡
+        for (int value : base) {
+            if (value >= m && isMovedToLast(value, m)) ordered[w++] = value;
         }
+        GameEngine eng = engine();
+        CardListSort.shuffleIfGraveHidden(eng != null ? eng.getField() : null, hasGraveCard(), ordered);
         displayOrder = ordered;
     }
 
-    /** 该协议序是否为「需挪到末尾」的已选可选卡（必选卡不算，保持在原位） */
+    /** 可选/必选两段里是否存在墓地卡（C++ 在 ShowSelectCard 里遍历 selectable_cards 同一判据） */
+    protected boolean hasGraveCard() {
+        for (CardItem item : cards) if (CardListSort.isGraveLocation(item.location)) return true;
+        for (CardItem item : mustCards) if (CardListSort.isGraveLocation(item.location)) return true;
+        return false;
+    }
+
+    /** 该协议序是否为「需排到候选之后」的已选可选卡（必选卡有自己的中段） */
     protected boolean isMovedToLast(int proto, int mustCount) {
         if (proto < mustCount) return false;
         int sel = proto - mustCount;
@@ -377,14 +454,46 @@ abstract class CardSelectDialogBase {
         ((YGOProActivity) context).showCardInfoPanel(card);
     }
 
+    /** 槽位 → 引擎场（无引擎时 null，角标与状态文字共用的数据面） */
+    protected GameField fieldForBadges() {
+        GameEngine eng = engine();
+        return eng != null ? eng.getField() : null;
+    }
+
+    /**
+     * 槽位 → 场上实时卡：与 cardtip 的连锁/对象文字同源判据（resolveLiveCard 按视角侧
+     * 控制者 + 区域 + 序号命中 ClientCard 实例），解析不到（卡组暗位等）返回 null
+     */
+    protected ClientCard liveCardAtSlot(int slot) {
+        CardItem item = itemAtSlot(slot);
+        if (item == null) return null;
+        return CardStatusTipHelper.resolveLiveCard(fieldForBadges(),
+                viewControler(item.controler), item.location, item.sequence, item.subSeq);
+    }
+
+    /**
+     * 连锁事件（CHAINED / BECOME_TARGET / CHAIN_SOLVING / CHAIN_END）刷新：逐槽重绑角标，
+     * 不动卡图与标签（由 {@link #refreshChainBadges()} 轻量回绑；{@link CardChainBadgeHelper#refreshAllVisible()}
+     * 在主线程回调本方法，未显示时直接跳过）
+     */
+    protected void refreshChainBadges() {
+        if (badgeHelper == null || popupWindow == null || !popupWindow.isShowing()) return;
+        GameField field = fieldForBadges();
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            if (slotViews[i] == null || slotViews[i].getVisibility() != View.VISIBLE) {
+                badgeHelper.clearSlot(i);
+            } else {
+                badgeHelper.bindSlot(i, field, liveCardAtSlot(i));
+            }
+        }
+    }
+
     /** 常显标签文字：通讯状态（ShowCardInfoInList 等价物），点击即取、换卡即换文字 */
     protected String statusTextAtSlot(int slot) {
         CardItem item = itemAtSlot(slot);
         if (item == null) return null;
-        GameEngine eng = engine();
-        GameField field = eng != null ? eng.getField() : null;
-        ClientCard card = CardStatusTipHelper.resolveLiveCard(field,
-                viewControler(item.controler), item.location, item.sequence, item.subSeq);
+        GameField field = fieldForBadges();
+        ClientCard card = liveCardAtSlot(slot);
         if (card == null && (item.code & 0x7fffffff) != 0) {
             card = new ClientCard();
             card.code = item.code & 0x7fffffff;

@@ -2,6 +2,8 @@ package cn.garymb.ygomobile.engine;
 
 import android.util.Log;
 
+import cn.garymb.ygomobile.utils.CrashHandler;
+
 /**
  * 薄 JNI 决斗引擎门面（libygoengine.so）。
  *
@@ -115,10 +117,27 @@ public final class OcgDuelEngine {
         return true;
     }
 
+    // ==================== 引擎脚本日志（errorlog） ====================
+
+    /** 引擎脚本日志监听（对齐 gframe Game::AddDebugMsg）：在驱动 process() 的线程上回调 */
+    public interface EngineLogListener {
+        void onEngineLog(String message);
+    }
+
+    /** 进程内同一时刻只有一个引擎宿主（单个 Activity），故用静态登记；由 GameEngine 挂接/注销 */
+    private static volatile EngineLogListener sEngineLogListener;
+
+    public static void setEngineLogListener(EngineLogListener listener) {
+        sEngineLogListener = listener;
+    }
+
     // ==================== native 方法（唯一声明处） ====================
 
     private static native boolean nativeInit(String rootPath, String[] cdbPaths,
             boolean readExpansions);
+
+    /** 安装原生崩溃信号处理器（信号处理器会落盘日志并回调 {@link CrashHandler#onNativeCrash()}） */
+    private static native void nativeInstallCrashHandler(String[] logDirs);
 
     private static native void nativeReloadCards(String[] cdbPaths, boolean readExpansions);
 
@@ -142,6 +161,9 @@ public final class OcgDuelEngine {
 
     private static native byte[] nativeGetMessage(long duel);
 
+    /** 拉取本驱动线程自上次 process() 以来累积的脚本日志（UTF-8，多条以 '\0' 分隔） */
+    private static native byte[] nativePollEngineLog();
+
     private static native void nativeSetResponseI(long duel, int value);
 
     private static native void nativeSetResponseB(long duel, byte[] resp);
@@ -160,6 +182,28 @@ public final class OcgDuelEngine {
 
     // ==================== 安全包装 ====================
 
+    /** 原生崩溃信号处理器是否已安装（进程内一次即可） */
+    private static volatile boolean sNativeCrashHandlerInstalled;
+
+    /**
+     * 安装原生崩溃信号处理器（幂等）：决斗引擎在 JNI 层崩溃（SIGSEGV/SIGABRT 等）不会产生
+     * Java 未捕获异常，全局 CrashHandler 完全收不到。这里把 CrashHandler 的日志候选目录
+     * 交给 native：往后引擎原生崩溃时先落盘一份 native-crash 日志，再回调
+     * {@link CrashHandler#onNativeCrash()} 弹“软件错误退出”，进程随后照常退出。
+     * libygoengine 未加载（非 ARM ABI/未打包）时静默跳过。
+     */
+    public static void installNativeCrashHandler() {
+        if (!LOADED || sNativeCrashHandlerInstalled) {
+            return;
+        }
+        sNativeCrashHandlerInstalled = true;
+        try {
+            nativeInstallCrashHandler(CrashHandler.getInstance().getLogDirPaths());
+        } catch (Throwable t) {
+            Log.e(TAG, "nativeInstallCrashHandler 失败", t);
+        }
+    }
+
     /**
      * 初始化引擎。
      *
@@ -176,6 +220,8 @@ public final class OcgDuelEngine {
         if (notReady("init") || rootPath == null) {
             return false;
         }
+        // 先装原生崩溃捕获再进 native：init 本身到后续所有 process/query 崩溃都能落盘+弹错
+        installNativeCrashHandler();
         try {
             return nativeInit(rootPath, cdbPaths == null ? new String[0] : cdbPaths,
                     readExpansions);
@@ -257,7 +303,34 @@ public final class OcgDuelEngine {
         if (notReady("process") || duel == 0L) {
             return PROCESSOR_END;
         }
-        return nativeProcess(duel);
+        int result = nativeProcess(duel);
+        drainEngineLog();
+        return result;
+    }
+
+    /**
+     * 派发本线程在刚才那次 process() 里产生的脚本日志（对齐 gframe single_duel.cpp::MessageHandler
+     * → Game::AddDebugMsg）：脚本错误不在 get_message 的消息流里，只能在这里拉取。
+     * <p>旧版 libygoengine.so 未导出 nativePollEngineLog 时静默跳过（UnsatisfiedLinkError 兜住），
+     * 不影响对局本身；无监听方时也照常拉走，避免 native 缓冲无限累积。
+     */
+    private static void drainEngineLog() {
+        byte[] data;
+        try {
+            data = nativePollEngineLog();
+        } catch (Throwable t) {
+            return;
+        }
+        EngineLogListener listener = sEngineLogListener;
+        if (listener == null || data == null || data.length == 0) {
+            return;
+        }
+        String all = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+        for (String msg : all.split("\u0000")) {
+            if (!msg.isEmpty()) {
+                listener.onEngineLog(msg);
+            }
+        }
     }
 
     /** 取出一条引擎消息；无消息或不可用时返回空数组。 */

@@ -15,6 +15,18 @@
         <item name="windowNoTitle">false</item>
     </style>
 
+    <!-- 主界面（MainActivity）专用：不要 AppCompat ActionBar。AppTheme 里 windowActionBar=true
+    会让 AppCompat 给窗口装上 ActionBarOverlayLayout，它按 getStableInsetTop()（「所有系统栏都
+    可见」时的状态栏高度，不随状态栏是否隐藏而归零）给内容顶部加偏移，再减去 ActionBar 高度；
+    而本页在 initBottomNavigationBar 里立刻 hide() 掉那个 ActionBar（高度计 0），偏移便原样留下：
+    平时它正好被状态栏盖住看不出来，一旦本页做沉浸式（隐藏状态栏）就裸露成一条只有背景的
+    顶部空带（用户反馈）。主界面本就不要 ActionBar，去掉这层还顺带消掉开头的标题栏闪现。
+    本主题只翻 AppCompat 那两个属性（android: 前缀的两个在 AppTheme 里已是 false/true）。 -->
+    <style name="AppTheme.Home" parent="AppTheme">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+    </style>
+
     <style name="AppTheme.Mycard" parent="AppBaseTheme">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorNavy</item>
@@ -84,7 +96,38 @@
         <item name="android:backgroundDimEnabled">false</item><!--模糊-->
     </style>
 
+    <!-- 卡组管理对话框专用：全屏、非浮动窗口，键盘弹出只按 adjustResize 收缩。
+         浮动对话框会被 WMS 按输入法做父框收缩（INSET_PARENT_FRAME_BY_IME）再叠加 pan，
+         键盘动画期间窗口逐帧变形，表现为输入法上下闪动且最后固定不下来 -->
+    <style name="AppTheme.DeckManageDialog" parent="AppTheme">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowSoftInputMode">adjustResize|stateUnspecified</item>
+    </style>
+
     <style name="AppTheme.PopupOverlay" parent="ThemeOverlay.AppCompat.Dark" />
+
+    <!-- 单人/局域网 lobby 弹窗的 Dialog 外壳：原 PopupWindow 的 PopupDecorView 在返回键
+         到达内容层之前就自行 dismiss，内容层拦不住；改由 Dialog 承载以便在窗口层覆写
+         返回处理。全屏非浮动（键盘只按 adjustResize 收缩）+ 透明背景 + 不压暗 -->
+    <style name="AppTheme.BlockingLobbyDialog" parent="AppTheme.DeckManageDialog">
+        <item name="android:backgroundDimEnabled">false</item>
+        <!-- 本窗是独立窗口，不会继承宿主 Activity 窗口的系统栏设置：不显式声明下面几项时
+             它自己把系统状态栏露出来（时间/通知图标），并按继承自 AppTheme 的 colorPrimaryDark
+             （colorNavy #0A032D）在状态栏那一行画一条深蓝底 —— 即用户反馈的「横屏顶部不正常的
+             深蓝色横条」。宿主 YGOProActivity 用的是 AppTheme.NativeGame（windowFullscreen=true），
+             原先的 PopupWindow 挂在 Activity 的 DecorView 内因此跟随其全屏；改 Dialog 承载后必须
+             在本主题上原样声明全屏 + 不绘制系统栏背景 + 系统栏全透明 -->
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="colorPrimaryDark">@android:color/transparent</item>
+    </style>
 
     <style name="AppTheme.PopupOverlay.Bule" parent="ThemeOverlay.AppCompat.Dark">
         <item name="android:colorBackground">@color/colorPrimary</item>

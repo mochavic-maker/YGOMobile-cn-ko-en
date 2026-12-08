@@ -22,6 +22,7 @@ import java.util.Random;
 
 import cn.garymb.ygomobile.AppsSettings;
 import cn.garymb.ygomobile.Constants;
+import cn.garymb.ygomobile.YGOProActivity;
 import cn.garymb.ygomobile.bean.DeckInfo;
 import cn.garymb.ygomobile.bean.events.DeckFile;
 import cn.garymb.ygomobile.lite.R;
@@ -48,6 +49,7 @@ import cn.garymb.ygomobile.utils.LogUtil;
 import cn.garymb.ygomobile.utils.SharedPreferenceUtil;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
+import ocgcore.LimitManager;
 import ocgcore.StringManager;
 import ocgcore.data.Card;
 import ocgcore.data.LimitList;
@@ -229,15 +231,10 @@ abstract class DeckEditorManagerBase {
     /**
      * 禁限卡表是否生效：对应模式的开关开启（use_lflist/use_genesys_lflist）
      * 且所选禁卡表名不是N/A。未生效时不做checkLimit校验、不显示禁限角标与GeneSys记分板。
+     * 口径收口到 {@link LimitManager#isBanListActive(boolean)}，与卡组管理页同一根据。
      */
     protected boolean isBanListActive() {
-        AppsSettings settings = AppsSettings.get();
-        boolean genesys = settings.getGenesysMode() == 1;
-        boolean enabled = settings.getIntSettings(
-                genesys ? "use_genesys_lflist" : "use_lflist", 1) == 1;
-        if (!enabled) return false;
-        String name = genesys ? settings.getLastGenesysLimit() : settings.getLastLimit();
-        return name != null && !name.isEmpty() && !"N/A".equals(name);
+        return DataManager.get().getLimitManager().isBanListActive();
     }
     //应用选中的卡组：加载、刷新按钮文本并记录最后分类/卡组（点击item与确认共用）
     protected void applySelectedDeck(String deckPath, String deckName, String categoryName) {
@@ -448,7 +445,7 @@ abstract class DeckEditorManagerBase {
     }
 
     // === 对应 deck_con.cpp: BUTTON_SIDE_RELOAD ===
-    // 换侧重置见 DeckEditorManagerMid#sideReset（恢复到换侧起点，不读磁盘原始 ydk）
+    // 换侧重置见 DeckEditorManagerMid#sideReset（重新读盘回到卡组最初保存的配置，与 C++ 同口径）
 
     // === 对应 deck_con.cpp: BUTTON_CLEAR_DECK ===
     public void clearDeck() {
@@ -691,15 +688,31 @@ abstract class DeckEditorManagerBase {
             // 批量模式下拖动语义变为“整组搬运”，由 batchSelection 提供触摸监听；
             // 未进入批量模式时维持原单卡拖拽路径不变
             if (batchMode) {
-                cardView.setOnTouchListener(batchSelection.createBatchTouchListener(type, index, cardView));
+                // 同样套长按计时：模式内长按走与模式外同一门槛（见 withHoldLongPress）
+                cardView.setOnTouchListener(batchSelection.withHoldLongPress(
+                        batchSelection.createBatchTouchListener(type, index, cardView), type, index));
             } else {
                 DeckCardAdapter adapter = cardSearcherManager.getSearchAdapter();
                 if (adapter != null) {
-                    cardView.setOnTouchListener(adapter.createDragTouchListener(type, index, cardView.getCard(), touchSlop, isReadonly || isPackMode));
+                    // 套长按兜底：贴屏边卡片因系统边缘手势压住 DOWN 而跑不完自带长按计时（见该包装注释）
+                    cardView.setOnTouchListener(batchSelection.withHoldLongPress(
+                            adapter.createDragTouchListener(type, index, cardView.getCard(),
+                                    touchSlop, isReadonly || isPackMode), type, index));
                 }
             }
             // 长按入口（进入批量模式）与打勾态随视图重建一并施加
             if (batchSelection != null) batchSelection.attachCardView(cardView, type, index);
+        }
+    }
+
+    /**
+     * 请宿主 Activity 重算崩溃诊断场景名：场景归宿主统一核算（它才知道编辑器/决斗场/菜单
+     * 当前哪一层在显示，批量勾选子态则经 {@code DeckEditorManager#isBatchSelectionMode()} 回读），
+     * 本类只在批量勾选进出时调用，避免两处各自维护字符串
+     */
+    void refreshCrashScene() {
+        if (activity instanceof YGOProActivity) {
+            ((YGOProActivity) activity).updateCrashScene();
         }
     }
 

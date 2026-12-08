@@ -25,6 +25,7 @@ import java.util.List;
 import cn.garymb.ygomobile.AppsSettings;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.utils.YGOUtil;
+import cn.garymb.ygomobile.utils.SafeToast;
 import cn.garymb.ygomobile.render.spec.SpecEffectOverlay;
 import cn.garymb.ygomobile.render.field.TextureLoader;
 import cn.garymb.ygomobile.ui.dialogs.lobby.PlayerWaitingDialog;
@@ -59,11 +60,29 @@ abstract class FieldChatBoardBase {
     /** 聊天过期轮询周期（毫秒）：每 500ms 检查一次是否有最旧行超时需清除 */
     protected static final long CHAT_EXPIRE_CHECK_MS = 500L;
 
-    /** 一条带入场时间戳的血条下方聊天行（供按时间从最早行自动清除） */
+    /**
+     * 一条带入场时间戳的血条下方聊天行（供按时间从最早行自动清除）。
+     * <p>同时登记发送方 chatType 与消息原文：{@link #text} 只是按当时「隐藏玩家昵称」设置算出的
+     * 展示文本，开关切换时据此原地重算并整列重挂，不必等下一条消息到达。
+     */
     protected static final class TimedLine {
-        final String text;
+        String text;
         final long addedAt;
-        TimedLine(String text, long addedAt) {
+        /** 发送方 chatType（0-3）；-1 表示本行前缀不由玩家昵称拼成，切换设置时跳过 */
+        final int chatType;
+        /** 发送方原始 chat_player_type（0-3）：视角切换时据此按当前视角重新分侧（幂等），
+         *  不依赖“翻转一次=交换两侧”的对称假设 */
+        final int playerType;
+        /** 发送时固定的发送者真名：重算前缀一律用它，不按 chatType 重查——本行一旦入列就代
+         *  表当时那个说话人，之后的切视角、换备重绑、开局帧前后的座位绑定都不该改写历史 */
+        final String senderName;
+        final String message;
+        TimedLine(int chatType, int playerType, String senderName, String message,
+                  String text, long addedAt) {
+            this.chatType = chatType;
+            this.playerType = playerType;
+            this.senderName = senderName;
+            this.message = message;
             this.text = text;
             this.addedAt = addedAt;
         }
@@ -194,6 +213,23 @@ abstract class FieldChatBoardBase {
         }
     }
     protected final LinkedList<PendingLobbyMsg> pendingLobbyMsgs = new LinkedList<>();
+
+    /** 开启「隐藏玩家昵称」时的聊天前缀（对齐 gframe game.cpp AddChatMsg L2295 玩家归一为 10） */
+    protected static final String HIDDEN_CHAT_NAME = "[********]";
+
+    /** 当前是否开启「隐藏玩家昵称」（设置页 chkHideNickName，对齐 gframe hide_player_name） */
+    protected static boolean isHideNickName() {
+        return AppsSettings.get().getIntSettings("chkHideNickName", 0) == 1;
+    }
+
+    /**
+     * 玩家聊天前缀：开启隐藏昵称时一律返回 {@link #HIDDEN_CHAT_NAME}，否则取真名。
+     * 大厅聊天行、决斗内双方聊天行、消息记录·聊天tab 共用同一口径。
+     */
+    protected String chatNickPrefix(String realName) {
+        return isHideNickName() ? HIDDEN_CHAT_NAME : realName;
+    }
+
     /** 聊天昵称：优先 STOC_HS_PLAYER_ENTER 记录的座位名（对齐 game.cpp AddChatMsg 的昵称前缀） */
     protected String chatNickname(int seat) {
         if (ctl.engine != null && seat >= 0 && seat < ctl.engine.seatNames.length) {
@@ -214,46 +250,20 @@ abstract class FieldChatBoardBase {
     }
 
     /**
-     * 将服务端下发的 chat_player_type 直接映射为“是否与我在同一阵营”的判定，不依赖
-     * chatLocalType 的本地槽位映射——避免服务端 TPResult 已将 dp->type 重映射为 game-index、
-     * 而本端 inDuel 尚未置真的“等待先攻结果”窗口内，chatLocalType 仍按 lobby seat-index
-     * 语义处理而将同阵营聊天误归为对手一侧。
-     * <p>判定优先级：
-     * <ul>
-     *   <li>回放：同“对局中”，以 duelIsFirst 反推 host 队与 game team 的对应；</li>
-     *   <li>实况 inDuel=true：chat_player_type 已为 game-index，isDuelFirst 直接反映我方
-     *       所在 game team（观察者同样适用：服务端将 playertype 高位写入 duelIsFirst）；</li>
-     *   <li>实况 inDuel=false：默认 chat_player_type 仍为 lobby seat-index，观察者左侧
-     *       固定为 host 队伍、duel 玩家左侧为自身 lobby team；若 tpSwapped=true（服务端已
-     *       TPResult 而本端尚未处理 MSG_START），将左侧阵营位取反后再比较。</li>
-     * </ul>
+     * 聊天分侧（发送方是否落在本地左侧血条下）：直接取 {@link #chatLocalType(int)} 的槽位结果，
+     * 与昵称前缀共用同一个真值——gframe game.cpp AddChatMsg 就是按 ChatLocalPlayer 的结果分侧
+     *（{@code player == 0 || player == 2} 归左侧 hostname/hostname_tag），槽位的 bit0 就是侧位：
+     * 0=左队首、1=右队首、2=左队友、3=右队友（末尾的 tag 1↔2 互换已把队友位归到 bit1）。
+     * <p>为何不再单独算一套阵营位：旧写法分侧走 duelIsFirst、取名走 chatLocalType，两条链各自
+     * 判 inDuel/duelStarted/selfType，观战席位在消息积压窗口里（观战端 inDuel/duelStarted 常为假，
+     * 而「切换视角」只翻 duelIsFirst 与 playerInfos）分侧那一侧读不到视角——于是名字/血条/场面
+     * 已换边而聊天（历史与新发的）全部留在原侧（用户反馈：观战切视角后玩家A已在左血条，
+     * 其持续发送的聊天仍在右侧）。归一到 chatLocalType 后，侧位与名字同源，结构上不可能再分叉。
      */
     protected boolean isChatOurTeam(int playerType) {
         if (ctl.engine == null) return playerType == 0 || playerType == 2;
         if (playerType < 0 || playerType >= 4) return false;
-        boolean isTag = ctl.engine.getGameMode() == 2;
-        int sideBit = isTag ? 0x2 : 0x1;
-        int selfType = ctl.engine.getSelfType();
-        int leftTeamBit;
-        if (ctl.engine.replayMode || ctl.engine.isInDuel()) {
-            // 对局中（含回放）：以 duelIsFirst 为准，同 chatLocalType 中的 inDuel 分支。
-            leftTeamBit = ctl.engine.isDuelFirst() ? 0 : sideBit;
-        } else {
-            // 未进入对局：默认 lobby seat-index。观察者左侧固定 host 队（bit 0），
-            // duel 玩家左侧为自己 lobby 队（selfType & sideBit）。
-            if (selfType >= 4) {
-                leftTeamBit = 0;
-            } else {
-                leftTeamBit = selfType & sideBit;
-            }
-            // 服务端 TPResult 已交换、本端尚未处理 MSG_START 时，需将左侧阵营位取反。
-            // !isSiding 与 chatLocalType 中的同一个预翻条件对齐：match 局间 DuelEndProc 已把
-            // dp->type 回写到 pplayer、onChangeSide 已复位 tpSwapped=false，正常不会同时命中
-            // siding=true 与 tpSwapped=true；这里的 !isSiding 是防回归的显式约束，确保
-            // 换备窗口内一律按 lobby seat-index 语义处理聊天分边。
-            if (ctl.engine.tpSwapped && !ctl.engine.isSiding()) leftTeamBit ^= sideBit;
-        }
-        return (playerType & sideBit) == leftTeamBit;
+        return (chatLocalType(playerType) & 1) == 0;
     }
 
     /**
@@ -264,6 +274,9 @@ abstract class FieldChatBoardBase {
      * <p>服务端 TPResult 已交换、本端尚未处理 MSG_START 的窗口内，chat_player_type 已是 game-index
      * 而 inDuel 仍为 false：此时先将 game-index 转回 lobby 语义再走下方 seat-index 映射，避免同阵营
      * 聊天错归为对手一侧。
+     * <p>观战席位（selftype>=4）与回放同形：左侧就是当前视角（duelIsFirst）下方那支队，只看视角、
+     * 不看自身座位也不看 inDuel/duelStarted——{@code isChatOurTeam} 与昵称前缀都走本方法，
+     * 因此「切换视角」时侧位与名字只能一起变，不可能一个换边一个不换。
      */
     protected int chatLocalType(int player) {
         if (player > 3) return player;
@@ -276,6 +289,15 @@ abstract class FieldChatBoardBase {
             // 映射式与实况对局内分支一致；不走 isStarted 门是因为回放恒不置 duelStarted/inDuel
             // （ReplayPlayer.startSession 依 C++ 回放态不置 dInfo.isStarted），修复切视角后聊天
             // 消息漂移到另一侧血条下（用户反馈：聊天记录切换视角后变成另一方发送）
+            player = ctl.engine.isDuelFirst() ? player : oppositeChatPlayer(player, isTag);
+        } else if (selftype >= 4) {
+            // 观战席位（协议 NETPLAYER_TYPE_OBSERVER=7，备用位 4-6）：左侧就是当前视角下方那支队，
+            // 与自身座位完全无关——走下面按 selftype 边界映射的分支等于拿一个不存在的“自己的队”定边。
+            // 这里不用 engine.isSpectator()：它读 field.isTag，而该位只在 STOC_DUEL_START/快照引导里赋值，
+            // tag 房中途接入时会把 selftype=2 的队友错判成观战；selftype>=4 不依赖任何赋值时序。
+            // 且不设 inDuel/duelStarted 门：观战端整条消息链常被动画闸门一段段持住、中途接入只收
+            // 快照，这两个标志在观战时经常为假，拿它们做条件就是“名字/血条已换边而聊天不换边”的根因；
+            // 「切换视角」只翻 duelIsFirst 与 playerInfos，这里同一条件、两侧永远同步
             player = ctl.engine.isDuelFirst() ? player : oppositeChatPlayer(player, isTag);
         } else if (ctl.engine.isStarted() || ctl.engine.isSiding()) {
             if (ctl.engine.isInDuel()) {
@@ -300,24 +322,35 @@ abstract class FieldChatBoardBase {
     }
 
     /**
-     * chatType（0-3）→ 原始大厅座位 → seatNames 昵称。复刻 duelclient.cpp STOC_DUEL_START 对
-     * hostname/clientname/hostname_tag/clientname_tag 四个槽位的赋值
-     * （chatType0→hostname、1→clientname、2→hostname_tag、3→clientname_tag），修复后攻时命名错位。
+     * chatType（0-3）→ 发送者昵称。chatType 的 0/2 = 本地左侧那支队（队首／该队 tag 队友）、
+     * 1/3 = 右侧那支队，等价于 gframe 的 hostname/hostname_tag/clientname/clientname_tag 四个
+     * 命名槽位（duelclient.cpp STOC_DUEL_START 的赋值），因此取名一律先按<b>视角侧</b>读
+     * playerInfos——它与血条显示名（{@code DuelViewpointManager.displayName}）同源，前缀与
+     * 名字栏不可能错位。
+     * <p>为什么必须按视角侧读而不是按 seatNames 反查：gframe
+     * {@code ClientField::SwapField}（client_field.cpp L708-713）在翻转 isFirst 的<b>同一步</b>里
+     * {@code std::swap(hostname, clientname)} 与 tag 两槽，两次翻转互相抵消，AddChatMsg 按
+     * ChatLocalPlayer 的结果索引 hostname/clientname 才能拿到绝对正确的说话人。本端
+     * {@code performSpectatorSwap}/{@code ReplayPlayer.performSwapField} 交换的正是 playerInfos 的
+     * names/nameTag，与 C++ 同构；而 seatNames 是绝对的大厅座位名、从不随视角变，旧实现只让
+     * 回放走 playerInfos、实况改走 seatNames 反查，等于少 swap 一次——观战「切换视角」后
+     * duelIsFirst 翻转使 chatType 换槽，反查出来的前缀就成了对方的名字（用户反馈：消息已归到
+     * 各自血条下，但 ID 前缀串了）。
+     * <p>回放不经 STOC_HS_PLAYER_ENTER，seatNames 恒空，昵称只能取 playerInfos（其名字由
+     * ReplayPlayer.startSession 从录像头部写入）；这也修复切横竖屏/重渲染后聊天前缀退化为
+     * Player1/Player2（用户反馈：玩家名称丢失只显示默认名）。
      */
     protected String chatNameByLocalType(int chatType) {
         if (ctl.engine == null) return "Player" + (chatType + 1);
-        // 回放：录像不经 STOC_HS_PLAYER_ENTER，seatNames 恒空，昵称改取 playerInfos——
-        // 其名字由 ReplayPlayer.startSession 从录像头部（等价于通讯下发的玩家名）写入，
-        // 左右侧映射 chatType0/2=左(playerInfos[0])、1/3=右(playerInfos[1])；chatType2/3 为该队
-        // tag 队友，优先取 nameTag（对齐 hostname_tag/clientname_tag）。修复切横竖屏/重渲染后
-        // 聊天前缀退化为 Player1/Player2（用户反馈：玩家名称丢失只显示默认名）。
-        if (ctl.engine.replayMode) {
-            int localIdx = (chatType == 0 || chatType == 2) ? 0 : 1;
-            GameEngine.PlayerInfo info = ctl.engine.playerInfos[localIdx];
-            String rn = (chatType >= 2 && info.nameTag != null && !info.nameTag.isEmpty())
-                    ? info.nameTag : info.name;
-            if (rn != null && !rn.isEmpty()) return rn;
-        }
+        int localIdx = (chatType == 0 || chatType == 2) ? 0 : 1;
+        GameEngine.PlayerInfo info = ctl.engine.playerInfos[localIdx];
+        String viewName = (chatType >= 2 && info.nameTag != null && !info.nameTag.isEmpty())
+                ? info.nameTag : info.name;
+        if (viewName != null && !viewName.isEmpty()) return viewName;
+        // 回退：视角侧名字尚未绑定（开局帧未到、playerInfos 还是空串）时按大厅座位反查 seatNames。
+        // 复刻 duelclient.cpp STOC_DUEL_START 对四个槽位的赋值（chatType0→hostname、1→clientname、
+        // 2→hostname_tag、3→clientname_tag）：hostname/clientname 在 gframe 里绑的是「本地 0/1 侧」
+        // 的名字，故 selftype 决定座位基准；本路径不随视角翻转，只在默认边下取值正确，仅作兜底。
         boolean isTag = ctl.engine.getGameMode() == 2;
         int selftype = ctl.engine.getSelfType();
         int origSeat;
@@ -779,7 +812,7 @@ abstract class FieldChatBoardBase {
                 ctl.activity.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return;
         cm.setPrimaryClip(ClipData.newPlainText("chat", text));
-        Toast.makeText(ctl.activity, "已复制聊天内容", Toast.LENGTH_SHORT).show();
+        SafeToast.show(ctl.activity, "已复制聊天内容", Toast.LENGTH_SHORT);
     }
 
     /** 懒初始化长按时长与移动取消阈值（系统设定，含无障碍加长时）。 */

@@ -112,6 +112,7 @@ import cn.garymb.ygomobile.ui.plus.DialogPlus;
 import cn.garymb.ygomobile.ui.plus.VUiKit;
 import cn.garymb.ygomobile.ui.widget.SectionDividerDecoration;
 import cn.garymb.ygomobile.utils.BitmapUtil;
+import cn.garymb.ygomobile.utils.CrashHandler;
 import cn.garymb.ygomobile.utils.DeckUtil;
 import cn.garymb.ygomobile.utils.FileUtils;
 import cn.garymb.ygomobile.utils.IOUtils;
@@ -123,6 +124,7 @@ import cn.garymb.ygomobile.utils.YGOUtil;
 import cn.garymb.ygomobile.utils.glide.GlideCompat;
 import ocgcore.CardManager;
 import ocgcore.DataManager;
+import ocgcore.LimitManager;
 import ocgcore.PackManager;
 import ocgcore.data.Card;
 import ocgcore.data.LimitList;
@@ -451,6 +453,8 @@ public abstract class DeckManagerFragmentBase extends BaseFragemnt implements Re
                     public void onBatchModeChanged(boolean enabled) {
                         //批量模式决定了本行“undo/redo 与垃圾桶/退出键”的互斥显隐
                         updateUndoRedoButtonVisibility();
+                        //批量勾选就是删卡/整组搬运那类崩溃的发生现场，子态跟着进场景名
+                        updateCrashScene();
                     }
 
                     @Override
@@ -732,6 +736,25 @@ public abstract class DeckManagerFragmentBase extends BaseFragemnt implements Re
     public void onResume() {
         super.onResume();
         reloadLimitListIfPending();
+        updateCrashScene();
+    }
+
+    /**
+     * 本页的崩溃诊断场景名：与 {@code HomeActivity.TAB_SCENES} 里卡组页签那一段同前缀，
+     * 再按当前是否处于批量勾选模式带出子态，使“栈里没有应用帧”的框架层崩溃
+     *（如安卓 7.x 的 Toast BadTokenException）能定位到本页与当时的手势态。
+     * <p>页签靠 hide/show 切换，故在非隐藏的三个入口（onResume / onUserVisible /
+     * onHiddenChanged(false)）与批量模式进出时重报；<b>隐藏时不在这里改写</b>：
+     * 一是 hide 过的 fragment 在 Activity 恢复时照样会收到 onResume，写了会把当页签的场景盖掉；
+     * 二是 {@code HomeActivity.switchFragment} 先写新页签场景，本页的 onHiddenChanged(true) 后执行。
+     */
+    private void updateCrashScene() {
+        if (isHidden()) return; // 页签切走：场景名归当前可见页，不得由本页代写
+        String scene = "主界面-卡组编辑";
+        if (mDeckBatchController != null && mDeckBatchController.isBatchMode()) {
+            scene = scene + "-批量勾选";
+        }
+        CrashHandler.getInstance().setScene(scene);
     }
 
     @Override
@@ -756,7 +779,19 @@ public abstract class DeckManagerFragmentBase extends BaseFragemnt implements Re
         // 同理复核一次禁限表：本页可能在顶部资源检查未完成时就被打开
         if (!hidden) {
             reloadLimitListIfPending();
+            updateCrashScene();
         }
+    }
+
+    /**
+     * 本页当前应适用的禁卡表（单一口径，见 {@link LimitManager#effectiveLimit(boolean)}）：
+     * 用户把禁卡表选成 N/A（记账与表名两处任一命中）时返回的都是“无禁限”空表；模式按
+     * genesys_mode 取。载入卡组与回到本页复核都走这里，不允许再各自去读 {@code getLastLimit()}
+     * 然后在解析不到时退回“最新禁卡表”，把用户选的 N/A 抹掉。
+     */
+    protected LimitList effectiveLimitList() {
+        if (activity == null) return null;
+        return activity.getmLimitManager().effectiveLimit(mSettings.getGenesysMode() == 1);
     }
 
     /**
@@ -768,16 +803,24 @@ public abstract class DeckManagerFragmentBase extends BaseFragemnt implements Re
      * <p>
      * 只在「当前生效表名与现存最后使用表名不一致」时动一次，平时回到本页零开销；
      * 用户在设置里改了默认禁限表也走同一判据，效果是回到本页即跟随新表。
+     * <p>
+     * 反方向同样要跟：用户把禁卡表选成 N/A 后回到本页（onResume、页签切回、用户可见），
+     * 必须把卡组网格与搜索列表上残留的禁限角标与限制规则摘掉，所以判据是「解析出的应适用表」
+     * 而不是「设置里那张真实表」；而“应适用表”由 {@link LimitManager#effectiveLimit(boolean)} 给出，
+     * 它先看用户选 N/A 的记账，不被对端回写的表名带跑。
      */
     protected void reloadLimitListIfPending() {
         if (!isAdded() || mDeckAdapater == null || mCardLoader == null || activity == null) return;
         LimitList current = mDeckAdapater.getLimitList();
-        LimitList want = mSettings.getGenesysMode() == 1
-                ? activity.getmLimitManager().getLastGenesysLimit()
-                : activity.getmLimitManager().getLastLimit();
+        LimitList want = effectiveLimitList();
         if (want == null) return;
         String currentName = current != null ? current.getName() : null;
         if (TextUtils.equals(currentName, want.getName())) return;
+        Log.w(TAG, "reloadLimitListIfPending 当前=" + currentName + " 应适用=" + want.getName()
+                +" genesys=" + (mSettings.getGenesysMode() == 1)
+                + " N/A记账=" + mSettings.isBanListChosenNa(mSettings.getGenesysMode() == 1)
+                + " 表名=" + (mSettings.getGenesysMode() == 1
+                ? mSettings.getLastGenesysLimit() : mSettings.getLastLimit()));
         // 卡加载器的表同步更新：它决定后续 read/搜索的禁限口径
         mCardLoader.setLimitList(want);
         // setLimitList 内部会重绘卡组网格与搜索列表（含计分板/副卡组栏目的张数校验）
@@ -796,6 +839,7 @@ public abstract class DeckManagerFragmentBase extends BaseFragemnt implements Re
         }
         // 同理复核禁限表（资源检查可能刚完成）
         reloadLimitListIfPending();
+        updateCrashScene();
     }
 
     @Override

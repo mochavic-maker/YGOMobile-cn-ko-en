@@ -63,10 +63,12 @@ import cn.garymb.ygomobile.ui.dialogs.lobby.SettingsDialog;
 import cn.garymb.ygomobile.ui.dialogs.lobby.SingleModeDialog;
 import cn.garymb.ygomobile.ui.dialogs.duel.YesOrNoDialog;
 import cn.garymb.ygomobile.utils.CrashHandler;
+import cn.garymb.ygomobile.utils.DialogLayerHost;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.FullScreenUtils;
 import cn.garymb.ygomobile.utils.ImePopupAdjuster;
 import cn.garymb.ygomobile.utils.RightAlignedTiledDrawable;
+import cn.garymb.ygomobile.utils.ScreenEdgeUtil;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
 
@@ -78,6 +80,14 @@ import ocgcore.StringManager;
  * 显示/隐藏/销毁管理；引擎初始化与场景导航由链下游类实现，经基类钩子调用。
  */
 abstract class YGOProActivityUi extends YGOProActivityBase {
+    /**
+     * 当前视图树是按哪个方向 inflate 的（横/竖）：方向自愈时的比对基准。
+     * 见 {@link #ensureLayoutMatchesOrientation()}：窗口方向已变但没重建时据此补一次。
+     */
+    private int inflatedOrientation = Configuration.ORIENTATION_UNDEFINED;
+    /** 方向落定后的自愈检查延迟：正常情况 onConfigurationChanged 会在此之前自行到达并重建 */
+    private static final long ORIENTATION_SYNC_DELAY_MS = 400L;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -86,8 +96,8 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
         // 覆盖首次引导开销，使 ServerDuel#startDuel 开局闸门即时通过、选完直接发牌
         warmUpDuelEngine();
         // 启动方向按“游戏横屏锁定/竖屏锁定”设置决定（见 applyOrientationLock）：
-        // 横屏锁定→SENSOR_LANDSCAPE（仍可左右 180° 对调旋转，不自动转竖屏）；
-        // 竖屏锁定→SENSOR_PORTRAIT；均未开启→SCREEN_ORIENTATION_FULL_SENSOR，
+        // 横屏锁定→LANDSCAPE（锁定单一横屏，含 180° 反向也不允许，不自动转竖屏）；
+        // 竖屏锁定→PORTRAIT；均未开启→SCREEN_ORIENTATION_FULL_SENSOR，
         // 无视系统自动旋转开关也随设备方向自动旋转
         applyOrientationLock();
         // 息屏/亮屏旋转守卫（用户规格）：游戏显示中息屏后重新亮屏保持原布局，亮屏瞬间不切换
@@ -103,7 +113,7 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
                         : Configuration.ORIENTATION_LANDSCAPE;
                 if (physical != frozenOrientation) {
                     // 亮屏后用户实际改变了持机姿态：解除冻结并按设置恢复旋转——
-                    // 横屏锁定→SENSOR_LANDSCAPE（仍不转竖屏）；竖屏锁定→SENSOR_PORTRAIT；
+                    // 横屏锁定→LANDSCAPE（单一横屏，含 180° 反向也不允许）；竖屏锁定→PORTRAIT；
                     // 两者均未开启→FULL_SENSOR（可横竖切换）
                     wakeRotationFrozen = false;
                     disable();
@@ -119,12 +129,19 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
         CrashHandler.getInstance().setScene("游戏-启动初始化");
         setupFullScreen();
         setContentView(R.layout.activity_ygo_game);
+        inflatedOrientation = getResources().getConfiguration().orientation;
 
         initViews();
+        // 整个决斗界面期间屏蔽左右边缘的系统手势返回（退出时恢复）：竖屏卡组网格贴屏边，
+        // 拖动最左/最右列的卡会被边缘返回抢走触摸而拖不动
+        ScreenEdgeUtil.blockEdgeBackGesture(this);
         initEngine();
         loadData();
         startWindbotListener();
         setupBackPressedHandler();
+        // 登记存活实例（主进程外部入口据此判「正在游戏」，见 isDuelSessionBusy）：须在派发直达
+        // 参数之前，使同一次 onCreate 里的 -r 判定就落在本实例状态上（新建时尚无对局→不拦）
+        publishLiveInstance();
 
         if (!handleDirectIntent(getIntent())) {
             getMainMenuDialog().showMainMenu();
@@ -135,22 +152,50 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
 
     /**
      * 按“游戏横屏锁定/竖屏锁定”设置应用显示方向：
-     * 横屏锁定→SENSOR_LANDSCAPE（锁定横屏，保留左右 180° 对调旋转，不会自动转竖屏）；
-     * 竖屏锁定→SENSOR_PORTRAIT（锁定竖屏，同理保留上下 180° 对调）；两者均未开启时
+     * 横屏锁定→LANDSCAPE（锁定单一横屏，不再跟随传感器，左右 180° 反向旋转不被允许）；
+     * 竖屏锁定→PORTRAIT（锁定单一竖屏，上下 180° 同样不允许）；两者均未开启时
      * 取 SCREEN_ORIENTATION_FULL_SENSOR（用户规格）：即使系统自动旋转未开启，
      * 也跟随设备物理方向在横/竖屏间自动旋转（FULL_SENSOR 无视系统自动旋转开关，
      * 区别于 USER——后者仍受系统开关阻断）。
+     * 锁定档不用 SENSOR_LANDSCAPE/SENSOR_PORTRAIT：那两种仍允许同轴 180° 对调，
+     * 玩家把机器转半圈显示会跟着倒过来（用户反馈）；LANDSCAPE/PORTRAIT 只认一个朝向。
      * configChanges 已声明 orientation|screenSize，旋转不重建 Activity。
      * 游戏内设置弹窗修改两个锁定开关后会直接调用本方法令设置立即生效。
      */
     public void applyOrientationLock() {
         if (AppsSettings.get().isLockSreenOrientation()) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         } else if (AppsSettings.get().isLockPortraitOrientation()) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         }
+        // 显式应用方向（游戏内设置弹窗改锁定开关、启动时）优先于「息屏亮屏保持原布局」：
+        // 先解除息屏冻结，否则随后的方向变化会在 onConfigurationChanged 里被冻结守卫当成
+        // 亮屏姿态变化直接吞掉——表现为窗口已转横屏、布局仍是 activity_ygo_game 的竖屏变体
+        // （卡片详情在上、layout_game_right 在下）。亮屏姿态监听随冻结一并停用，
+        // 下次息屏时由 freezeWakeRotation 重新启用
+        wakeRotationFrozen = false;
+        if (wakeRotationWatcher != null) {
+            wakeRotationWatcher.disable();
+        }
+        // 转向是异步的：正常由 onConfigurationChanged 重建；此处再挂一次延迟自愈，
+        // 覆盖个别 ROM 延迟/漏发 config change 的情形（方向不一致则重载布局变体）
+        mainHandler.postDelayed(this::ensureLayoutMatchesOrientation, ORIENTATION_SYNC_DELAY_MS);
+    }
+
+    /**
+     * 布局方向自愈：当前视图树 inflate 时的方向与当前 Configuration 不一致时重载布局变体。
+     * 兜底「窗口已转、布局没换」（息屏冻结吞掉 config change、个别 ROM 延迟/漏发）场景，
+     * 保证横屏锁定 ↔ 横屏布局（卡详在左 + layout_game_right 在右）、
+     * 竖屏锁定 ↔ 竖屏布局（卡详在上 + layout_game_right 在下）严格一致。
+     */
+    protected void ensureLayoutMatchesOrientation() {
+        if (isFinishing() || isDestroyed()) return;
+        int now = getResources().getConfiguration().orientation;
+        if (now == inflatedOrientation) return;
+        CrashHandler.getInstance().setScene("游戏-方向不一致自愈");
+        rebuildUiForOrientation();
     }
 
     /**
@@ -180,9 +225,11 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (isFinishing() || isDestroyed()) return;
-        // 息屏→亮屏冻结期的竞态兜底：冻结期内到达的方向变化不重建，保持息屏前布局，
-        // 待物理姿态跨轴变化经 wakeRotationWatcher 解除冻结后再按设置旋转
+        // 息屏→亮屏冻结期的竞态兜底：冻结期内到达的方向变化不主动重建，保持息屏前布局；
+        // 但系统若已把窗口转过去（此时视图树方向与当前 Configuration 已不一致），
+        // 仍补一次方向自愈重建，避免「窗口横屏、布局竖屏」的错配
         if (wakeRotationFrozen && newConfig.orientation != frozenOrientation) {
+            ensureLayoutMatchesOrientation();
             return;
         }
         rebuildUiForOrientation();
@@ -238,6 +285,7 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
 
         // 3) 重新加载布局变体并恢复沉浸式全屏
         setContentView(R.layout.activity_ygo_game);
+        inflatedOrientation = getResources().getConfiguration().orientation;
         setupFullScreen();
 
         // 4) Activity 共享视图引用重新绑定新树
@@ -251,9 +299,8 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
         if (chatInputUI != null) chatInputUI.bindChatInput(etChatInput);
         // 旋转后新输入框实例同步重绑联动工具：刷新静置上沿基准的采样视图（旧视图树作废）
         ImePopupAdjuster.bindChatInput(etChatInput);
-        // 横屏侧边六按钮列直接承载在新视图树 layout_game_right 内，把聊天输入框高度重新
-        // 同步为树内 btn_chat 实测高（旋转重建后新树默认尺寸需重算）
-        syncChatInputHeightToToggle();
+        // 新视图树的贴屏底按钮行重新按屏幕底部实际显示范围内缩（横屏不处理，与 initViews 同口径）
+        applyPortraitBottomEdgeInsets();
         // 聊天 UI 可见性在重建尾部统一重算（须等 layoutDeckEditor 等新引用就绪，见方法尾）
         // 三大管理器复用实例只重绑视图（保留 ignoreChain 时点三态/大厅聊天等业务状态），
         // 严禁触达 fieldCtl.hide()——会 clear 场面数据
@@ -395,6 +442,8 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
      * 卡片选中态同步取消（用户规格）：同一次按下还登记「落在决斗场之外」候选，抬手时若
      * 决斗场并未接住本次按下（即点的是其它按钮/聊天输入框/被弹窗层接管的位置），就取消金色
      * 呼吸外框与手卡抬升并收起气泡；决斗场内的点击由自己的拾取结果决定，外部不插手。
+     * 长按按住浏览已经把选中链改随手指按住的格（与点按同一套选中态），因此它同样受本判定
+     * 取消，但手指还按在场上时的并发触摸不取消（让位例外见 {@code GameFieldController#onOutsideGestureUp}）。
      * <p>
      * 聊天输入框失焦（用户规格）：按下点不在输入框上时取消其焦点并收起输入法，避免光标
      * 一直闪动、输入法已隐藏而焦点仍在输入框时再点输入框唤不起输入法；弹窗包装层转发
@@ -411,7 +460,12 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
             if (down) fieldCtl.hideFieldStatusTip();
         }
         if (down) {
-            ChatInputUI.clearFocusIfTouchedOutside(this, ev.getRawX(), ev.getRawY());
+            // 屏幕点与 DragFrameLayout 的归属判定同源：由「Activity 视图布局坐标 + 窗口原点」
+            // 推导，不与 getRawX/getRawY 混基准——沉浸式切换、虚拟键显隐、窗口平移后 raw
+            // 基与布局基会错开一个固定量，会让“点在输入框上/外”的判断整体偏移
+            int[] decorLoc = new int[2];
+            getWindow().getDecorView().getLocationOnScreen(decorLoc);
+            ChatInputUI.clearFocusIfTouchedOutside(this, ev.getX() + decorLoc[0], ev.getY() + decorLoc[1]);
         }
         boolean handled = super.dispatchTouchEvent(ev);
         GameFieldController.onOutsideGestureUp(this, ev.getActionMasked());
@@ -490,6 +544,13 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
     protected void onPause() {
         super.onPause();
         uiResumed = false;
+        // 退出决斗界面（finish）：提前到 onPause 就把宿主首页的方向请求还回竖屏——早于宿主
+        // onResume，宿主一露面屏幕就按竖屏转回；横屏锁定下宿主此前被 showLoadingBg 设成了
+        // LANDSCAPE，若首页此刻已被重建（hideLoadingBg 的恢复路径不执行），没有任何一层
+        // 会把方向改回去（用户反馈：退出后没有及时转回竖屏）
+        if (isFinishing()) {
+            YGOStarter.restoreHostOrientation();
+        }
         // 切到桌面/其他应用：暂停 BGM（不释放播放器，回前台原曲续播）
         if (soundManager != null) soundManager.pauseBGM();
     }
@@ -509,6 +570,11 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
     protected void onDestroy() {
         super.onDestroy();
         CrashHandler.getInstance().setScene("游戏-销毁中");
+        // 退出决斗界面：先从外部入口的存活登记里摘掉自己（仅当仍是本实例），否则首页的
+        // .yrp 打开会被一个已死界面报为「正在游戏」而永远拒绝
+        revokeLiveInstance();
+        // 退出决斗界面：恢复系统边缘手势返回（进入时屏蔽，见 onCreate）
+        ScreenEdgeUtil.restoreEdgeBackGesture(this);
         try {
             unregisterReceiver(screenStateReceiver);
         } catch (Exception ignored) {
@@ -530,6 +596,9 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
         lanModeDialog = null;
         createHostDialog = null;
         playerWaitingDialog = null;
+        // 大厅宿主窗：上面的各窗 dismiss 只会收起自己的层，宿主窗本身（及其持有的 Activity
+        // 与整棵视图树）必须在这里释放，否则销毁后单例仍引用已死 Activity
+        DialogLayerHost.release();
         // 释放设置弹窗（独立 PopupWindow，显示中销毁会 WindowLeaked）并清引用
         if (settingsDialog != null) {
             settingsDialog.dismiss();
@@ -558,6 +627,9 @@ abstract class YGOProActivityUi extends YGOProActivityBase {
         if (cardDetailPanel != null) {
             cardDetailPanel.onDestroy();
         }
+        // 退出决斗界面：兜底重申一次宿主方向（onPause 已先还过一次；系统回收等不走
+        // onPause 的销毁路径也在这里补上，幂等）
+        YGOStarter.restoreHostOrientation();
     }
 
     protected void setupBackPressedHandler() {

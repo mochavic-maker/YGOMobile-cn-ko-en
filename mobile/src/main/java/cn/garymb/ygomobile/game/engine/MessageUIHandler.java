@@ -6,9 +6,13 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import cn.garymb.ygomobile.game.gamefield.ClientCard;
+import cn.garymb.ygomobile.game.gamefield.EffectActivatableHints;
+import cn.garymb.ygomobile.game.gamefield.EffectActivationLedger;
 import cn.garymb.ygomobile.game.gamefield.GameField;
+import cn.garymb.ygomobile.render.card.CardDetailPanel;
 import cn.garymb.ygomobile.ui.dialogs.duel.DuelLogDialog;
 import ocgcore.DataManager;
+import ocgcore.enums.CardLocation;
 
 /** 网络对局消息的 UI 处理实现（自 GameMessageParser 拆出，对齐 gframe duelclient.cpp ClientAnalyze）：场地事件类 handler 由 DuelEventHandler 转发至此，共享状态经 engine 访问。 */
 public class MessageUIHandler {
@@ -49,6 +53,7 @@ public class MessageUIHandler {
                 return;
             // HINT_OPSELECTED（对齐 duelclient.cpp L1463-1472）：记「已选择」日志 + 居中 AC 文本动画
             case 4:
+                recordChosenChainEffect(data);
                 showActionMessage(DuelLogDialog.addOpSelectedLog(data));
                 return;
             // HINT_EFFECT（L1473-1478）：桌面端播效果图标动画，无提示栏文本，不显示
@@ -85,6 +90,11 @@ public class MessageUIHandler {
                         + " local=" + engine.localPlayer(player));
                 if (engine.localPlayer(player) == 1)
                     zones = (zones >>> 16) | (zones << 16);
+                // duelclient.cpp L1529-1568 逐位日志段：共享额外格两侧重复声明先去重
+                // （5↔6 互补位清一保本侧），再按位拼「我方/对方+区域名(序号)」记 sys1510；
+                // 只影响日志文本，不改 applyHintZone 入参的既有标注行为
+                int logZones = zones & ~(((zones & 0x20) << 17) | ((zones & 0x40) << 15));
+                logHintZones(logZones);
                 engine.field.applyHintZone(zones);
                 engine.mainHandler.post(() -> {
                     if (engine.listener != null) engine.listener.onFieldChanged();
@@ -117,6 +127,76 @@ public class MessageUIHandler {
         });
     }
 
+    /**
+     * 「卡的发动的同时选定要发动的效果」补记已发动账本（用户反馈：两颗心灵 24749710 发动同时选
+     * ①/②，发动后卡详对应序号段既不打勾也不置灰）：ocgcore {@code add_chain} 先发 MSG_CHAINING
+     *（携的是「卡的发动」effect 的 description，脚本多为 0）才在 case 3/5 问玩家挑哪个效果，
+     * 然后把本链的 triggering_effect 换成被选效果继续结算——服务端不会再重发一次 CHAINING，
+     * 本端只能从紧随其后的这条 HINT_OPSELECTED（值即被选效果的 description，processor.cpp
+     * L4279-4282 / L4363-4368）拿到它。
+     * <p>两条入口（同一段落幂等不重行）：
+     * ①{@link #recordChosenChainEffect} 挂在 {@code HINT_OPSELECTED} 上，只在 cteffect 分支
+     *（{@code ChainInfo.simChoicePending}，由本链 MSG_SELECT_EFFECTYN(94) 置位）生效——
+     * 这是<b>唯一能知道对手选了哪一段</b>的渠道（该回报双方广播）；
+     * ②{@link #recordChosenEffectByClick} 由 {@code OptionDialog} 在本端玩家点下候选项的当下
+     * 直接传入被点项：脚本自己调 {@code Duel.SelectOption} 供选的那一类（鬼计惰天使、
+     * 磁石战士 电磁地神等）核心不发任何回报，只能靠自己的点击记账。
+     * <p>不覆盖的情形（宁缺不错）：本链发动报文已指向某效果段落
+     *（{@code ChainInfo.descHasParagraph}，如 无限泡影 的 Stringid(id,0)）时不再补记，避开
+     * 代价替代（11/12/66）与「从手卡/盖放回合发动」许可标记（实测用 Stringid(id,1)）同轴串；
+     * 候选只有一项时核心不发选项窗、回报又只写系统串 65，本端无从知道是哪一段。
+     * <p>同步把 {@code currentChain.desc} 改写为被选效果，使后续 {@code markApplied} /
+     * {@code markVoided} / {@code markPledgeNegated}（均取 {@code ChainInfo.desc} 算 offset）
+     * 命中同一段落；发动区域沿用 MSG_CHAINING 的手卡/盖放痕迹推断口径。
+     * <p>补记同时摘除本卡码的可发动登记（{@link EffectActivatableHints#removeCode}）：该段已由
+     * 「此刻可发动」变成「已发动」，两份状态叠在同一段上时卡详只该出打勾与置灰。
+     */
+    public void recordChosenChainEffect(int descRaw) {
+        GameField.ChainInfo chain = engine.field.currentChain;
+        if (chain == null || chain.code <= 0 || !chain.simChoicePending) return;
+        applyChosenChainEffect(chain, descRaw, "hint");
+    }
+
+    /** 本端在选项窗里点定的一项就是本链实际发动的效果（不依赖核心回报） */
+    public void recordChosenEffectByClick(int descRaw) {
+        GameField.ChainInfo chain = engine.field.currentChain;
+        if (chain == null || chain.code <= 0) return;
+        applyChosenChainEffect(chain, descRaw, "click");
+    }
+
+    /** 两条入口共用的补记实现（src 只用于日志区分来源） */
+    private void applyChosenChainEffect(GameField.ChainInfo chain, int descRaw, String src) {
+        if (engine.suppressLedgerRecord) return;
+        if (!EffectActivatableHints.belongsTo(chain.code, descRaw)) {
+            // 候选只有一项时 ocgcore 不发 MSG_SELECT_OPTION，case 4 还把本条回报写成固定系统串
+            // 65「使用效果」（processor.cpp L4282 的 `select_options.size() > 1 ? … : 65`）——
+            // 此时本端只知道「发动同时确实带上了一个效果」但无从得知是哪一段，不猜、只落盘
+            if (descRaw == 65) {
+                Log.i(TAG, "simultaneous cteffect activated but core reported sys65"
+                        + " (single candidate): paragraph unknown, code=" + chain.code);
+            }
+            return;
+        }
+        if (chain.descHasParagraph) {
+            Log.d(EffectActivatableHints.MARK_TAG, "use-skip(" + src + ") code=" + chain.code
+                    + " 本链发动报文已指向效果段落 desc=0x" + Integer.toHexString(chain.desc));
+            return;
+        }
+        int actLoc = chain.location & 0x7f;
+        ClientCard card = chain.chainCard;
+        if (card != null) {
+            if (card.actFromHand) actLoc = CardLocation.Hand.value();
+            else if (card.actFromSet) actLoc = CardLocation.SpellZone.value();
+        }
+        Log.d(EffectActivatableHints.MARK_TAG, "use-choose(" + src + ") code=" + chain.code
+                + " desc=0x" + Integer.toHexString(descRaw));
+        EffectActivationLedger.record(chain.code, descRaw, chain.controler,
+                engine.field.turnCount, actLoc);
+        chain.desc = descRaw;
+        EffectActivatableHints.removeCode(chain.code);
+        CardDetailPanel.refreshCardDetailMarks(chain.code);
+    }
+
     /** MSG_HINT 居中消息文本动画（duelclient.cpp L1463-1521：SetStaticText+PopupElement+WaitFrameSignal(40)）：网络线程调用，经 UI 层 SpecEffectOverlay 于右侧中央以 12sp 小字展示，并设约 40 帧动画屏障使 isAnyAnimationBusy 在持有期内恒真以串行插入后续消息。 */
     void showActionMessage(String text) {
         if (text == null || text.isEmpty()) return;
@@ -127,6 +207,47 @@ public class MessageUIHandler {
         });
         engine.animHoldUntilMs = Math.max(engine.animHoldUntilMs,
                 System.currentTimeMillis() + 40L * 17L);
+    }
+
+    /**
+     * HINT_ZONE 逐位区域宣告日志（对齐 duelclient.cpp L1536-1568 的 filter 扫位循环）：每个命中位
+     * 拼「我方(102)/对方(103) + 怪兽区(1002)/额外怪兽区(1081)/魔法陷阱区(1003)/场地区(1008)/
+     * 灵摆区(1009) + (序号)」记 sys1510「玩家选择了：[%ls]」；只记日志，桌面版本分支不弹 AC 文本
+     */
+    private void logHintZones(int zones) {
+        ocgcore.StringManager sm = DataManager.get().getStringManager();
+        for (int filter = 1; filter != 0; filter <<= 1) {
+            int s = filter & zones;
+            if (s == 0) continue;
+            StringBuilder str = new StringBuilder();
+            if ((s & 0xffff) != 0) {
+                str.append(sm.getSystemString(102, "我方"));
+            } else if ((s & 0xffff0000) != 0) {
+                str.append(sm.getSystemString(103, "对方"));
+                s >>>= 16;
+            }
+            if ((s & 0x1f) != 0) {
+                str.append(sm.getSystemString(1002, "怪兽区"));
+            } else if ((s & 0x60) != 0) {
+                str.append(sm.getSystemString(1081, "额外怪兽区"));
+            } else if ((s & 0xff00) != 0) {
+                s >>>= 8;
+                if ((s & 0x1f) != 0) {
+                    str.append(sm.getSystemString(1003, "魔法陷阱区"));
+                } else if ((s & 0x20) != 0) {
+                    str.append(sm.getSystemString(1008, "场地区"));
+                } else if ((s & 0xc0) != 0) {
+                    str.append(sm.getSystemString(1009, "灵摆区"));
+                }
+            }
+            int seq = 1;
+            for (int i = 1; i < 0x100; i <<= 1) {
+                if ((s & i) != 0) break;
+                ++seq;
+            }
+            str.append('(').append(seq).append(')');
+            DuelLogDialog.addLog(DuelLogDialog.formatSelected(str.toString()));
+        }
     }
 
     public void onWaiting() {
@@ -196,9 +317,10 @@ public class MessageUIHandler {
         engine.field.dInfo.lp[p0] = lp0;
         engine.field.dInfo.lp[p1] = lp1;
         // ClientField::Initial（duelclient.cpp L1644-1652）：帧内 deckc/extrac 直接用，为双方卡组/
-        // 额外创建全部 ClientCard（背面朝下、带堆叠高度）。与 C++ 一致，本端不留任何张数缓存、
-        // 不做回退：服务端把帧内张数留 0 时就同样不建堆叠。观战席位也不补建手卡——开局发牌属隐私，
+        // 额外创建全部 ClientCard（背面朝下、带堆叠高度）。张数恒以帧内值为准，不做估算回退：
+        // 服务端把帧内张数留 0 时就同样不建堆叠。观战席位也不补建手卡——开局发牌属隐私，
         // 引擎不给观战下发手卡的 MSG_MOVE，桌面 gframe 同样不显示双方手卡。
+        // 本次建堆的张数同时进了 GameField 的自愈留存：之后若被切界面清过场，按它回填。
         engine.field.initial(p0, deck0, extra0, 0);
         engine.field.initial(p1, deck1, extra1, 0);
         // 回放（含带消息流录像 MSG_START）不切 DUELING 状态：该状态会经 EngineCallbackDelegate 弹底部行动区，回放左侧面板只应显示录像控制条
@@ -262,10 +384,43 @@ public class MessageUIHandler {
     }
 
     public void onSelectEffectYn(ByteBuffer data) {
+        noteSimultaneousChoice(data);
         if (engine.replayMode) return;
         engine.mainHandler.post(() -> {
             if (engine.listener != null) engine.listener.onSelectRequired(12, data);
         });
+    }
+
+    /**
+     * 记下「卡的发动的同时挑选要发动的效果」的询问（用户反馈：与发动附带效果的永续陷阱，
+     * 卡详①②段既不可发动呼吸、发动后也不打勾）：ocgcore {@code add_chain} 的 cteffect 分支在
+     * 链已挂上之后才问玩家挑哪个效果（processor.cpp L4239-4248），候选效果的 description 不进
+     * 命令/连锁选项，只在随后的 MSG_SELECT_OPTION（多于一项时）与 HINT_OPSELECTED 里出现；
+     * 而本条 MSG_SELECT_EFFECTYN 携的 desc 是固定系统串 94「是否现在使用这张卡的效果？」。
+     * <p>把「本链走过 cteffect 分支」记在当前链上，供 {@code OptionDialog} 登记候选段落与
+     * {@link #recordChosenChainEffect} 补记账本时作门槛：同样会弹选项窗的
+     * {@code required_handorset_effects} 分支（从手卡/盖放回合发动的许可标记效果）候选串与效果
+     * 序号同轴，不加区分即会把没发动过的段落标成已发动（实测 无限泡影 10045474、
+     * 拮抗胜负 15693423 等脚本给 TRAP_ACT_IN_HAND 标记设的正是 Stringid(id,1)）。
+     * <p>报文双方广播（只发给被询问者的只有应答权，不影响登记），对方卡的补记同样需要本标志；
+     * 只在派发链上读不消费，用 duplicate 保持原缓冲位置交给 UI 层弹窗。
+     */
+    private void noteSimultaneousChoice(ByteBuffer data) {
+        if (data == null) return;
+        try {
+            ByteBuffer dup = data.duplicate();
+            dup.order(ByteOrder.LITTLE_ENDIAN);
+            if (dup.remaining() < 13) return;
+            dup.get(); // selecting_player（询问对象，双方都会收到本条）
+            int code = dup.getInt();
+            dup.position(dup.position() + 4); // info_location: c l s flag
+            int desc = dup.getInt();
+            if (desc != 94) return;
+            GameField.ChainInfo chain = engine.field.currentChain;
+            if (chain != null && chain.code == code) chain.simChoicePending = true;
+        } catch (Exception ignored) {
+            // 报文不完整/被旧服务端遮蔽：不记标志即不补记，宁缺不错
+        }
     }
 
     public void onSelectYesNo(ByteBuffer data) {
@@ -326,7 +481,9 @@ public class MessageUIHandler {
 
     public void onSelectPlace(int player, int count, int fieldMask) {
         if (engine.replayMode) return;
-        engine.clearCommandFlags();
+        // 选格属于发动流程的中途询问：只收命令态，不动可发动段落登记（否则从手卡发动魔陷
+        // 时，玩家点下「发动」→选魔陷区这一步就把刚发动那张卡的呼吸抹掉了）
+        engine.clearCommandFlags(true);
         engine.selectFieldPlayer = player;
         engine.selectFieldCount = count;
         engine.selectFieldMask = ~fieldMask;
@@ -446,7 +603,8 @@ public class MessageUIHandler {
 
     public void onSelectDisfield(int player, int count, int fieldMask) {
         if (engine.replayMode) return;
-        engine.clearCommandFlags();
+        // 禁用区域与选格同类：不抹可发动段落登记（见 onSelectPlace）
+        engine.clearCommandFlags(true);
         engine.selectFieldPlayer = player;
         engine.selectFieldCount = count;
         engine.selectFieldMask = ~fieldMask;

@@ -19,6 +19,7 @@ import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.ImageSpan;
 import android.text.style.LineBackgroundSpan;
+import android.util.Log;
 import android.util.SparseArray;
 import android.view.View;
 import android.widget.ImageView;
@@ -33,11 +34,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.Stack;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 import cn.garymb.ygomobile.AppsSettings;
 import cn.garymb.ygomobile.game.deck.CardSearcherManager;
+import cn.garymb.ygomobile.game.deck.CardSearcherManagerBase;
 import cn.garymb.ygomobile.game.gamefield.GameField;
 import cn.garymb.ygomobile.game.gamefield.ClientCard;
 import cn.garymb.ygomobile.game.gamefield.EffectActivatableHints;
@@ -100,6 +104,18 @@ class CardInfoBinder {
      */
     private CardListHandler deckCardListHandler;
 
+    /**
+     * 卡组编辑检索词供体（{@code DeckEditorManager} 注入 {@code cardSearcherManager::getKeywordText}，
+     * 退出编辑置空）：非空且当前词不为空时，卡名与描述里完全匹配该词的子段同样铺半透明灰底
+     *（用户新规格，与 {@code CardDetail}/{@code CardSearcher} 的关键词高亮同口径）。
+     * <p>取供体而不是推进一个定值：每次绑定现取，玩家改完检索词再点下一张卡就是新词，
+     * 不需要在输入监听里多挂一条刷新链。
+     */
+    private Supplier<String> keywordSource;
+    /** {@link #keywordSource} 是否由关键词卡片列表弹窗临时挂上（面板收口时要摘，
+     *  否则关掉弹窗后随便点张场卡仍带着上一个搜索词的高亮） */
+    private boolean dialogKeywordOwned;
+
     /** 关联卡片入口（横竖屏布局同 ID btn_related_cards，ic_related 图标 ImageButton）：
      *  由 CardDetailPanel 注入，仅当前卡存在关联卡时显示；类型用 View 兼容不同布局容器 */
     private View btnRelatedCards;
@@ -114,6 +130,10 @@ class CardInfoBinder {
 
     // 异步线程池用于关联卡片和高亮词存在性检查
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
+    /** 已随 Activity 销毁释放（见 {@link #onDestroy()}）：此后迟到的 Handler 回调（防抖计时）与
+     *  静态登记簿通知一律不再提交后台任务、也不再碰视图——池已 shutdown，再 execute 会抛
+     *  RejectedExecutionException 直接崩主线程（用户反馈的 FATAL） */
+    private volatile boolean released;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     /** 关键词点击导航回调（卡组编辑模式复用卡详高亮，点击直接作用到卡组搜索列表） */
@@ -134,6 +154,11 @@ class CardInfoBinder {
     /** 由 CardDetailPanel 转发 DeckEditorManager 的注入：非空即卡组编辑态，关联卡直接进搜索结果列表 */
     public void setDeckCardListHandler(CardListHandler handler) {
         this.deckCardListHandler = handler;
+    }
+
+    /** 由 CardDetailPanel 转发卡组编辑器的检索词供体（退出卡组编辑时置空，决斗态不带高亮） */
+    public void setKeywordHighlightSource(Supplier<String> source) {
+        this.keywordSource = source;
     }
 
     /** 由 CardDetailPanel.bindViews 注入关联卡片入口引用（用于随当前卡刷新显隐） */
@@ -241,6 +266,18 @@ class CardInfoBinder {
     }
 
     void showCard(ClientCard clientCard) {
+        showCard(clientCard, null, -1);
+    }
+
+    /**
+     * 同上，并带上「持续适用中效果」列表行展示的时长语子句（用户新规格：点列表行进详情时，
+     * 把列表里那句文本在详情描述中铺上半透明灰色底，玩家能一眼对上号）。
+     *
+     * @param clause       列表行文本（null/空＝普通点卡，不带高亮）
+     * @param clauseOffset 该子句所属段落的文档序（子句取自 cdb 短标签而在描述里找不到原文时，
+     *                     退回按整段铺设；无则 -1）
+     */
+    void showCard(ClientCard clientCard, String clause, int clauseOffset) {
         // 卡码经 displayCode 取：场上里侧卡一旦被公开（POS_REVEAL 解遮蔽 / 泡影类 POS_CHANGE 携码），
         // 后续遮蔽零码查询即便洗回 code 也留有 chain_code 备份，仍按公开码显示详情
         //（对齐 event_handler.cpp L1673 hover 只判 mcard->code 即 ShowCardInfo 的语义）
@@ -261,9 +298,15 @@ class CardInfoBinder {
         // 不经此门，登记簿/账本变化仍能即时落到展示中的卡详
         if (layout != null && layout.getVisibility() == View.VISIBLE
                 && currentDisplayCard != null && code == currentCardCode
-                && displayedSide == (clientCard.controler == 1 ? 1 : 0)) {
+                && displayedSide == (clientCard.controler == 1 ? 1 : 0)
+                && sameApplyingClause(clause, clauseOffset, code)) {
             return;
         }
+        // 高亮随本次展示写入：卡码一并记下（见 applyingClauseCode），换卡后自动失效，
+        // 不靠各入口逐个清除，避免残染到下一张卡
+        applyingClause = clause;
+        applyingClauseOffset = clauseOffset;
+        applyingClauseCode = code;
 
         Card cardData = DataManager.get().getCardManager().getCard(code);
         if (cardData == null) {
@@ -379,7 +422,12 @@ class CardInfoBinder {
 
     /** 释放资源 */
     void onDestroy() {
+        released = true;
         stopGlowBreath();
+        // 挂起的标记刷新（scheduleMarksRefresh 的 40ms 防抖）不得到销毁后再绑一次描述
+        mainHandler.removeCallbacks(marksRefreshTick);
+        // 静态登记簿通知（发动登记/视角切换）不再摸到已销毁的实例
+        if (sActiveBinder == this) sActiveBinder = null;
         executorService.shutdown();
     }
 
@@ -429,7 +477,8 @@ class CardInfoBinder {
         if (tvCardName == null) return;
         String name = cardData.Name;
         if (name == null || name.isEmpty()) name = "Unknown Card";
-        tvCardName.setText(name + "[" + code + "]");
+        // 卡组编辑检索词非空时，卡名里完全匹配的那段也铺灰底（用户新规格，与 CardSearcher 一致）
+        tvCardName.setText(paintKeywordMatches(name + "[" + code + "]"));
     }
 
     //卡名根据getGameCode()判断显示（规则同名卡显示本家卡名），卡图仍使用card.Code
@@ -440,7 +489,7 @@ class CardInfoBinder {
         String name = (gameCard != null && gameCard.Name != null && !gameCard.Name.isEmpty())
                 ? gameCard.Name : cardData.Name;
         if (name == null || name.isEmpty()) name = "Unknown Card";
-        tvCardName.setText(name + "[" + gameCode + "]");
+        tvCardName.setText(paintKeywordMatches(name + "[" + gameCode + "]"));
     }
 
     private void bindCardSetname(Card cardData) {
@@ -529,7 +578,7 @@ class CardInfoBinder {
     private void bindCardDesc(Card cardData, List<EffectRef> effectRefs,
                               List<Integer> ourGlowOffsets, List<Integer> oppGlowOffsets,
                               boolean plainFirst) {
-        if (tvCardDesc == null) return;
+        if (tvCardDesc == null || released || executorService.isShutdown()) return;
         // 记录当前展示的卡，供关键词 queryable 判定（唯一命中即当前卡自身则视为不可查）
         currentDisplayCard = cardData;
         final int gen = ++bindGen;
@@ -547,6 +596,10 @@ class CardInfoBinder {
                 ? Collections.<Integer>emptyList() : new ArrayList<>(ourGlowOffsets);
         final List<Integer> oppGlow = oppGlowOffsets == null || oppGlowOffsets.isEmpty()
                 ? Collections.<Integer>emptyList() : new ArrayList<>(oppGlowOffsets);
+        // 诊断（统一 tag EffectMark）：卡详每次绑定把两份输入原样落盘——上面无论报文、
+        // 登记还是记账哪一环断了，在此都能一眼看出（ours/opps 空即可发动没登记，usedIds 空即没记账）
+        Log.d(EffectActivatableHints.MARK_TAG, "bind code=" + cardData.Code + " side=" + displayedSide
+                + " refs=" + usedIds.size() + " ourGlow=" + ourGlow + " oppGlow=" + oppGlow);
         // 纯文本立即显示（描述先可读，不等待任何扫描）；刷新态保留旧标记文本不铺纯文本
         if (plainFirst) tvCardDesc.setText(desc);
         // 关键词解析 + 高亮 spannable 构建 + queryable 判定（缓存未命中为全卡表扫描）+
@@ -554,15 +607,21 @@ class CardInfoBinder {
         // 主线程被反复阻塞（表现为点卡无响应“卡死”），且与后台线程并发读写普通 HashMap
         // 缓存可能死循环。结果按代际回主线程：绑定过期的任务直接丢弃。
         final Card card = cardData;
+        // 卡组编辑检索词在 UI 线程现取（后台线程不碰 EditText）：卡名与描述共用同一份
+        final List<String> searchTerms = keywordTerms();
         executorService.execute(() -> {
             if (gen != bindGen) return;
             List<String> keywords = new ArrayList<>();
-            // 关键词高亮构建后再叠加已发动效果标记（命中行灰+绿勾，用户规格）
-            final CharSequence marked = markUsedEffects(buildStyledDesc(desc, card, keywords), desc,
-                    usedIds, ourGlow, oppGlow);
+            // 关键词高亮构建后再叠加已发动效果标记（命中行灰+绿勾，用户规格），
+            // 最后依次铺持续适用列表子句与卡组编辑检索词的半透明灰底（用户新规格，
+            // 都只做完全匹配，需在插完打勾前缀的最终文本上定位）
+            final CharSequence marked = paintKeywordMatches(
+                    applyApplyingClauseHighlight(
+                            markUsedEffects(buildStyledDesc(desc, card, keywords), desc,
+                                    usedIds, ourGlow, oppGlow)), searchTerms);
             List<Card> related = relatedCards(card, keywords);
             mainHandler.post(() -> {
-                if (gen != bindGen || tvCardDesc == null) return;
+                if (released || gen != bindGen || tvCardDesc == null) return;
                 tvCardDesc.setText(marked);
                 tvCardDesc.setMovementMethod(LinkMovementMethod.getInstance());
                 // 背景呼吸驱动环（新规格1/2）：EffectBgBreathSpan 的相位按 uptimeMillis 现算，
@@ -612,6 +671,8 @@ class CardInfoBinder {
         // 拆行/分段/分框/文档序映射与「决斗中只能使用1次」条款判定统一由 EffectParagraphs 承载
         //（与持续适用效果提示同源，规则详见该类注释），本处只取其只读结果做标记与铺色
         EffectParagraphs model = EffectParagraphs.build(desc);
+        Log.d(EffectActivatableHints.MARK_TAG, "mark paras=" + model.paragraphCount
+                + " lines=" + model.paraOf.length + " nowTurn=" + EffectActivationLedger.getCurrentTurn());
         List<int[]> lines = model.lines;
         int[] paraOf = model.paraOf;
         int lineCount = paraOf.length;
@@ -627,11 +688,21 @@ class CardInfoBinder {
             if (uid <= DataManager.MAX_STRING_ID) continue;
             int offset = (int) (uid & 0xf);
             int head = model.firstLineOf(offset);
-            if (head < 0) continue;
+            if (head < 0) {
+                Log.d(EffectActivatableHints.MARK_TAG, "ref no-para offset=" + offset
+                        + " paras=" + model.paragraphCount + " side=" + ref.side + " turn=" + ref.turn);
+                continue;
+            }
             // 回合门控（用户规格3）：1回合1次类标记随回合轮转过期（MSG_WIN/MSG_START 整账
             // 清空后只剩当回合）；引擎不下发限制类别（MSG_CHAINING 仅 code/loc/desc），
             // 故非当回合记录需命中段落块的「决斗中只能使用1次」类条款才持续显示
-            if (ref.turn != nowTurn && !model.isPerDuel(offset)) continue;
+            if (ref.turn != nowTurn && !model.isPerDuel(offset)) {
+                Log.d(EffectActivatableHints.MARK_TAG, "ref expired offset=" + offset
+                        + " turn=" + ref.turn + " now=" + nowTurn + " perDuel=false");
+                continue;
+            }
+            Log.d(EffectActivatableHints.MARK_TAG, "ref mark offset=" + offset
+                    + " headLine=" + head + " side=" + ref.side);
             markParagraph(mark, paraOf, head, ref.side == 0 ? 2 : 1);
         }
         // 通讯可发动效果段落（绿/黄呼吸点与 conti_act 动画同源数据：MSG_SELECT_* 选项 desc
@@ -650,10 +721,16 @@ class CardInfoBinder {
             // （holo_blue_bright 背景 50%↔20% 透明度呼吸，用户新规格：文字外发光不够明显），
             // 不插前缀不置灰，与已发动块同款自下而上处理互不干扰；glowSide 仅用于同段归属
             // 分块合并（双方同段都可发动时合为一块），不再按半场分色
+            // <p>但必须让位给「已发动」（mark!=0）：本卡码的段落被命令/连锁询问登记为可发动后
+            // 玩家立刻发动了它，登记簿条目要到下一条命令询问才过期，同一段便同时命中两种状态——
+            // 呼吸块在此 continue 会把打勾与置灰整段吞掉，表现为「魔陷发动后①②不打勾」
+            //（与发动同时挑效果的永续陷阱尤其明显：候选段落是登记在选项窗那一刻才写入的，
+            //  紧接着的 HINT_OPSELECTED 又把它记进账本，两者必然叠在同一段上）
             int gi = paraOf[i];
-            if (gi >= 0 && glowSide[i] != 0) {
+            if (gi >= 0 && glowSide[i] != 0 && mark[i] == 0) {
                 int g = i;
-                while (g - 1 >= 0 && glowSide[g - 1] == glowSide[i] && paraOf[g - 1] == gi) g--;
+                while (g - 1 >= 0 && glowSide[g - 1] == glowSide[i] && paraOf[g - 1] == gi
+                        && mark[g - 1] == 0) g--;
                 int gs = lines.get(g)[0], ge = lines.get(i)[1];
                 if (gs < ge) {
                     sb.setSpan(new EffectBgBreathSpan(COLOR_ACTIVATABLE_BG), gs, ge,
@@ -709,6 +786,144 @@ class CardInfoBinder {
                 SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
+    /**
+     * 「持续适用中效果」列表行带过来的子句与其段落序（用户新规格）：列表只展携时长语的
+     * 那一句，点行进详情后要在完整描述里把同一句铺半透明灰底。随展示卡码生效（见
+     * {@link #applyingClauseCode}）：换卡、回卡表展示、普通点卡都不再命中，不需逐入口清除。
+     */
+    private String applyingClause;
+    private int applyingClauseOffset = -1;
+    private int applyingClauseCode;
+
+    /** 本次点卡请求与当前展示态高亮是否一致（同卡码下子句与段落序全等才算一致）：
+     *  不一致时必须放行重绑，否则同卡另一条目（同段不同句）点下去什么变化都不发 */
+    private boolean sameApplyingClause(String clause, int offset, int code) {
+        if (code != applyingClauseCode) return false;
+        String cur = applyingClause;
+        String want = clause == null ? "" : clause;
+        return want.equals(cur == null ? "" : cur) && offset == applyingClauseOffset;
+    }
+
+    /** 完全匹配段的背底色（用户新规格：半透明灰色）：取已发动置灰同色降到 30% alpha 压在场
+     *  面板深色底上成一条柔和灰带，不损害文字可读性，也不改前景色（与已发动置灰/高亮词蓝白色共存）；
+     *  「持续适用中效果」列表子句与卡组编辑检索词两处高亮共用同一色 */
+    private static final int COLOR_EXACT_MATCH_BG =
+            (0x4D << 24) | (YGOUtil.c(R.color.grayDark) & 0x00FFFFFF);
+
+    /**
+     * 把列表那一行展示的时长语子句在卡详描述里铺半透明灰底（用户新规格）：
+     * <p><b>只铺完全匹配的文本</b>（与 {@code CardDetailBase.highlightKeywordBackground} 的
+     * cardsearcher 同口径）：先按整行原文定位；整行找不到时按空格拆回各句逐个定位——解算器
+     * 把同段多个适用句以空格拼成一行（召唤誓约行同款），拼后的整串在描述里不连续，
+     * 但每一小句各自都是描述里的原文。两档都不中即不铺（绝不为“至少亮点什么”而把整段
+     * 涂上——那会把列表里没有的文字也染上背景，用户反馈的错高亮就是这么来的）。
+     * <p>在 {@link #markUsedEffects} 之后执行：那里会插打勾前缀改变偏移，故一律在最终文本上
+     * 重新定位，不拿描述下标。后台线程执行，只读写 span 不触视图。
+     */
+    private CharSequence applyApplyingClauseHighlight(CharSequence styled) {
+        String clause = applyingClause;
+        if (clause == null || clause.isEmpty() || styled == null
+                || currentCardCode != applyingClauseCode) {
+            return styled;
+        }
+        SpannableStringBuilder sb = styled instanceof SpannableStringBuilder
+                ? (SpannableStringBuilder) styled : new SpannableStringBuilder(styled);
+        String shown = sb.toString();
+        int painted = paintSpanAt(sb, shown, clause);
+        if (painted == 0) {
+            // 一行可能拼了多句（空格为解算器的拼接符）：逐句各自完全匹配后铺设
+            for (String part : clause.split("\\s+")) {
+                String sPart = part.trim();
+                // 短于 6 字的片段极易命中描述里同形的零碎词，宁可不铺
+                if (sPart.length() < 6) continue;
+                painted += paintSpanAt(sb, shown, sPart);
+            }
+        }
+        if (painted == 0) {
+            Log.d(EffectActivatableHints.MARK_TAG, "clause-bg miss code=" + currentCardCode
+                    + " offset=" + applyingClauseOffset + " clause=" + clause);
+            return styled;
+        }
+        Log.d(EffectActivatableHints.MARK_TAG, "clause-bg code=" + currentCardCode
+                + " spans=" + painted + " len=" + clause.length());
+        return sb;
+    }
+
+    /** 把一段原文在文本里的每一处完全匹配都铺上灰底（不做任何模糊/部分匹配） */
+    private static int paintSpanAt(SpannableStringBuilder sb, String shown, String needle) {
+        int n = needle.length();
+        if (n == 0) return 0;
+        int painted = 0;
+        int from = 0, at;
+        while ((at = shown.indexOf(needle, from)) >= 0) {
+            if (paintClauseSpan(sb, at, at + n) == 0) break;
+            painted++;
+            from = at + n;
+        }
+        return painted;
+    }
+
+    /**
+     * 卡组编辑当前的检索分词（UI 线程现取，取不到供体/非卡组编辑态即空表）：切词复用
+     * 卡组筛选同一实现 {@code CardSearcherManagerBase.splitKeywordTerms}（已小写归一），
+     * 保证铺色的就是筛选真正命中的那些字。
+     */
+    private List<String> keywordTerms() {
+        Supplier<String> src = keywordSource;
+        if (src == null) return Collections.emptyList();
+        String raw;
+        try {
+            raw = src.get();
+        } catch (RuntimeException bad) {
+            return Collections.emptyList();
+        }
+        if (raw == null || raw.trim().isEmpty()) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        for (String term : CardSearcherManagerBase.splitKeywordTerms(raw)) {
+            if (term == null || term.length() < 2) continue;
+            // 排除项 -xx 与串名项 @字段 不是要在文本里铺色的字（与 matchesKeywordTerms 同取舍）；
+            // 去前缀后仍不够两字的同样不铺，避免单字命中整屏
+            if (term.startsWith("-")) continue;
+            String body = term.startsWith("@") ? term.substring(1) : term;
+            if (body.length() < 2) continue;
+            out.add(body);
+        }
+        return out;
+    }
+
+    /**
+     * 给文本里与检索词完全匹配的每一段铺半透明灰底（用户新规格：卡组编辑卡名/描述与
+     * cardsearcher 同款）：比较不区分大小写（卡组筛选命中也是 lower-case contains）。
+     * <p>小写化后长度变了（个别变音符号）时不敢拿小写下标回原句取值，本段文本直接放弃铺色，
+     * 以免坐标落在错位的位置上。
+     */
+    private static CharSequence paintKeywordMatches(CharSequence src, List<String> terms) {
+        if (src == null || terms == null || terms.isEmpty()) return src;
+        String text = src.toString();
+        String low = text.toLowerCase(Locale.ROOT);
+        if (low.length() != text.length()) return src;
+        SpannableStringBuilder sb = src instanceof SpannableStringBuilder
+                ? (SpannableStringBuilder) src : new SpannableStringBuilder(src);
+        int painted = 0;
+        for (String term : terms) {
+            painted += paintSpanAt(sb, low, term);
+        }
+        return painted == 0 ? src : sb;
+    }
+
+    /** 重载：按当时供体取词后铺色（卡名绑定在主线程同步走本路，描述在后台线程用上面的列表版） */
+    private CharSequence paintKeywordMatches(CharSequence src) {
+        return paintKeywordMatches(src, keywordTerms());
+    }
+
+    /** 给一段完全匹配区间铺灰底（区间非法、越界或空段时计 0，调用方据此退级） */
+    private static int paintClauseSpan(SpannableStringBuilder sb, int start, int end) {
+        if (start < 0 || end <= start || end > sb.length()) return 0;
+        sb.setSpan(new ClauseBgSpan(COLOR_EXACT_MATCH_BG), start, end,
+                SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return 1;
+    }
+
     /** 可发动效果段落背景呼吸基色（用户新规格：柔和向外渐变透明的荧光绿晕染，不再按
      *  半场分色；询问卡是否发动/是否连锁带呼吸点的卡与命令绿点同源登记，
      *  点击同样命中本色呼吸段） */
@@ -741,9 +956,9 @@ class CardInfoBinder {
      *  传入的 text 为原始文本 CharSequence（不再是旧版的 Layout 自身）；旧运行时（API<35）接口
      *  则只有 10 参抽象方法——只实现其中一个会分别在新版不绘制（instanceof Layout 早退）/旧版
      *  AbstractMethodError，故两个重载都写并共享同一段自适应绘制逻辑（10 参版在 compileSdk 35
-     *  下不存在不可标 @Override，靠运行时签名分派）。旧版 Layout 路径用 getPrimaryHorizontal 取
-     *  字级 x；新版原文本路径拿不到 Layout，退回整行 left..right 胶囊（呼吸段按整段铺设，实际
-     *  贴合）；相位取 uptimeMillis 现算，由 {@link #glowBreathTick} 周期性重 setText 驱动刷新
+     *  下不存在不可标 @Override，靠运行时签名分派）。两条路径都经 {@link #lineSpanSegment} 取
+     *  span 在本行内的精确区间（旧版取 Layout 字级坐标，新版用画笔量行首→交点字宽），不再按
+     *  整行铺设；相位取 uptimeMillis 现算，由 {@link #glowBreathTick} 周期性重 setText 驱动刷新
      *  （TextView 缓存 Layout，单纯 invalidate 不会重跑绘背景）；与高亮词前景 span/下划线/点击
      *  span 叠加共存 */
     private static final class EffectBgBreathSpan implements LineBackgroundSpan {
@@ -767,44 +982,9 @@ class CardInfoBinder {
 
         private void drawBreath(Canvas c, Paint p, int left, int right, int top, int bottom,
                                 CharSequence text, int start, int end) {
-            // 旧版传入的是 Layout 自身（可取字级水平坐标）；API 35+ 传入原始文本
-            Layout layout = (text instanceof Layout) ? (Layout) text : null;
-            CharSequence buf = layout != null ? layout.getText() : text;
-            if (!(buf instanceof android.text.Spanned)) return;
-            android.text.Spanned sp = (android.text.Spanned) buf;
-            int ss = sp.getSpanStart(this), se = sp.getSpanEnd(this);
-            int s, e;
-            if (ss >= 0 && se > ss) {
-                s = Math.max(start, ss);
-                e = Math.min(end, se);
-            } else {
-                // 查不到自身区间（平台副本异常等边角）：drawBackground 被调到本行本身即说明
-                // span 与该行相交，按整行区间铺设，不让定位失败导致整体不可见
-                s = start;
-                e = end;
-            }
-            if (s >= e) return;
-            float sx, ex;
-            if (layout != null) {
-                sx = left;
-                ex = right;
-                try {
-                    float xs = layout.getPrimaryHorizontal(s);
-                    float xe = layout.getPrimaryHorizontal(Math.max(s, e - 1));
-                    if (xe > xs + 0.5f) {
-                        // 末字符右缘：再加一个字宽估计，不超出本行右界
-                        xe = Math.min(xe + p.measureText(buf.subSequence(Math.max(s, e - 1), e).toString()), right);
-                    }
-                    if (xe > xs) { sx = xs; ex = xe; }
-                } catch (RuntimeException bad) {
-                    sx = left;
-                    ex = right;
-                }
-            } else {
-                sx = left;
-                ex = right;
-            }
-            if (ex <= sx) return;
+            float[] seg = lineSpanSegment(this, left, right, text, start, end, p);
+            if (seg == null) return;
+            float sx = seg[2], ex = seg[3];
             float p0 = 0.5f + 0.5f * (float) Math.sin(
                     (double) android.os.SystemClock.uptimeMillis() * GLOW_BREATH_RAD_PER_MS);
             int a = (int) (0x1A + 0x33 * p0); // alpha ≈10%..30% 随相位循环
@@ -816,6 +996,114 @@ class CardInfoBinder {
                     new float[]{0f, 0.10f, 0.90f, 1f}, Shader.TileMode.CLAMP));
             c.drawRoundRect(sx, y0, ex, y1, rad, rad, paint);
             paint.setShader(null);
+        }
+    }
+
+    /**
+     * LineBackgroundSpan 通用取段（{@link EffectBgBreathSpan} 与 {@link ClauseBgSpan} 共用同一套
+     * 平台差异处理）：把本 span 与该行区间的交集换算成水平坐标。
+     * <p>旧运行时（API&lt;35）传入的 text 是 Layout 自身，用 getPrimaryHorizontal 取字级坐标；
+     * API 35+ 传入原始文本，拿不到 Layout，就用本行 start..end 加上画笔量「行首→交点」的字宽
+     * 换算同样的区间（绝不退成整行 left..right：那会把一行里没命中的文字也染上背景）。
+     *
+     * @return {@code {s, e, sx, ex}}，与本行无有效交集时 null
+     */
+    private static float[] lineSpanSegment(Object span, int left, int right, CharSequence text,
+                                           int start, int end, Paint p) {
+        Layout layout = (text instanceof Layout) ? (Layout) text : null;
+        CharSequence buf = layout != null ? layout.getText() : text;
+        if (!(buf instanceof android.text.Spanned)) return null;
+        android.text.Spanned sp = (android.text.Spanned) buf;
+        int ss = sp.getSpanStart(span), se = sp.getSpanEnd(span);
+        int s, e;
+        if (ss >= 0 && se > ss) {
+            s = Math.max(start, ss);
+            e = Math.min(end, se);
+        } else {
+            // 查不到自身区间（平台副本异常等边角）：drawBackground 被调到本行本身即说明
+            // span 与该行相交，按整行区间铺设，不让定位失败导致整体不可见
+            s = start;
+            e = end;
+        }
+        if (s >= e) return null;
+        float sx = left, ex = right;
+        if (layout != null) {
+            try {
+                float xs = layout.getPrimaryHorizontal(s);
+                float xe = layout.getPrimaryHorizontal(Math.max(s, e - 1));
+                if (xe > xs + 0.5f) {
+                    // 末字符右缘：再加一个字宽估计，不超出本行右界
+                    xe = Math.min(xe + p.measureText(buf.subSequence(Math.max(s, e - 1), e).toString()), right);
+                }
+                if (xe > xs) { sx = xs; ex = xe; }
+            } catch (RuntimeException bad) {
+                sx = left;
+                ex = right;
+            }
+        } else {
+            // API 35+ 拿不到 Layout，但本行区间 start..end 与原文都在手：用画笔量「行首→交点」
+            // 的字宽就能得与旧版字级坐标等价的精确区间。不能退成 left..right——那是整行宽度，
+            // 一个词的高亮会把整行/整段都染上背景（用户反馈的错高亮就是这么来的）
+            try {
+                int cap = Math.min(e, buf.length());
+                if (cap > s) {
+                    float offS = s > start ? p.measureText(buf, start, s) : 0f;
+                    float offE = p.measureText(buf, start, cap);
+                    if (offE > offS) {
+                        sx = left + offS;
+                        ex = Math.min(right, left + offE);
+                    }
+                }
+            } catch (RuntimeException bad) {
+                sx = left;
+                ex = right;
+            }
+        }
+        if (ex <= sx) return null;
+        return new float[]{s, e, sx, ex};
+    }
+
+    /**
+     * 卡详里「完全匹配文本」的静态背景 span（用户新规格：半透明灰色底）——两处使用：
+     * 「持续适用中效果」列表子句在描述里的定位，与卡组编辑检索词在卡名/描述里的定位。
+     * 与 {@link EffectBgBreathSpan} 共用 {@link #lineSpanSegment} 取段，但不呼吸、不渐变、
+     * 固定 alpha，且按用户新规格画**直角**矩形（呼吸背景仍保持胶囊渐隐）。
+     * <p>为何单列一类而不复用呼吸 span：呼吸驱动环（{@link #glowBreathTick}）按文本里是否存在
+     * {@code EffectBgBreathSpan} 决定是否继续每 50ms 重建 Layout，混用会让一条静态高亮把
+     * 重建环永久拖着跑。
+     */
+    private static final class ClauseBgSpan implements LineBackgroundSpan {
+        private final int argb;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ClauseBgSpan(int argb) { this.argb = argb; }
+
+        /** API 35+ 新签名（compileSdk 35 接口中唯一的抽象方法） */
+        @Override
+        public void drawBackground(Canvas c, Paint p, int left, int right, int top, int bottom,
+                                   int baseline, CharSequence text, int start, int end, int lnum) {
+            drawFill(c, p, left, right, top, bottom, text, start, end);
+        }
+
+        /** API<35 旧签名：该运行时接口只有这个 10 参抽象方法；在 compileSdk 35 上非接口方法，
+         *  故不加 @Override，按方法签名参与虚分派 */
+        public void drawBackground(Canvas c, Paint p, int left, int right, int top, int bottom,
+                                   CharSequence text, int start, int end, int lnum) {
+            drawFill(c, p, left, right, top, bottom, text, start, end);
+        }
+
+        private void drawFill(Canvas c, Paint p, int left, int right, int top, int bottom,
+                              CharSequence text, int start, int end) {
+            float[] seg = lineSpanSegment(this, left, right, text, start, end, p);
+            if (seg == null) return;
+            // 上下与左右各外扩一点留白（用户新规格：不再要求胶囊形，灰底直接直角），
+            // 仍夹在本行 left..right 内，不得因为留白而盖到同列前后的其它文字上
+            float pad = (bottom - top) * 0.10f;
+            float sx = Math.max(left, seg[2] - pad);
+            float ex = Math.min(right, seg[3] + pad);
+            if (ex <= sx) return;
+            paint.setColor(argb);
+            paint.setShader(null);
+            c.drawRect(sx, top - pad, ex, bottom + pad, paint);
         }
     }
 
@@ -954,6 +1242,7 @@ class CardInfoBinder {
      *  容器内、swapField 不会翻转其 controler，而 displayedSide 已随视角切换统一翻转，
      *  场卡/临时卡两条路语义一致（用户规格3） */
     private void refreshShownMarks() {
+        if (released) return;
         if (deckCardListHandler != null || currentDisplayCard == null || currentCardCode <= 0) return;
         ClientCard cc = lastShownClientCard != null && lastShownClientCard.displayCode() == currentCardCode
                 ? lastShownClientCard : null;
@@ -1069,6 +1358,10 @@ class CardInfoBinder {
         if (keywordDialog != null) keywordDialog.dismiss();
         // 条目点击刷新左侧详情面板（this::showCard），弹窗保持打开以便继续链式点关键词
         keywordDialog = new KeywordCardListDialog(context, imageLoader, anchor, cards, keyword, this::showCard);
+        // 用户新规格：本弹窗在展示哪些关键词的结果，点列表卡进详情时就把那些词（多个词空格
+        // 分隔）完全一致的卡名/描述文字铺灰底；面板收口即摘除
+        attachDialogKeyword(keyword);
+        keywordDialog.setOnDismissListener(this::detachDialogKeyword);
         keywordDialog.show();
     }
 
@@ -1079,15 +1372,18 @@ class CardInfoBinder {
      */
     void showKeywordSearchResult(String keywords) {
         final String query = keywords == null ? "" : keywords.trim();
-        if (query.isEmpty() || context == null) return;
+        if (query.isEmpty() || context == null || released || executorService.isShutdown()) return;
         // 全卡表扫描放后台线程（与卡组编辑检索一致），回主线程时按当时的 anchor 建弹窗，
         // 避免旋转重建后拿着旧视图的 window token 弹窗
         executorService.execute(() -> {
             List<Card> cards = CardSearcherManager.searchCardsByKeywords(query);
             mainHandler.post(() -> {
-                if (context == null || anchor == null) return;
+                if (released || context == null || anchor == null) return;
                 if (keywordDialog != null) keywordDialog.dismiss();
                 keywordDialog = new KeywordCardListDialog(context, imageLoader, anchor, cards, query, this::showCard);
+                // 同样把整串查询词（可多个，空格分隔）挂为高亮词源，面板收口即摘
+                attachDialogKeyword(query);
+                keywordDialog.setOnDismissListener(this::detachDialogKeyword);
                 keywordDialog.show();
             });
         });
@@ -1099,6 +1395,27 @@ class CardInfoBinder {
             keywordDialog.dismiss();
             keywordDialog = null;
         }
+        detachDialogKeyword();
+    }
+
+    /**
+     * 弹窗在展示某个关键词/检索串的结果时挂上词源（用户新规格）：之后的卡详绑定（点列表卡、
+     * 链式点高亮词）都在卡名与描述里给完全一致的词铺半透明灰底。
+     * <p>卡组编辑态不接手：那里已由 DeckEditorManager 注入实时读搜索框的供体，
+     * 盖成定值反而会让玩家改词后高亮停在旧词。
+     */
+    private void attachDialogKeyword(String query) {
+        if (deckKeywordNavigator != null) return;
+        final String raw = query == null ? "" : query;
+        keywordSource = () -> raw;
+        dialogKeywordOwned = true;
+    }
+
+    /** 收口摘除：只摘本弹窗挂上去的那份（卡组编辑器的供体不归它管） */
+    private void detachDialogKeyword() {
+        if (!dialogKeywordOwned) return;
+        keywordSource = null;
+        dialogKeywordOwned = false;
     }
 
     /**
@@ -1150,6 +1467,8 @@ class CardInfoBinder {
         // 排序与卡组编辑搜索结果同源，使两处观感一致
         Collections.sort(cards, CardSearcherManager.defaultSearchComparator());
         if (keywordDialog != null) keywordDialog.dismiss();
+        // 关联卡列表的标题是固定文案而不是检索词，不带关键词高亮：摘除上一面板可能挂着的词源
+        detachDialogKeyword();
         // 条目点击刷新左侧详情面板（this::showCard），弹窗保持打开以便继续链式查看
         String title = context.getString(R.string.card_related);
         keywordDialog = new KeywordCardListDialog(context, imageLoader, anchor, cards, title, this::showCard);

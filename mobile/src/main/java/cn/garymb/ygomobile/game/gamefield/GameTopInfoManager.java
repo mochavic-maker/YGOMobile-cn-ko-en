@@ -11,6 +11,7 @@ import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -18,6 +19,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 
@@ -32,6 +34,7 @@ import cn.garymb.ygomobile.render.card.CardDetailPanel;
 import cn.garymb.ygomobile.render.gamefieldview.GameFieldView;
 import cn.garymb.ygomobile.render.field.TextureLoader;
 import cn.garymb.ygomobile.utils.YGOUtil;
+import ocgcore.DataManager;
 
 /**
  * layout_top_info 顶部玩家信息条统一管理类（供 YGOProActivity 调用）。
@@ -129,7 +132,8 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
         if (applyingPopup == null) {
             applyingPopup = new ApplyingEffectsPopup(activity, activity.getImageLoader());
             // 行点击→卡详面板（用户新规格）：列表只给时长语子句，完整效果文本与已打勾的
-            // 序号段落回卡详看（与点场上卡/点询问窗卡图同一展示态路径）
+            // 序号段落回卡详看（与点场上卡/点询问窗卡图同一展示态路径）；本行那句文本
+            // 一并带上，由卡详给对应描述铺半透明灰底（用户新规格）
             applyingPopup.setOnCardClick(this::showApplyingEffectCardDetail);
         }
         applyingPopup.show(layoutTopInfo, layoutPlayerPanel, layoutOpponentPanel,
@@ -137,13 +141,14 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
     }
 
     /**
-     * 列表行点击→在 carddetailpanel 展示该卡详情与已标记的序号效果文本（用户新规格）：
+     * 列表行点击→在 carddetailpanel 展示该卡详情与已标记的序号效果文本（用户新规格），
+     * 并把本行展示的时长语子句与段落序一并交给卡详，给对应描述铺半透明灰底（用户新规格）：
      * 账本只记 卡码×半场×段落序，不带坐标，故按卡码合成携带归属半场的临时 ClientCard
      * （同 CardSelectController.showCardInfoFromItem / YesOrNoDialog.bindCardDetailClick 口径）：
      * 走 ClientCard 路径才能让 binder 按 displayedSide 取账本标记（我方绿勾/对方红勾）
      * 与可发动呼吸条目；改传 Card 则按双方合并展示（side=-1）并丢掉半场归属。
      */
-    private void showApplyingEffectCardDetail(int code, int side) {
+    private void showApplyingEffectCardDetail(int code, int side, String clause, int clauseOffset) {
         if (code <= 0) return;
         CardDetailPanel panel = activity.getCardDetailPanel();
         if (panel == null) return;
@@ -156,7 +161,7 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
         cc.location = 0;
         cc.sequence = 0;
         cc.position = 0x1;
-        panel.showCard(cc);
+        panel.showApplyingEffectCard(cc, clause, clauseOffset);
     }
 
     /** 统一初始化 layout_top_info 全部视图（由 YGOProActivity.initViews 调用） */
@@ -195,6 +200,8 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
             // 点击即请求回退本方最近一个动作（服务端按锚点整段回退并重挂该动作前的询问）
             ivUndo.setOnClickListener(v -> activity.requestUndo());
         }
+        // 双方血条点击 → 玩家信息气泡（initViews 可随旋转重入，每次重绑）
+        setupLpBarTips();
         ivPlayerCardBack = activity.findViewById(R.id.iv_player_card_back);
         ivOpponentCardBack = activity.findViewById(R.id.iv_opponent_card_back);
         ivPlayerApplying = activity.findViewById(R.id.iv_player_applying);
@@ -247,6 +254,8 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
     public void reset() {
         stopTimer();
         stopUndoPulse();
+        // 新一局/重进决斗：上一局的链路状态不得带入（服务端宽限期内的指示属于上一场会话）
+        clearLinkStates();
         // 新一局/重进决斗：上一局的持续适用条目不再成立，徽标与下拉列表一并收口
         resetApplyingHints();
         ContinuousEffectApplier.clearCache();
@@ -306,7 +315,64 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
         stopTimer();
         stopUndoPulse();
         resetApplyingHints();
+        // 离场/退出决斗 UI：重连指示一并收回，不得残留到下一局
+        clearLinkStates();
         if (layoutTopInfo != null) layoutTopInfo.setVisibility(View.GONE);
+    }
+
+    // === 断线重连指示（用户规格：该侧头像上转圈 + 半透黑底）===
+    /** 我方/对方头像框上的重连叠层（懒建，不进 XML：横竖屏两套布局同一 id，代码建一次两处生效） */
+    private View linkMaskSelf;
+    private View linkMaskPeer;
+
+    /**
+     * 某侧席位的链路状态（side：0=我方含 tag 队友、1=对方）：重连期间在该侧头像框上叠
+     * 半透黑底 + 转圈，接回/放弃即解除。
+     * <p>图层：叠层是头像框（普通 View）的子视图，与头像同在 HUD 带内——GameFieldView 虽为
+     * setZOrderOnTop(true)，但相机已按 topInset 让场地内容避开这条带，此处 GL 像素全透明，
+     * 普通 View 照旧可见（头像/昵称/血条同为本带内容），无需另起 PopupWindow。
+     */
+    public void setLinkState(int side, boolean lost) {
+        View box = side == 0 ? layoutPlayerAvatarBox : layoutOpponentAvatarBox;
+        if (box == null) return;
+        View mask = ensureLinkMask(box, side);
+        if (mask == null) return;
+        mask.setVisibility(lost ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * 懒建并挂载某一侧的重连叠层。头像框本身就是 FrameLayout（头像 + 头像框 + 持续适用徽标），
+     * 叠层加在最后即绘制在它们之上；旋转重建后 box 是新实例，按 parent 归属判定重建。
+     */
+    private View ensureLinkMask(View box, int side) {
+        View existing = side == 0 ? linkMaskSelf : linkMaskPeer;
+        if (existing != null && existing.getParent() == box) return existing;
+        if (existing != null && existing.getParent() instanceof ViewGroup) {
+            ((ViewGroup) existing.getParent()).removeView(existing);
+        }
+        FrameLayout mask = new FrameLayout(activity);
+        mask.setBackgroundColor(0x99000000);        // 半透黑底（用户规格）
+        ProgressBar ring = new ProgressBar(activity, null,
+                android.R.attr.progressBarStyleSmall);
+        ring.setIndeterminate(true);
+        mask.addView(ring, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        mask.setVisibility(View.GONE);
+        // 头像框字段按 View 声明（与其他 top_info 视图一致），这里回到 ViewGroup 加子视图
+        if (box instanceof ViewGroup) {
+            ((ViewGroup) box).addView(mask, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        if (side == 0) linkMaskSelf = mask;
+        else linkMaskPeer = mask;
+        return mask;
+    }
+
+    /** 解除两侧重连指示（新一局准备/离场）：头像不留残影。 */
+    public void clearLinkStates() {
+        if (linkMaskSelf != null) linkMaskSelf.setVisibility(View.GONE);
+        if (linkMaskPeer != null) linkMaskPeer.setVisibility(View.GONE);
     }
 
     /** 我方 LP 血条实测宽度（聊天消息最大宽度基准，对齐 drawing.cpp 玩家聊天 maxwidth） */
@@ -349,12 +415,31 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
 
     // === 玩家名称 / LP（drawing.cpp L1027-1050） ===
 
-    public void setPlayerDisplay(int player, String name, String lpText) {
-        // 对齐 gframe chkHidePlayerName：勾选隐藏昵称时决斗内名字以 ******** 显示
-        String displayName = name;
-        if (AppsSettings.get().getIntSettings("chkHideNickName", 0) == 1) {
-            displayName = "********";
+    /**
+     * 两侧最近一次写入的原始昵称（下标 0=我方、1=对方）：席位名框里存的是按设置遮蔽后的
+     * 展示文本，开关切换时需拿原名重算，否则关掉开关后名字停在 ******** 上不恢复。
+     */
+    private final String[] seatRawNames = new String[2];
+
+    /** 对齐 gframe chkHidePlayerName：勾选隐藏昵称时决斗内名字以 ******** 显示 */
+    private static String nickDisplayName(String name) {
+        return AppsSettings.get().getIntSettings("chkHideNickName", 0) == 1 ? "********" : name;
+    }
+
+    /** 隐藏玩家昵称开关切换后即时重渲染两侧昵称（由 {@code GameSettingsApplier.apply} 调用） */
+    public void refreshPlayerNames() {
+        if (tvPlayerName != null && seatRawNames[0] != null) {
+            tvPlayerName.setText(nickDisplayName(seatRawNames[0]));
         }
+        if (tvOpponentName != null && seatRawNames[1] != null) {
+            tvOpponentName.setText(nickDisplayName(seatRawNames[1]));
+        }
+    }
+
+    public void setPlayerDisplay(int player, String name, String lpText) {
+        int slot = player == 0 ? 0 : 1;
+        seatRawNames[slot] = name;
+        String displayName = nickDisplayName(name);
         if (player == 0) {
             if (tvPlayerName != null) tvPlayerName.setText(displayName);
         } else {
@@ -364,6 +449,205 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
         if (lpText != null) {
             String num = lpText.startsWith("LP: ") ? lpText.substring(4) : lpText;
             setLpNumberText(player, num);
+        }
+    }
+
+    // === 血条点击的玩家信息气泡（用户新规格，对齐 event_handler.cpp L1750-1781 悬停玩家区的 stTip） ===
+
+    /** 气泡自收时长（毫秒）：触屏没有「鼠标移开」这一事件，改为一段时间自收 */
+    private static final long LP_TIP_AUTO_DISMISS_MS = 6000L;
+    /** 在屏的玩家信息气泡（非模态、不拦截触控，一段时间自收） */
+    private PopupWindow lpTipWindow;
+    /** 气泡正文（供回合轮转/提示增减后就地刷新文本，不重开窗口不打断阅读） */
+    private TextView lpTipView;
+    /** 本气泡锚定的一侧（0=我方 1=对方，-1=无）：再点同一条即收起，换点另一条即替换 */
+    private int lpTipSide = -1;
+    private final Runnable lpTipAutoHide = this::hideLpTip;
+
+    /**
+     * 挂双方血条的点击：点我方/对方血条 → 在该条旁贴一条信息气泡，列出该队昵称、
+     * tag 模式的队友昵称与「先攻/后攻」（与 gframe 把鼠标移到玩家区看 stTip 同一用途）。
+     * 绑在血条框容器上：其中的卡图/数字本身不可点，触点会自然上交给父级，不影响原先
+     * 任何一处血条刷新逻辑。
+     */
+    private void setupLpBarTips() {
+        if (layoutPlayerBarBox != null) {
+            layoutPlayerBarBox.setClickable(true);
+            layoutPlayerBarBox.setOnClickListener(v -> onLpBarClick(0));
+        }
+        if (layoutOpponentBarBox != null) {
+            layoutOpponentBarBox.setClickable(true);
+            layoutOpponentBarBox.setOnClickListener(v -> onLpBarClick(1));
+        }
+    }
+
+    /** 点血条：同一条再点即收起（玩家看完不需要手动关），否则按该侧现算文本并弹气泡 */
+    private void onLpBarClick(int side) {
+        if (lpTipSide == side) {
+            hideLpTip();
+            return;
+        }
+        int[] rect = getLpBarRectInWindow(side);
+        String text = buildPlayerTip(side);
+        if (rect == null || text == null || text.isEmpty()) {
+            hideLpTip();
+            return;
+        }
+        showLpTip(rect, text, side);
+    }
+
+    /**
+     * 组装一侧的信息气泡文本（对齐 event_handler.cpp 悬停玩家区那一段）：首位就是此刻血条上显示的
+     * 那个人并在后面标「行动中」，tag 模式另一位队友排在下一行（用户新规格：随行动者自动切换置顶，
+     * 与 gframe 按 {@code dInfo.tag_player} 把名字换成 hostname_tag/clientname_tag 同一真值）；
+     * 再逐个列玩家级持续提示，末行给「先攻/后攻」（系统串 100/101）。
+     * <p>与 C++ 的唯一差别：C++ 只在第 1 回合显示先后攻，本端常驻——点血条就是来查这件事，
+     * 第 2 回合后按原样什么都不说。昵称一律经 {@link #nickDisplayName} 走「隐藏昵称」开关。
+     */
+    private String buildPlayerTip(int side) {
+        GameEngine engine = activity.getEngine();
+        if (engine == null || side < 0 || side >= engine.playerInfos.length) return null;
+        GameEngine.PlayerInfo info = engine.playerInfos[side];
+        boolean tag = engine.field != null && engine.field.isTag;
+        boolean mateActing = tag && side < engine.tagPlayer.length && engine.tagPlayer[side];
+        String acting = activity.getString(R.string.lp_tip_acting);
+        // 置顶的那位直接取 displayName(side)：它就是血条上此刻显示的名字（tag 下队友在打时返回
+        // nameTag），两边永远同步；取不到再回退主位名/默认名
+        String top = engine.displayName(side);
+        if (top == null || top.isEmpty()) {
+            top = info.name != null && !info.name.isEmpty() ? info.name
+                    : (side == 0 ? Constants.PlayerName : "Opponent");
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(nickDisplayName(top));
+        // tag 模式首位就是在场行动的那位（非 tag 只有一个人在打，不必标）
+        if (tag) sb.append(' ').append(acting);
+        // 另一位：队友在打时是主位名，否则就是队友名。主位名缺失（solo 等未绑座位名的会话）
+        // 或两人重名时不重复成行
+        String other = mateActing ? info.name : info.nameTag;
+        if (tag && other != null && !other.isEmpty() && !other.equals(top)) {
+            sb.append("\n*").append(activity.getString(R.string.lp_tip_teammate, nickDisplayName(other)));
+        }
+        // 玩家级持续提示（对齐 C++ 同一段：先逐个列 player_desc_hints 的 desc 原文，再补先后攻）：
+        // 这类提示挂在玩家身上而不是某张卡上（如「珍珠的加护」那类给玩家加持续状态的效果），
+        // 引擎由 MSG_PLAYER_HINT 下发，本端现已按 desc id 计数记进 GameField.playerDescHints
+        GameField field = engine.field;
+        if (field != null) {
+            for (Integer hintId : field.playerHintIds(side)) {
+                String desc = descText(hintId == null ? 0 : hintId);
+                if (desc.isEmpty()) continue;
+                sb.append("\n*").append(desc);
+            }
+        }
+        // 先攻判据取 isDuelFirst（= 本视角下方那侧是否先攻，MSG_START 的 playerType 已含服务端
+        // TPResult 的换边结果，观战切视角后随视角翻转，两侧标签不会说反）
+        boolean firstForSide = side == 0 ? engine.isDuelFirst() : !engine.isDuelFirst();
+        sb.append("\n*").append(systemString(firstForSide ? 100 : 101,
+                firstForSide ? "先攻" : "后攻"));
+        return sb.toString();
+    }
+
+    /** 取 gframe 系统串（卡表/strings.conf 未就绪时回退传入的中文兜底） */
+    private static String systemString(int index, String def) {
+        try {
+            return DataManager.get().getStringManager().getSystemString(index, def);
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    /** 取 desc 文本（cdb texts.str，玩家级提示的 value 就是它）；取不到返回空串 */
+    private static String descText(int id) {
+        try {
+            String s = DataManager.get().getDesc(id, "");
+            return s == null ? "" : s;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * 弹气泡：挂在 decor 的全窗层上（与场上卡片气泡同一套做法），X 对齐血条左缘，
+     * Y 按「往场地那侧放」——我方血条在屏幕下半、气泡贴其上方，对方血条在顶部、贴其下方；
+     * 超出屏幕时翻到另一侧再夹边，绝不跑出可视区。
+     */
+    private void showLpTip(int[] rect, String text, int side) {
+        hideLpTip();
+        android.view.Window window = activity.getWindow();
+        View decor = window != null ? window.getDecorView() : null;
+        if (decor == null || decor.getWindowToken() == null) return;
+        float density = activity.getResources().getDisplayMetrics().density;
+        int margin = (int) (4 * density + 0.5f);
+        int gap = (int) (6 * density + 0.5f);
+        TextView tv = new TextView(activity);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        tv.setBackgroundResource(R.drawable.card_status_tip_bg);
+        int pad = (int) (6 * density + 0.5f);
+        tv.setPadding(pad, pad, pad, pad);
+        int maxW = Math.max(pad * 4, decor.getWidth() - 2 * margin);
+        tv.setMaxWidth(maxW);
+        tv.setText(text);
+        tv.measure(View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int tw = tv.getMeasuredWidth();
+        int th = tv.getMeasuredHeight();
+        int x = rect[0];
+        int y = side == 0 ? rect[1] - th - gap : rect[1] + rect[3] + gap;
+        if (y < margin) y = rect[1] + rect[3] + gap;      // 我方条上方放不下→改贴条下方
+        int maxX = Math.max(margin, decor.getWidth() - tw - margin);
+        if (x > maxX) x = maxX;
+        if (x < margin) x = margin;
+        int maxY = Math.max(margin, decor.getHeight() - th - margin);
+        if (y > maxY) y = maxY;
+        PopupWindow w = new PopupWindow(tv, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, false);
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        // 纯展示层（与场上卡片气泡同一口径）：不抢焦点也不拦截触控，事件穿透到下层决斗场——
+        // 做成 outsideTouchable 会吞掉点外面的那一下，连带把「点卡片以外取消选中」的观察逻辑一并挡掉；
+        // 收口靠 6s 自收与再点同一条血条
+        w.setFocusable(false);
+        w.setOutsideTouchable(false);
+        w.setTouchable(false);
+        try {
+            w.showAtLocation(decor, Gravity.TOP | Gravity.START, x, y);
+        } catch (Exception ignored) {
+            // 窗口 token 失效（Activity 正在销毁/旋转重建）：本次放弃，下一次点血条再试
+            return;
+        }
+        lpTipWindow = w;
+        lpTipView = tv;
+        lpTipSide = side;
+        mainHandler.removeCallbacks(lpTipAutoHide);
+        mainHandler.postDelayed(lpTipAutoHide, LP_TIP_AUTO_DISMISS_MS);
+    }
+
+    /**
+     * 在屏气泡的文本同步刷新（由 {@link #updateTurn} 在回合轮转时调用）：tag 模式轮到队友行动时
+     * 血条上显示的名字会换人，气泡得跟着把那位置顶并标「行动中」，否则会出现「血条是 A、气泡置顶还是 B」
+     * 的错位。文本未变不写，避免每次阶段切换都重下布局。
+     */
+    private void refreshLpTip() {
+        int side = lpTipSide;
+        TextView tv = lpTipView;
+        if (side < 0 || tv == null || lpTipWindow == null || !lpTipWindow.isShowing()) return;
+        String text = buildPlayerTip(side);
+        if (text != null && !text.isEmpty() && !text.contentEquals(tv.getText())) {
+            tv.setText(text);
+        }
+    }
+
+    /** 收掉血条气泡并撤下自收定时器（hide/reset/换侧/再点同一条均经此） */
+    private void hideLpTip() {
+        mainHandler.removeCallbacks(lpTipAutoHide);
+        lpTipSide = -1;
+        lpTipView = null;
+        PopupWindow w = lpTipWindow;
+        lpTipWindow = null;
+        if (w == null) return;
+        try {
+            if (w.isShowing()) w.dismiss();
+        } catch (Exception ignored) {
         }
     }
 
@@ -420,6 +704,8 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
         // 与新一局开局的同 0 态一样落回默认值
         setTurnText(turn > 0 ? String.valueOf(turn) : DEFAULT_TURN_TEXT);
         applyTurnHighlight(isMyTurn ? TURN_PLAYER_ME : TURN_PLAYER_OPP);
+        // tag 模式的行动位就在本消息里翻转（MSG_NEW_TURN），在屏的血条气泡同步换人
+        refreshLpTip();
     }
 
     /**
@@ -497,6 +783,8 @@ public class GameTopInfoManager extends GameTopInfoManagerBase {
     public void stopTimer() {
         mainHandler.removeCallbacks(duelTimeTicker);
         mainHandler.removeCallbacks(lpBarTicker);
+        // 血条信息气泡与 LP 气泡同属顶部区的 PopupWindow 层：计时/血条收口时一并收起，不留残影
+        hideLpTip();
         pendingLpField = null;
         duelTimePlayer = -1;
         // LP 动画心跳停止后不再有 refreshLpDisplay 驱动，显式隐藏浮字并关闭浮字层 PopupWindow，

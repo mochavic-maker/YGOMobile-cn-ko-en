@@ -23,6 +23,7 @@ import java.util.TreeMap;
 import cn.garymb.ygomobile.game.gamefield.GameField;
 import cn.garymb.ygomobile.game.gamefield.ClientCard;
 import cn.garymb.ygomobile.lite.R;
+import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
@@ -38,8 +39,14 @@ import ocgcore.enums.CardType;
  *   锚点换成本卡并<b>立刻</b>显示其通讯状态标签 —— 换锚的这一拍先收起上一张卡片的气泡，
  *   因此「点击其他卡片」就是上一张 cardtip 唯一的自动隐藏时机；另起 {@link #HOLD_THRESHOLD_MS}
  *   计时，只用于抬手时判定「按满阈值不视为点击」，与气泡显隐无关；
- * - ACTION_UP：清定时器，未超过阈值才回调 onSlotClick 视为选中；<b>不收起气泡</b> —— 点击列表中
- *   某张卡后其标签一直显示、不自动消失（旧语义的「抬手即 EGET_ELEMENT_LEFT 隐藏」已废弃）；
+ * - ACTION_MOVE：手指保持按下滑到另一张卡上时（用户规格），按下动画、详情面板与状态气泡
+ *   一并切到新卡（见 {@link #onMove}）；离开卡片（卡间间隙/空白）不切换，抬手按最后
+ *   停留的卡结算。卡片上的按下手势由卡片独占、包装层不拖窗（见
+ *   {@code DraggablePopupHelper#registerGestureExclusiveView}），否则滑动超过 8px 就会被
+ *   拖窗抢占并给卡片补发 CANCEL，MOVE 根本到不了本类；
+ * - ACTION_UP：清定时器，未超过阈值才回调 onSlotClick 视为选中（目标为最后按下的卡）；
+ *   <b>不收起气泡</b> —— 点击列表中某张卡后其标签一直显示、不自动消失（旧语义的
+ *   「抬手即 EGET_ELEMENT_LEFT 隐藏」已废弃）；
  * - ACTION_CANCEL（含拖动弹窗时包装层补发的 CANCEL）：清定时器、不触发选中，气泡按其锚定卡片
  *   继续保留；
  * - 宿主翻页 / 刷新槽位 / 关闭弹窗（{@link #hide()}）解除锚点并收起 —— 槽位与卡片的对应关系
@@ -89,6 +96,12 @@ public class CardStatusTipHelper {
      */
     private static final int TIP_EDGE_MARGIN_DP = 4;
     private static final int TIP_ANCHOR_GAP_DP = 2;
+    /** 气泡右缘与卡片中轴线的间距 */
+    private static final float TIP_AXIS_GAP_DP = 4f;
+    /**
+     * 中轴线左侧空间不足时的收窄下限：再窄就把状态文字排成细长条，不如维持原宽贴屏边
+     */
+    private static final float TIP_MIN_BUBBLE_WIDTH_DP = 96f;
     private static final int MAX_SLOTS = 16;
 
     // 按下动画（参考 CGUIButton::draw 按下偏移语义：无 PressedImage 时整图按
@@ -137,6 +150,12 @@ public class CardStatusTipHelper {
      * 与气泡是否显示无关（气泡在按下当拍就已显示）
      */
     private boolean holdFired;
+
+    /**
+     * 本次手势当前按下的槽位：DOWN 起手记录，ACTION_MOVE 滑到另一张卡时切换
+     * （按下动画、详情与气泡随之换卡），UP 以它为点击目标；手势结束/宿主刷新后为 -1
+     */
+    private int pressedSlot = -1;
 
     private final Runnable holdTask = new Runnable() {
         @Override
@@ -225,31 +244,41 @@ public class CardStatusTipHelper {
      * 接管槽位触摸。listener 对全部事件返回 true，View 自身的点击/长按机制完全不参与，
      * 按下态由 setPressed 手动维护，避免 onTouchEvent 在缺少 DOWN 的情况下误触发 performClick。
      * slotView 显式置为可点击，保证 ACTION_DOWN 一定投递到本 View（"按下卡片图"的直接命中面），
-     * 并对 anchor（卡片图）施加简单的按下/抬起动画。
+     * 并对 anchor（卡片图）施加简单的按下/抬起动画。slotView 同时登记为手势独占视图：
+     * 按住后滑到另一张卡时由 {@link #onMove} 换卡换详情，包装层不把这次手势抢去拖窗。
      */
     public void attach(final int slot, View slotView, View anchor) {
         if (slotView == null || slot < 0 || slot >= MAX_SLOTS) return;
         anchors[slot] = anchor != null ? anchor : slotView;
         slotView.setClickable(true);
         slotView.setFocusable(true);
-        final View pressView = anchors[slot];
+        // 卡片按下期间手势独占：按住滑动可跨卡切换详情，包装层不得把这次手势抢去拖窗
+        //（否则滑动超过拖窗阈值即被补发 CANCEL，卡片收不到 ACTION_MOVE）
+        DraggablePopupHelper.registerGestureExclusiveView(slotView);
         slotView.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         v.setPressed(true);
-                        applyPressEffect(pressView, true);
+                        applyPressEffect(anchors[slot], true);
                         onDown(slot);
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        // 屏幕点一律由「本视图布局坐标 + 窗口原点」推导，不与 getRawX 混基准：
+                        // raw 属输入系统基准，弹窗窗口被移动/收缩/重建后与布局基准会错开一个
+                        // 固定量，findSlotAt 会把按下判给旁边的卡片（用户反馈的点击偏移）
+                        int[] wLoc = new int[2];
+                        v.getLocationOnScreen(wLoc);
+                        onMove(event.getX() + wLoc[0], event.getY() + wLoc[1]);
                         break;
                     case MotionEvent.ACTION_UP:
                         v.setPressed(false);
-                        applyPressEffect(pressView, false);
                         onUp(slot);
                         break;
                     case MotionEvent.ACTION_CANCEL:
                         v.setPressed(false);
-                        applyPressEffect(pressView, false);
+                        releasePressedAnchor();
                         onCancel();
                         break;
                     default:
@@ -290,6 +319,7 @@ public class CardStatusTipHelper {
     private void onDown(int slot) {
         handler.removeCallbacks(holdTask);
         holdFired = false;
+        pressedSlot = slot;
         pinnedSlot = slot;
         hideBubble();
         if (pressedListener != null) pressedListener.onCardPressed(slot);
@@ -298,8 +328,72 @@ public class CardStatusTipHelper {
     }
 
     /**
+     * 按住滑动换卡（用户规格）：手指保持按下从一张卡滑到另一张卡时，不必抬起即可查看新卡详情。
+     * 触点进入另一张已附着的卡片才切换；落在卡间间隙/空白处不切换（保持最后一张，避免
+     * 滑过间隙时反复闪断），抬手时按最后停留的卡结算点击。
+     * 入参为屏幕点（由 {@link #attach} 的触摸监听按布局坐标换算）。
+     */
+    private void onMove(float screenX, float screenY) {
+        if (pressedSlot < 0) return;
+        int slot = findSlotAt(screenX, screenY);
+        if (slot < 0 || slot == pressedSlot) return;
+        switchPressedSlot(slot);
+    }
+
+    /** 换卡：旧卡复原按下动画，新卡进入按下态，详情面板与通讯状态标签一并切到新卡 */
+    private void switchPressedSlot(int newSlot) {
+        int old = pressedSlot;
+        pressedSlot = newSlot;
+        if (old >= 0 && old < MAX_SLOTS) {
+            applyPressEffect(anchors[old], false);
+        }
+        applyPressEffect(anchors[newSlot], true);
+        pinnedSlot = newSlot;
+        hideBubble();
+        if (pressedListener != null) pressedListener.onCardPressed(newSlot);
+        showTip();
+    }
+
+    /**
+     * 屏幕点命中的已附着卡片槽位（含可见性与布局有效性校验），都不命中返回 -1。
+     * <p>
+     * 与 {@link #onMove} 的入参同一基准（屏幕点），且命中框按 scaleX/scaleY 折算：
+     * 按下动画会给卡片图设小幅缩放与下移，只按未缩放宽高判定会把框算大、压到邻卡上。
+     */
+    private int findSlotAt(float screenX, float screenY) {
+        int[] loc = new int[2];
+        for (int i = 0; i < MAX_SLOTS; i++) {
+            View view = anchors[i];
+            if (view == null || !view.isShown()
+                    || view.getWidth() <= 0 || view.getHeight() <= 0) {
+                continue;
+            }
+            float sx = view.getScaleX();
+            float sy = view.getScaleY();
+            if (sx <= 0f || sy <= 0f) {
+                continue;
+            }
+            view.getLocationOnScreen(loc);
+            if (screenX >= loc[0] && screenX < loc[0] + view.getWidth() * sx
+                    && screenY >= loc[1] && screenY < loc[1] + view.getHeight() * sy) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 复原当前按下卡的按下动画并结束本次手势的按下跟踪（换卡时旧卡已在 {@link #switchPressedSlot} 复原） */
+    private void releasePressedAnchor() {
+        if (pressedSlot >= 0 && pressedSlot < MAX_SLOTS) {
+            applyPressEffect(anchors[pressedSlot], false);
+        }
+        pressedSlot = -1;
+    }
+
+    /**
      * 抬手只判定「是否视为点击」，不收起气泡：本次点击卡片的标签一直显示，
      * 到下一次点击其他卡片（{@link #onDown} 换锚）或宿主刷新/翻页/关闭（{@link #hide()}）为止。
+     * 点击目标取最后按下的卡（按住滑到另一张卡再抬手即选中该卡）；按下动画在本拍复原。
      * 位置由 margin 承载 + {@link #requestReposition()} 跟锚，常显不会再触发旧版
      * 「抬手后标签被父层重锚清零平移而停在屏幕左上角」的问题。
      */
@@ -307,7 +401,9 @@ public class CardStatusTipHelper {
         handler.removeCallbacks(holdTask);
         boolean held = holdFired;
         holdFired = false;
-        if (!held && clickListener != null) clickListener.onSlotClick(slot);
+        int clickSlot = pressedSlot >= 0 ? pressedSlot : slot;
+        releasePressedAnchor();
+        if (!held && clickListener != null) clickListener.onSlotClick(clickSlot);
     }
 
     /** 手势被打断（拖拽弹窗、手指移出）：不触发选中，已显示的气泡仍随其锚定卡片保留 */
@@ -326,6 +422,8 @@ public class CardStatusTipHelper {
         repositionPending = false;
         holdFired = false;
         pinnedSlot = -1;
+        // 宿主刷新时手指可能仍按住卡片：一并复原按下动画并终止按下跟踪（槽位对应的卡已换）
+        releasePressedAnchor();
         hideBubble();
     }
 
@@ -606,23 +704,6 @@ public class CardStatusTipHelper {
                 appendLine(sb, dm.getStringManager()
                         .getSystemString(224, "已用正规方法特殊召唤"));
             }
-            // 对齐 event_handler.cpp L1717-1733：场上卡片的 MSG_CARD_HINT（回合计数/宣言卡/种族/属性/数字）
-            if (card.cHint != 0 && (card.location & 0x0C) != 0) {
-                StringManager sm = dm.getStringManager();
-                if (card.cHint == GameField.CHINT_TURN) {
-                    appendLine(sb, sm.getSystemString(211, "回合计数：") + card.chValue);
-                } else if (card.chValue != 0) {
-                    if (card.cHint == GameField.CHINT_CARD) {
-                        appendLine(sb, sm.getSystemString(212, "已选择卡：") + dm.getName(card.chValue));
-                    } else if (card.cHint == GameField.CHINT_RACE) {
-                        appendLine(sb, sm.getSystemString(213, "已选择种族：") + sm.getRaceString(card.chValue));
-                    } else if (card.cHint == GameField.CHINT_ATTRIBUTE) {
-                        appendLine(sb, sm.getSystemString(214, "已选择属性：") + sm.getAttributeString(card.chValue));
-                    } else if (card.cHint == GameField.CHINT_NUMBER) {
-                        appendLine(sb, sm.getSystemString(215, "已选择数字：") + card.chValue);
-                    }
-                }
-            }
             if (card.descHints != null) {
                 for (Map.Entry<Integer, Integer> e : card.descHints.entrySet()) {
                     appendLine(sb, "*" + dm.getDesc(e.getKey(), ""));
@@ -732,6 +813,33 @@ public class CardStatusTipHelper {
                 appendLine(sb, "[" + dm.getCounterName(e.getKey()) + "]: " + e.getValue());
             }
         }
+        // 卡片级提示（C++ L1717-1731）：cHint/chValue 由 MSG_CARD_HINT 写入且仅在场时输出——
+        // 终焉倒计时/光之护封剑/波动加农炮一类 {@code Card.SetTurnCounter} 的剩余回合数就靠这一行
+        // 与居中数字动画同源可读（cHint 在 MSG_MOVE 里归零，不会跨移动残留）
+        if (card.cHint != 0 && card.chValue != 0
+                && (card.location & CardLocation.Onfield.value()) != 0) {
+            switch (card.cHint) {
+                case GameField.CHINT_TURN:
+                    appendLine(sb, sm.getSystemString(211, "回合计数：") + card.chValue);
+                    break;
+                case GameField.CHINT_CARD:
+                    appendLine(sb, sm.getSystemString(212, "已选择卡：") + dm.getName(card.chValue));
+                    break;
+                case GameField.CHINT_RACE:
+                    appendLine(sb, sm.getSystemString(213, "已选择种族：")
+                            + sm.getRaceString(card.chValue));
+                    break;
+                case GameField.CHINT_ATTRIBUTE:
+                    appendLine(sb, sm.getSystemString(214, "已选择属性：")
+                            + sm.getAttributeString(card.chValue));
+                    break;
+                case GameField.CHINT_NUMBER:
+                    appendLine(sb, sm.getSystemString(215, "已选择数字：") + card.chValue);
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
     /**
@@ -760,22 +868,49 @@ public class CardStatusTipHelper {
      * SpecEffectOverlay 采用同一图层约定：用全屏透明、不拦截触摸的 PopupWindow（独立窗口，位于
      * GL 曲面之上）承载气泡标签，稳定显示在卡片前面，不再被遮挡。
      * <p>
+     * 已在屏时<b>就地复用同一窗口</b>（只换文字与落位），见 {@link #show}：决斗场按住浏览逐卡
+     * 跟随必须走这条路——逐张销毁重建窗口每跳一张卡就空一帧（闪断），且窗口增删拖慢 UI 线程。
+     * <p>
      * 锚定：我方卡片把气泡放在卡片「上边缘」之上；对方卡片对其视角是倒置 180° 的，其卡名/信息
      * 落在视觉下缘，故把气泡放在「下边缘上方」。卡片上下边缘由 GameFieldView.getCardScreenBounds
      * 投影得到的实际绘制四边形给出（bounds 为空时回退到触点）。字体比列表内 cardtip 小一号。
+     * 横向（用户规格）：气泡右缘紧贴卡片视觉中心（中轴线）左侧一小段间距，横竖屏同一口径；
+     * 中轴线左侧容不下满宽气泡时按可用宽度收窄（状态文字改换行），低于下限则维持原宽贴屏边。
      * 两个对话框内的 cardtip 走 showTip() 挂弹窗包装层的路径，与此无关，位置与字号均保持不变。
      */
     public static final class FieldTip {
         private static PopupWindow sWindow;
+        private static FrameLayout sRoot;
+        private static TextView sTip;
+        /** 气泡当前锚定的决斗场视图：只有同一视图上的在屏气泡才允许就地复用 */
+        private static View sAnchor;
+        /**
+         * 当前气泡 TextView 已生效的 maxWidth（px）：与 sTip 同生命周期，新建/收起即重置。
+         * 落位需要时把它收窄到「中轴线左侧的可用宽度」（见 positionTip），下一张卡空间变宽时再恢复
+         */
+        private static int sCapWidthPx;
 
         public static void show(Activity activity, View anchor, String text,
                                 float tapX, float tapY, float[] bounds, boolean mine) {
+            if (activity == null || anchor == null || text == null || text.isEmpty()) {
+                hide();
+                return;
+            }
+            final float density = activity.getResources().getDisplayMetrics().density;
+            if (isReusable(anchor)) {
+                sTip.setText(text);
+                // 显式测量后立刻重落位：不等下一轮 traversal，气泡与卡片同帧切换（无闪断）。
+                // 规格与 FrameLayout 复测一致（WRAP_CONTENT + TextView maxWidth），故实测宽高不会偏离
+                int maxW = (int) (TIP_MAX_WIDTH_DP * density + 0.5f);
+                sTip.measure(View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                positionTip(sTip, sRoot, anchor, tapX, tapY, bounds, mine, density,
+                        sTip.getMeasuredWidth(), sTip.getMeasuredHeight());
+                return;
+            }
             hide();
-            if (activity == null || anchor == null || text == null || text.isEmpty()) return;
             View decor = activity.getWindow().getDecorView();
             if (decor == null || decor.getWindowToken() == null) return;
-
-            final float density = activity.getResources().getDisplayMetrics().density;
 
             final TextView tv = new TextView(activity);
             tv.setTextColor(Color.WHITE);
@@ -785,6 +920,7 @@ public class CardStatusTipHelper {
             int pad = (int) (TIP_PADDING_DP * density + 0.5f);
             tv.setPadding(pad, pad, pad, pad);
             tv.setMaxWidth((int) (TIP_MAX_WIDTH_DP * density + 0.5f));
+            sCapWidthPx = (int) (TIP_MAX_WIDTH_DP * density + 0.5f);
             tv.setText(text);
 
             final FrameLayout root = new FrameLayout(activity);
@@ -809,6 +945,9 @@ public class CardStatusTipHelper {
                 return;
             }
             sWindow = window;
+            sRoot = root;
+            sTip = tv;
+            sAnchor = anchor;
 
             // 待 PopupWindow 完成测量布局后再定位（此时 root 有真实宽高可做越界翻转钳制）
             final float[] fb = bounds;
@@ -816,23 +955,33 @@ public class CardStatusTipHelper {
             root.post(new Runnable() {
                 @Override
                 public void run() {
-                    positionTip(tv, root, anchor, tapX, tapY, fb, fm, density);
+                    positionTip(tv, root, anchor, tapX, tapY, fb, fm, density,
+                            tv.getWidth() > 0 ? tv.getWidth() : tv.getMeasuredWidth(),
+                            tv.getHeight() > 0 ? tv.getHeight() : tv.getMeasuredHeight());
                 }
             });
         }
 
+        /** 在屏气泡可否就地换内容：同一决斗场视图、窗口仍在显示且已完成首帧落位 */
+        private static boolean isReusable(View anchor) {
+            return sWindow != null && sWindow.isShowing() && sTip != null && sRoot != null
+                    && sAnchor == anchor && anchor.isAttachedToWindow()
+                    // 首帧落位前 root 还是 INVISIBLE：此时换内容会被随后排队的一次旧触点定位覆盖，
+                    // 宁可走重建路径
+                    && sRoot.getVisibility() == View.VISIBLE;
+        }
+
         private static void positionTip(TextView tv, FrameLayout root, View anchor,
                                         float tapX, float tapY, float[] bounds, boolean mine,
-                                        float density) {
-            if (sWindow == null) return;   // 已 hide()，post 回调延后触发的兜底
+                                        float density, int w, int h) {
+            // 已 hide()（含排队期间被隐藏）或本回调属于已被替换的旧气泡：不再落位
+            if (sWindow == null || sTip != tv) return;
             int[] aLoc = new int[2];
             int[] rLoc = new int[2];
             anchor.getLocationInWindow(aLoc);
             root.getLocationInWindow(rLoc);
             float margin = TIP_EDGE_MARGIN_DP * density;
             float gap = 8f * density;
-            int w = tv.getWidth() > 0 ? tv.getWidth() : tv.getMeasuredWidth();
-            int h = tv.getHeight() > 0 ? tv.getHeight() : tv.getMeasuredHeight();
             int rootW = root.getWidth();
             int rootH = root.getHeight();
 
@@ -852,7 +1001,30 @@ public class CardStatusTipHelper {
             float cx = cxWin - rLoc[0];
             float edgeY = edgeWin - rLoc[1];
 
-            float left = cx - w / 2f;
+            // 水平落位（用户规格：气泡紧贴卡片中轴线的左侧，横竖屏同一口径）：右缘 = 卡片视觉
+            // 中心 cx 往左让开一小段间距。旧口径在横屏按「命令菜单左缘 = cx - 菜单宽/2」再往左
+            // 让开，而菜单（120dp）远宽于卡片，气泡被推到卡片左侧之外、与选中卡完全脱开；
+            // 竖屏本就把右缘贴在 cx 上，故取消朝向分流，统一取 cx。
+            float gapX = TIP_AXIS_GAP_DP * density;
+            // 中轴线左侧容不下满宽（320dp）气泡时按可用宽度收窄：状态文字换行、气泡变高；
+            // 低于下限宁可原宽贴屏边，也不排成细长条。
+            // 收窄量由 sCapWidthPx 跟踪（与 TextView 同生命周期），重建/换卡都按本拍几何重算
+            int fullCap = (int) (TIP_MAX_WIDTH_DP * density);
+            float avail = cx - gapX - margin;
+            int cap = (avail >= (int) (TIP_MIN_BUBBLE_WIDTH_DP * density) && avail < fullCap)
+                    ? (int) avail : fullCap;
+            if (cap != sCapWidthPx) {
+                sCapWidthPx = cap;
+                // setMaxWidth 内部 refreshSizes→requestLayout：下一轮布局按新宽重排，
+                // 与本拍手工重测的宽高一致（父层 MATCH_PARENT，子层 maxWidth 是唯一约束）
+                tv.setMaxWidth(cap);
+                tv.measure(View.MeasureSpec.makeMeasureSpec(cap, View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                w = tv.getMeasuredWidth();
+                h = tv.getMeasuredHeight();
+            }
+
+            float left = cx - gapX - w;
             float maxLeft = rootW - w - margin;
             if (maxLeft < margin) maxLeft = margin;
             if (left < margin) left = margin;
@@ -879,6 +1051,10 @@ public class CardStatusTipHelper {
                 }
                 sWindow = null;
             }
+            sRoot = null;
+            sTip = null;
+            sAnchor = null;
+            sCapWidthPx = 0;
         }
     }
 }

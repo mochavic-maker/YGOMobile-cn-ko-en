@@ -1,5 +1,6 @@
 package cn.garymb.ygomobile.game.engine;
 import cn.garymb.ygomobile.game.gamefield.ClientCard;
+import cn.garymb.ygomobile.game.gamefield.EffectActivatableHints;
 import cn.garymb.ygomobile.game.gamefield.EffectActivationLedger;
 import cn.garymb.ygomobile.game.gamefield.GameField;
 import cn.garymb.ygomobile.game.gamefield.GameTopInfoManager;
@@ -16,13 +17,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.garymb.ygomobile.audio.SoundManager;
+import cn.garymb.ygomobile.AppsSettings;
 import cn.garymb.ygomobile.lite.R;
+import cn.garymb.ygomobile.render.card.CardChainBadgeHelper;
 import cn.garymb.ygomobile.render.card.CardDetailPanel;
 import cn.garymb.ygomobile.ui.dialogs.duel.DuelLogDialog;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
+import ocgcore.data.Card;
 import ocgcore.enums.CardLocation;
+import ocgcore.enums.CardType;
 
 
 /**
@@ -84,6 +89,10 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         EffectActivationLedger.clear();
         EffectActivationLedger.setCurrentTurn(0);
         SummonPledgeLedger.clear();
+        // 连锁卡码序列随新局归零（本列只在 MSG_CHAIN_END 清）：上一局/上一场录像若在中途链上被退出，
+        // 残留下标会把新一局首次 MSG_CHAIN_NEGATED/DISABLED 的 ct-1 取位整体后移，
+        // 弹出上一场那张卡的无效大图（同为“上一个录像的卡片混进新录像”的一环）
+        chainCodes.clear();
         CardDetailPanel.refreshCardDetailMarks();
         engine.messageParser.onStart(playerType, duelRule, lp0, lp1, deck0, extra0, deck1, extra1);
     }
@@ -269,14 +278,23 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         // 挂账而未落账的召唤不带到下个回合（一次召唤的 *SUMMONING→*SUMMONED 在本回合内必闭合）
         SummonPledgeLedger.dropPending();
         CardDetailPanel.refreshCardDetailMarks();
+        // 持续适用中效果徽标与列表同样随新回合重解（本方法上方注释既定的调用点，旧实现漏挂）：
+        // 只靠其它事件触发时，「本回合」类条目会一直挂在屏上直到下一次链/召唤才掉，而「这场决斗中」
+        // 类必须跨回合保留（用户新规格），两者都只能靠回合边界这一次重解才能同时准确。
+        GameTopInfoManager.refreshApplyingEffects();
         // HINT_ZONE 纵列玫红标注清除：无限泡影类无效效果均携 RESET_PHASE+PHASE_END 于
         // 发动回合结束时失效，而客户端无显式失效通讯，下一个 MSG_NEW_TURN 即已跨过
         // 该 End Phase，此刻清除与效果寿命对齐（duelclient.cpp 仅瞬时高亮 40 帧，无持久态可照抄）
         engine.field.clearHintZoneMarks();
-        // tag 队友切换（对齐 duelclient.cpp MSG_NEW_TURN L2879-2885：isTag 且非首回合时，
-        // 该队每过一回合在主力/队友间轮换；player 为协议索引即队伍索引，不做 LocalPlayer 换算）
+        // tag 队友切换（对齐 duelclient.cpp MSG_NEW_TURN L2859/L2881-2886）：C++ 先做
+        // player = LocalPlayer(报文值) 再按该下标翻转 tag_player[player]，而 tag_player 与
+        // hostname/clientname 同为「本地视角左右侧」语义（drawing.cpp L1036-1049 按
+        // tag_player[0] 选 hostname/hostname_tag 画左侧）；报文里的是协议队伍号，本端后手时
+        // (duelIsFirst=false) 两者左右相反，旧写法直接拿协议号当本地下标翻转，翻的是对面那一侧，
+        // 本方 tag_player[0] 因此始终为假、左侧永远显示本人昵称而轮不到队友（用户反馈）
         if (engine.field.isTag && engine.field.turnCount != 1) {
-            if (player == 0) {
+            final int localTurnSide = engine.localPlayer(player & 1);
+            if (localTurnSide == 0) {
                 engine.tagPlayer[0] = !engine.tagPlayer[0];
             } else {
                 engine.tagPlayer[1] = !engine.tagPlayer[1];
@@ -403,6 +421,11 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         // 同一笔发动的原始派发已计数，重放再计会使客户端账本条数超过服务端保留前缀计数
         //（配合 EffectActivationLedger.record 幂等去重，双保险评审 Minor①）
         if (!engine.suppressLedgerRecord) {
+            // 诊断（统一 tag EffectMark）：本条报文的 desc 就是「已发动」唯一可靠数据源，
+            // 落到日志后才能分清是「报文没 desc」、「入账了但段落不对」还是「卡详没重绑」
+            Log.d(EffectActivatableHints.MARK_TAG, "chaining code=" + code + " desc=0x"
+                    + Integer.toHexString(desc) + " side=" + localCc + " turn=" + engine.field.turnCount
+                    + " loc=0x" + Integer.toHexString(cl));
             // 发动区域复原：协议里的 triggering_location 对两种发动都是魔陷区（核心先 move_to_field /
             // change_position 再发链），改用上面的两条场地痕迹：手卡发动→0x02、盖放发动→0x08，
             // 两个痕迹都没看到（重同步重建卡对象等）才退回协议值
@@ -412,6 +435,11 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
                 else if (chainCard.actFromSet) actLoc = CardLocation.SpellZone.value();
             }
             EffectActivationLedger.record(code, desc, localCc, engine.field.turnCount, actLoc);
+            // 该卡的效果已挂上连锁，不再是「此刻可发动」：摘除它的可发动段落登记，改由上面的
+            // 账本以「已发动」呈现（绿/红勾+置灰）。登记簿条目本要等下一条命令询问才过期，其间
+            // 两种状态叠在同一段上，卡详若先铺呼吸块就会把打勾与置灰整段吞掉（用户反馈的
+            // 「魔陷发动后①②不打勾」即此），下一个询问会按当时真正可发动的效果重新登记
+            EffectActivatableHints.removeCode(code);
             // 登记序快照（评审 Major①）：效果处理阶段适用的 HINT_ZONE/MSG_FIELD_DISABLED 标注
             // 落本次发动的序而非标注到达时的实时条数，连锁交错（后链先结算/无关发动在后）
             // 时撤回才不误清保留中的标注
@@ -442,6 +470,10 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         }
         engine.field.currentChain.code = code;
         engine.field.currentChain.desc = desc;
+        // 本链发动报文有没有带效果序号：两颗心灵一类「卡的发动」desc==0 → false，随后的
+        // 选项窗才是实际发动的那个效果（否则它永远不会被打勾）；无限泡影一类 desc 已指向
+        // ① → true，选项窗再出现的同号串是代价替代/发动方式许可标记，不重复补记
+        engine.field.currentChain.descHasParagraph = EffectActivationLedger.hasParagraphMeaning(code, desc);
         engine.field.currentChain.controler = localCc;
         engine.field.currentChain.location = cl;
         engine.field.currentChain.sequence = cs;
@@ -457,6 +489,13 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         //（即最近一次 onChaining 压入 chainCodes 的卡码）
         int curCode = chainCodes.isEmpty() ? 0 : chainCodes.get(chainCodes.size() - 1);
         engine.hintManager.setEventString(1609, "[%s]的效果发动", DataManager.get().getName(curCode));
+        // 落定「本次发动是否须一直待在场上才适用」（见 GameField.ChainInfo#needStayField）。
+        // 本消息由核心在代价执行完（processor.cpp step7/8）之后的 step9 发出，拿到的正是扣完代价后
+        // 的场地态：以除外/送墓自己为代价的永续陷阱（D.D. Wave、非再生类）此刻已不在魔陷区，
+        // 不打本标志（与核心 phandler->current.location == LOCATION_SZONE 不成立即不打
+        // CHAIN_CONTINUOUS_CARD 同口径），其效果照常进「持续适用中效果」列表
+        GameField.ChainInfo chained = engine.field.currentChain;
+        if (chained != null) chained.needStayField = isStayFieldActivation(chained);
         // duelclient.cpp MSG_CHAINED L3408：chains.push_back(current_chain)。
         // C++ 为值拷贝，Java 用引用语义（同一对象入列），使效果处理期追加的目标同样能体现在状态标签上
         if (engine.field.currentChain != null && !engine.field.chains.contains(engine.field.currentChain)) {
@@ -504,6 +543,8 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
             }
             engine.field.chains.add(cur);
         }
+        // 新链压入 chains：已打开的选卡/看卡弹窗左下角连锁角标需即时挂上（内部转主线程）
+        CardChainBadgeHelper.refreshAllVisible();
     }
 
     @Override
@@ -514,6 +555,67 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         GameField.ChainInfo ci = chainCount >= 1 && chainCount <= engine.field.chains.size()
                 ? engine.field.chains.get(chainCount - 1) : null;
         engine.field.resolvingChainOrdinal = ci != null ? ci.activationOrdinal : 0;
+        // 对齐 duelclient.cpp MSG_CHAIN_SOLVING L3422-3431：闪烁循环终态是 solved 保持 true（本端
+        // 通讯线程无逐帧等待，直接落终态），渲染侧 drawing.cpp L879-881「遇第一条 solved 即 break」
+        // 自此真实生效——该链开始处理那一刻连锁图标/序号即消失，序号更高的链一并截断（结算自
+        // 后往前，高链必已先行 solved）；单链门控同 C++（chains>1 或 draw_single_chain），
+        // 门外保持 false 与原行为一致；弹窗角标按同一 solved 标志同步消失
+        if (ci != null && (engine.field.chains.size() > 1 || isDrawSingleChain())) {
+            ci.solved = true;
+        }
+        CardChainBadgeHelper.refreshAllVisible();
+        // 用户新规格：永续魔法/永续陷阱/装备魔法/场地魔法的发动，若在它的效果成功适用前就被
+        // 连锁的其它卡的效果弄离场（破坏/除外/回手）或变里侧，那个效果根本不会适用，也不能
+        // 添加进「我方/对方持续适用中的效果」列表。核心正是在本步（solve_chain step2，紧接
+        // MSG_CHAIN_SOLVING 之后、效果处理之前）因发动卡失去 relation 而整段跳过处理
+        //（processor.cpp L4592/L4626：卡离开场上时 card::reset 会 clear_relate_effect），
+        // 所以本端也在这一刻判离场：本链自己的处理里才离场的卡（如场地魔法自破拿回「○○」卡）
+        // 仍然照常适用，与核心一致
+        if (ci != null && ci.code > 0 && ci.needStayField && isOffFieldOrFaceDown(ci.chainCard)) {
+            EffectActivationLedger.markVoided(ci.code,
+                    EffectActivationLedger.resolveOffset(ci.code, ci.desc), ci.controler, engine.field.turnCount);
+            GameTopInfoManager.refreshApplyingEffects();
+        }
+    }
+
+    /** 「只有连锁1也显示连锁动画」开关（同 CardOverlayRenderer.drawChainIcons 的取档口径） */
+    private static boolean isDrawSingleChain() {
+        try {
+            return AppsSettings.get().getIntSettings("draw_single_chain", 0) == 1;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 本次发动是否属「须一直待在场上才适用」的魔法陷阱（对齐 ocgcore processor.cpp L4428-4432
+     * 给链打 CHAIN_CONTINUOUS_CARD 的判据）：卡种同时命中魔法/陷阱与永续/装备/场地/灵摆位，
+     * 且此刻（MSG_CHAINED）发动卡表侧处在魔陷区。
+     * <p>卡种取 cdb 而非 {@code ClientCard.type}：后者靠查询块写入，刚从未知区域（里侧/手卡）
+     * 发动到表侧的卡可能还没刷到。取不到卡数据（未知卡码）时保守返回 false：宁可不作废，
+     * 也不把已正常适用的条目误摘掉。
+     */
+    private boolean isStayFieldActivation(GameField.ChainInfo ci) {
+        ClientCard card = ci.chainCard;
+        if (card == null || ci.code <= 0) return false;
+        if ((card.location & 0x7f) != CardLocation.SpellZone.value() || !card.isFaceUp()) return false;
+        Card cd = DataManager.get().getCardManager().getCard(ci.code);
+        if (cd == null) return false;
+        long t = cd.Type;
+        return Card.isSpellTrap(t)
+                && (Card.isType(t, CardType.Continuous) || Card.isType(t, CardType.Field)
+                    || Card.isType(t, CardType.Equip) || Card.isType(t, CardType.Pendulum));
+    }
+
+    /**
+     * 发动卡此刻已不在场上或不再表侧（对应核心 {@code !pcard->is_has_relation(chain)}）：
+     * 破坏/除外/回手/回卡组使 location 离开 MZONE/SZONE（离场落定位时 {@code removeCard} 还会把
+     * location 置 0），变里侧使 {@code isFaceUp()} 不成立；卡对象查不到（观战中途接入等）时
+     * 不作判据，保持原有行为。
+     */
+    private static boolean isOffFieldOrFaceDown(ClientCard card) {
+        return card != null
+                && ((card.location & CardLocation.Onfield.value()) == 0 || !card.isFaceUp());
     }
 
     @Override
@@ -627,7 +729,11 @@ abstract class DuelEventHandlerBase implements GameMessageParser.MessageHandler 
         } else {
             for (int i = 0; i < count; i++) {
                 final int idx = i;
-                engine.mainHandler.postDelayed(() -> drawOneCard(p, deckLoc, handLoc, codes, idx), idx * stepMs);
+                // 会话代次排程：退出回放/新一局开场时代次推进，这一批逐张入手调度随即作废——
+                // 它们携的是旧消息的 codes[]，而 PlayerField 各区域列表跨会话复用同一实例，
+                // 逃逸到新会话就是把上一个录像抽的卡直接塞进新录像的手卡
+                engine.postDelayedOnSession(idx * stepMs,
+                        () -> drawOneCard(p, deckLoc, handLoc, codes, idx));
             }
             // 抽卡展示动画持闸：最后一张延迟 (count-1)*5 帧启动 + 10 帧飞行 + 尾帧余量
             engine.animHoldUntilMs = System.currentTimeMillis() + ((count - 1) * 5L + 15L) * 17L;

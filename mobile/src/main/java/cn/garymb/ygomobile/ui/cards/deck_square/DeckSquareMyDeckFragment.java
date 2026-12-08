@@ -16,12 +16,14 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.lite.databinding.FragmentDeckSquareMyDeckBinding;
 import cn.garymb.ygomobile.bean.events.DeckDeleteEvent;
+import cn.garymb.ygomobile.bean.events.DeckUploadedEvent;
 import cn.garymb.ygomobile.ui.activities.WebActivity;
 import cn.garymb.ygomobile.ui.cards.DeckManagerFragment;
 import cn.garymb.ygomobile.ui.cards.deck_square.api_response.LoginResponse;
 import cn.garymb.ygomobile.ui.mycard.MyCard;
 import cn.garymb.ygomobile.ui.mycard.bean.McUser;
 import cn.garymb.ygomobile.ui.mycard.mcchat.ChatMessage;
+import cn.garymb.ygomobile.ui.mycard.mcchat.management.ServiceManagement;
 import cn.garymb.ygomobile.ui.mycard.mcchat.management.UserManagement;
 import cn.garymb.ygomobile.ui.plus.DialogPlus;
 import cn.garymb.ygomobile.ui.plus.VUiKit;
@@ -151,6 +153,14 @@ public class DeckSquareMyDeckFragment extends Fragment {
         }
     }
 
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onDeckUploaded(DeckUploadedEvent event) {
+        // 新卡组已上传到云端：强制重新拉取在线备份列表，让新增卡组立即显示
+        if (binding != null && deckListAdapter != null) {
+            deckListAdapter.loadData(true);
+        }
+    }
+
     public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
@@ -225,6 +235,9 @@ public class DeckSquareMyDeckFragment extends Fragment {
                     GlideCompat.with(getActivity()).load(mcUser.getAvatar_url()).into(binding.myDeckAvatar);//刷新头像图片
                 }
                 UserManagement.getDx().setMcUser(mcUser);
+                ServiceManagement serviceManagement = ServiceManagement.getDx();
+                serviceManagement.disSerVice();
+                serviceManagement.start();
                 // 先用服务器现有数据展示在线列表：同步需要网络往返，不能让列表在同步完成前空白
                 deckListAdapter.loadData();
                 YGOUtil.showTextToast(R.string.login_succeed);
@@ -244,7 +257,7 @@ public class DeckSquareMyDeckFragment extends Fragment {
 
     /**
      * 登录成功后的卡组双向同步：后台执行 {@link DeckSquareApiUtil#synchronizeDecks()}
-     * （上传本地新增/较新的卡组、下载云端较新的卡组），完成后在主线程刷新「我的在线备份」
+     * （上传本地新增与同名卡组覆盖云端、下载云端独有卡组），完成后在主线程刷新「我的在线备份」
      * 列表，并通知宿主卡组管理对话框刷新「本地卡组」页签（云卡组可能已下载到本地目录），
      * 使登录后立即看到同步结果。
      */

@@ -20,6 +20,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
 import android.os.AsyncTask;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Message;
 import android.os.SystemClock;
@@ -28,6 +29,9 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -58,6 +62,7 @@ import cn.garymb.ygomobile.utils.FileUtils;
 import cn.garymb.ygomobile.utils.IOUtils;
 import cn.garymb.ygomobile.utils.LogUtil;
 import cn.garymb.ygomobile.utils.SystemUtils;
+import cn.garymb.ygomobile.utils.SafeToast;
 import ocgcore.CardManager;
 import ocgcore.DataManager;
 import ocgcore.LimitManager;
@@ -256,7 +261,7 @@ public class ResCheckTask extends AsyncTask<Void, Integer, Integer> {
         // 脚本档案/卡数据库单元已结束（跳过也算就绪）：放行等待界面的加载进度
         ScriptLoadStatus.resourceCheckFinished();
         if (taskException != null) {
-            Toast.makeText(mContext, "ERROR COPY: " + taskException.getMessage(), Toast.LENGTH_LONG).show();
+            SafeToast.show(mContext, "ERROR COPY: " + taskException.getMessage(), Toast.LENGTH_LONG);
         }
         // 只有复制成功才提交版本号，失败时下次启动仍会以 needsUpdate=true 重试
         if (isNewVersion && result != null && result == ERROR_NONE) {
@@ -511,6 +516,7 @@ public class ResCheckTask extends AsyncTask<Void, Integer, Integer> {
         mBannerText = mBanner.findViewById(R.id.tv_res_check_step);
         mBannerBar = mBanner.findViewById(R.id.pb_res_check);
         ((ViewGroup) root).addView(mBanner);
+        watchBannerTopInset(mBanner);
         // 从屏幕顶沿下滑入场
         mBanner.setAlpha(0f);
         mBanner.post(() -> {
@@ -521,6 +527,60 @@ public class ResCheckTask extends AsyncTask<Void, Integer, Integer> {
             mBanner.animate().alpha(1f).translationY(0f).setDuration(200).start();
         });
         return true;
+    }
+
+    /**
+     * 顶边距按窗口系统栏 inset 自行下移，避开状态栏（时间/电量栏）与刘海。
+     * <p>浮窗挂在 {@code android.R.id.content} 上，与页面内容根同级；而页面内容根（activity_home）
+     * 靠 {@code fitsSystemWindows} 先一步消费掉系统栏 inset、只给自己子视图补内边距，浮窗作为
+     * 后面的兄弟收不到这份 inset，位置仍从窗口顶沿（状态栏底下）算起，顶部一截被状态栏盖住。
+     * <p>故改读窗口根的原始 inset（{@link View#getRootWindowInsets()} 不受上层消费影响），与浮窗
+     * 当前布局位置比较后只补差额：上层已经让开时差额为 0，不产生额外位移；差额只增不减，
+     * 布局回调重入也不会来回抖。
+     */
+    private void watchBannerTopInset(final View banner) {
+        banner.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                // 布局过程中改 LayoutParams 会再排一次布局，推到本次布局之后执行
+                v.post(() -> applyBannerTopInset(v));
+            }
+        });
+    }
+
+    /** @see #watchBannerTopInset */
+    @SuppressWarnings("deprecation")
+    private void applyBannerTopInset(View banner) {
+        if (!(banner.getLayoutParams() instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
+        WindowInsets insets = banner.getRootWindowInsets();
+        if (insets == null) {
+            return;
+        }
+        int insetTop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout()).top
+                : insets.getSystemWindowInsetTop();
+        if (insetTop <= 0) {
+            return;
+        }
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) banner.getLayoutParams();
+        // 浮窗上沿在窗口内的位置（getTop 不含自身 translation，入场动画不干扰），
+        // 减掉当前顶边距即得「顶边距为零时」的上沿，据此算出刚好让开系统栏所需的顶边距
+        int topInWindow = 0;
+        for (View v = banner; v != null; ) {
+            topInWindow += v.getTop();
+            ViewParent parent = v.getParent();
+            v = parent instanceof View ? (View) parent : null;
+        }
+        int needed = insetTop - (topInWindow - lp.topMargin);
+        if (needed <= lp.topMargin) {
+            return;
+        }
+        lp.topMargin = needed;
+        banner.setLayoutParams(lp);
     }
 
     /** 收起进度提示：浮窗向上滑出并移出视图树，对话框直接 dismiss。 */
@@ -653,9 +713,19 @@ public class ResCheckTask extends AsyncTask<Void, Integer, Integer> {
             //包内 scripts.zip 落到资源根目录（CRC 未变不碰盘）：native 直接读这个档案，
             //不再需要解压成 script/ 下的上万个 lua
             if (IOUtils.hasAssets(mContext, getDatapath(Constants.CORE_SCRIPTS_ZIP))) {
-                NativeScriptBootstrap.copyScriptsZipFromAssets(mContext,
-                        getDatapath(Constants.CORE_SCRIPTS_ZIP), new File(resPath), needsUpdate,
-                        progressRange(unit, 0, SCRIPT_COPY_RATIO));
+                IOUtils.CopyProgress copyProgress = progressRange(unit, 0, SCRIPT_COPY_RATIO);
+                if (needsUpdate) {
+                    // 覆盖安装：以目标文件回读内容为准强制核对一次。华为/荣耀上曾出现校验和
+                    // 记录与磁盘上的目标对不上、增量判定误认为“未变”而跳过重拷，旧 scripts.zip
+                    // 就留在 files/ygocore 里，局域网对局读不到新版本新增的 lua；不一致即重拷，
+                    // 拷完再回读校验，仍不一致会抛异常使版本号不提交、下次启动重试
+                    IOUtils.verifyOrReplaceFileFromAssets(mContext,
+                            getDatapath(Constants.CORE_SCRIPTS_ZIP), new File(resPath), copyProgress);
+                } else {
+                    NativeScriptBootstrap.copyScriptsZipFromAssets(mContext,
+                            getDatapath(Constants.CORE_SCRIPTS_ZIP), new File(resPath), false,
+                            copyProgress);
+                }
             }
             advanceUnit(unit, SCRIPT_COPY_RATIO);
             //老安装里解压落地的 script/ 目录：让位给档案直读，顺便回占的 31.5MB

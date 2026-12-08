@@ -1,5 +1,6 @@
 package cn.garymb.ygomobile.game.deck;
 
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import cn.garymb.ygomobile.Constants;
 import cn.garymb.ygomobile.audio.SoundManager;
 import cn.garymb.ygomobile.bean.DeckInfo;
 import cn.garymb.ygomobile.lite.R;
@@ -43,6 +45,11 @@ class DeckBatchSelectionManager implements BatchCardDragHelper.BatchDropHandler 
     /** 勾选条目在卡区间固定按 主→额外→副、区内按下标升序排列，保证移动顺序可预期 */
     private static final DeckInfo.Type[] ZONE_ORDER =
             {DeckInfo.Type.Main, DeckInfo.Type.Extra, DeckInfo.Type.Side};
+
+    /** 长按门槛：与卡组管理页同一口径（调手感只改 {@link Constants#LONG_PRESS_DRAG}）。
+     *  不再取 ViewConfiguration 的 500ms：按住想拖动时手指往往还没动到位就进了多选，
+     *  随后的拖动就成了整组搬运 */
+    private static final long HOLD_LONG_PRESS_MS = Constants.LONG_PRESS_DRAG;
 
     private final DeckEditorManager owner;
     /**
@@ -111,7 +118,11 @@ class DeckBatchSelectionManager implements BatchCardDragHelper.BatchDropHandler 
         batchMode = false;
         clearChecks();
         applyExitButtonVisibility();
-        if (wasBatch) rebindCardViewTouchListeners();
+        if (wasBatch) {
+            rebindCardViewTouchListeners();
+            // 退出批量勾选后重算崩溃诊断场景名（收掉 -批量勾选 子态）
+            owner.refreshCrashScene();
+        }
     }
 
     boolean isBatchMode() {
@@ -138,7 +149,9 @@ class DeckBatchSelectionManager implements BatchCardDragHelper.BatchDropHandler 
         // 显式置长按可点：CardView 自身只由卡组刷新挂了 click / touch 监听，
         // 不预设该标志时部分 ROM 上不会起长按计时
         cardView.setLongClickable(true);
-        cardView.setOnLongClickListener(v -> onLongPress(type, index));
+        // View 内建长按到点时刻固定 500ms（改不了），这里只负责吞掉那一次点击（长按不该再弹卡详）；
+        // 长按是否生效一律由下面 beginHold 的计时器按 HOLD_LONG_PRESS_MS 当场结算
+        cardView.setOnLongClickListener(v -> true);
         cardView.setBatchChecked(isChecked(type, index));
     }
 
@@ -150,6 +163,120 @@ class DeckBatchSelectionManager implements BatchCardDragHelper.BatchDropHandler 
      */
     View.OnTouchListener createBatchTouchListener(DeckInfo.Type type, int index, CardView cardView) {
         return new BatchTouchListener(type, index, cardView);
+    }
+
+    /**
+     * 给单卡/整组拖拽监听套上长按计时：按下起算门槛、按住期间移动超 slop 即改判为拖动并作废计时、
+     * 到点当场结算长按。同时保留原来的抬手兜底：贴屏边卡片长按常常只出白色选中框、进不了多选模式，
+     * 因为落在屏幕左右边缘的 ACTION_DOWN 会被系统边缘手势压到判定结束才送达（中途还补一个
+     * CANCEL），自带长按计时跑不完，抬手只结算成一次点击。
+     */
+    View.OnTouchListener withHoldLongPress(View.OnTouchListener inner, DeckInfo.Type type, int index) {
+        return inner == null ? null : new HoldLongPressListener(inner, type, index);
+    }
+
+    /** 本次按下的起点与事件时间戳（位移容差判定与长按门槛基准；0 = 本监听没亲眼收到过 DOWN） */
+    private float holdDownX, holdDownY;
+    private long holdDownEventTime;
+    /** 本次手势是否已移动超 slop：超了就是拖动意图，长按计时当场作废 */
+    private boolean holdMoved;
+    /** 本次手势的长按是否已结算：计时器到点与抬手兜底只生效一次 */
+    private boolean holdSettled;
+    /** 本次按下落在哪张卡上（计时到点按它结算） */
+    private DeckInfo.Type holdType;
+    private int holdIndex;
+
+    /** 按住满门槛且未移动、未起拖 → 当场结算长按（与卡组管理页同口径：不是抬手才触发） */
+    private final Runnable enterBatchHold = new Runnable() {
+        @Override
+        public void run() {
+            if (holdMoved || holdSettled || holdDownEventTime <= 0) return;
+            // 单卡或整组拖动已经起手：本次手势语义是「拖卡」，不是「按住不动」
+            if (owner.dragHelper != null && owner.dragHelper.isDragging()) return;
+            if (batchDragHelper != null && batchDragHelper.isDragging()) return;
+            holdSettled = true;
+            onLongPress(holdType, holdIndex);
+        }
+    };
+
+    /**
+     * 按下开始计长按。门槛按「已经按住多久」折算：被系统边缘手势压住的 DOWN，送达时刻晚于
+     * 事件时间戳，被压住的那段要算进按住时长，否则玩家还要多等一整个门槛
+     */
+    private void beginHold(DeckInfo.Type type, int index, MotionEvent event) {
+        holdType = type;
+        holdIndex = index;
+        holdDownX = event.getX();
+        holdDownY = event.getY();
+        holdDownEventTime = event.getEventTime();
+        holdMoved = false;
+        holdSettled = false;
+        owner.mainHandler.removeCallbacks(enterBatchHold);
+        long remaining = HOLD_LONG_PRESS_MS - (SystemClock.uptimeMillis() - holdDownEventTime);
+        owner.mainHandler.postDelayed(enterBatchHold, Math.max(0L, remaining));
+    }
+
+    /** 按住期间移动超 slop：本次手势改判为拖动，长按计时作废（「兼顾按住拖动」的关键） */
+    private void updateHoldMove(MotionEvent event) {
+        if (holdMoved || holdDownEventTime <= 0) return;
+        if (Math.abs(event.getX() - holdDownX) <= owner.touchSlop
+                && Math.abs(event.getY() - holdDownY) <= owner.touchSlop) return;
+        holdMoved = true;
+        owner.mainHandler.removeCallbacks(enterBatchHold);
+    }
+
+    /** 抬手/取消/换监听：待发的长按计时不再补发 */
+    private void endHold() {
+        holdDownEventTime = 0L;
+        owner.mainHandler.removeCallbacks(enterBatchHold);
+    }
+
+    private final class HoldLongPressListener implements View.OnTouchListener {
+        private final View.OnTouchListener inner;
+        private final DeckInfo.Type type;
+        private final int index;
+
+        HoldLongPressListener(View.OnTouchListener inner, DeckInfo.Type type, int index) {
+            this.inner = inner;
+            this.type = type;
+            this.index = index;
+        }
+
+        @Override
+        public boolean onTouch(View v, MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    beginHold(type, index, event);
+                    return inner.onTouch(v, event);
+                case MotionEvent.ACTION_MOVE:
+                    updateHoldMove(event);
+                    return inner.onTouch(v, event);
+                case MotionEvent.ACTION_UP: {
+                    // 起点与位移按 DOWN 时的值算，故先取再交给内层（内层起拖会改自己的状态）
+                    boolean still = holdDownEventTime > 0
+                            && Math.abs(event.getX() - holdDownX) <= owner.touchSlop
+                            && Math.abs(event.getY() - holdDownY) <= owner.touchSlop;
+                    // 事件时间戳与实际送达时刻取大：被系统压住再补发的一段只体现在送达时刻上
+                    long held = Math.max(event.getEventTime(), SystemClock.uptimeMillis())
+                            - holdDownEventTime;
+                    boolean dragging = owner.dragHelper != null && owner.dragHelper.isDragging();
+                    // 内层先走：真正拖起卡（含拖拽中抬手落位）时不改写本次手势的语义
+                    boolean handled = inner.onTouch(v, event);
+                    boolean settled = holdSettled;
+                    endHold();
+                    // 计时器已当场结算过就不再补发；这里只兜「按住满门槛、来回移动后又回到
+                    // 原位抬手」这一类自带长按跑不完的场景
+                    if (handled || dragging || settled || !still
+                            || held < HOLD_LONG_PRESS_MS) return handled;
+                    return onLongPress(type, index);
+                }
+                case MotionEvent.ACTION_CANCEL:
+                    endHold();
+                    return inner.onTouch(v, event);
+                default:
+                    return inner.onTouch(v, event);
+            }
+        }
     }
 
     private final class BatchTouchListener implements View.OnTouchListener {
@@ -248,6 +375,8 @@ class DeckBatchSelectionManager implements BatchCardDragHelper.BatchDropHandler 
             rebindCardViewTouchListeners();
             // 不再弹操作提示 toast（会盖住卡片），改由侧边按钮列上只在本模式点亮的退出键提示
             applyExitButtonVisibility();
+            // 本模式是删卡/整组搬运类崩溃的发生现场，场景名带上子态便于定位
+            owner.refreshCrashScene();
         }
         if (!isChecked(type, index)) setChecked(type, index, true);
         return true;
@@ -270,10 +399,13 @@ class DeckBatchSelectionManager implements BatchCardDragHelper.BatchDropHandler 
                 CardView cardView = group.getCardViewAt(i);
                 if (cardView == null) continue;
                 if (batchMode) {
-                    cardView.setOnTouchListener(createBatchTouchListener(zone, i, cardView));
+                    // 批量模式同样套长按计时：模式内长按的「补勾该卡」与模式外走同一门槛
+                    cardView.setOnTouchListener(withHoldLongPress(
+                            createBatchTouchListener(zone, i, cardView), zone, i));
                 } else if (adapter != null) {
-                    cardView.setOnTouchListener(adapter.createDragTouchListener(zone, i,
-                            cardView.getCard(), owner.touchSlop, owner.isReadonly || owner.isPackMode));
+                    cardView.setOnTouchListener(withHoldLongPress(adapter.createDragTouchListener(
+                            zone, i, cardView.getCard(), owner.touchSlop,
+                            owner.isReadonly || owner.isPackMode), zone, i));
                 }
                 cardView.setBatchChecked(isChecked(zone, i));
             }

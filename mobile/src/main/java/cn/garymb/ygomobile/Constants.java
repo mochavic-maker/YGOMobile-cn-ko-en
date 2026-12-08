@@ -15,6 +15,12 @@ public interface Constants {
     String PREF_DEF_LAST_LIMIT = "";
     String PREF_LAST_GENESYS_LIMIT = "pref_last_genesys_limit";
     String PREF_DEF_LAST_GENESYS_LIMIT = "";
+    /**
+     * 用户把哪个模式的禁卡表选成了 N/A（0=没选过/选了真实表，1=常规，2=GeneSys）。
+     * lastlimit 与 C++ 共用、会被对端回写，这份记录才能保住“选了N/A就一直不适用禁限”的意图，
+     * 读写见 AppsSettings(Base) 的 isBanListChosenNa / setBanListChosenNa
+     */
+    String PREF_BANLIST_NA_CHOICE = "banlist_na_choice";
     String PREF_LAST_DECK_PATH = "pref_last_deck_path";
     String PREF_LAST_YDK = "pref_last_ydk";
     String PREF_DEF_LAST_YDK = "new";
@@ -57,6 +63,12 @@ public interface Constants {
 
     String PREF_NATIVE_GAME_MODE = "pref_key_native_game_mode";
     boolean PREF_DEF_NATIVE_GAME_MODE = false;
+    /** 应用内更新：默认开；关掉时发现新版本仍跳转浏览器下载（未授予"安装未知应用"时，
+     *  发现新版本仍弹"应用内更新 / 官网下载"选择窗，点"应用内更新"再引导授权） */
+    String PREF_SELF_UPDATE = "pref_key_self_update";
+    boolean PREF_DEF_SELF_UPDATE = true;
+    /** 应用内更新：去系统设置授权"安装未知应用"了，回到首页时按授权结果打开开关（进程被结束过也认得） */
+    String PREF_SELF_UPDATE_PENDING_OPT_IN = "pref_key_self_update_pending_opt_in";
 
     String PREF_CHANGE_LOG = "pref_key_change_log";
     String PREF_CHECK_UPDATE = "pref_key_about_check_update";
@@ -81,6 +93,12 @@ public interface Constants {
     String PREF_CARD_SEARCH_RESULT_GRID = "pref_key_card_search_result_grid";
     String PREF_DECK_MANAGE_RESULT_GRID = "pref_key_deck_manage_result_grid";
     int PREF_DEF_RESULT_GRID = 0;
+    /**
+     * 决斗内「关键词卡片列表」弹窗自己的展现开关（用户新规格：与上面三页各存一份，互不影响）
+     * 与该页宫格列数（一行 3 张）
+     */
+    String PREF_KEYWORD_DIALOG_RESULT_GRID = "pref_key_keyword_card_result_grid";
+    int KEYWORD_DIALOG_RESULT_GRID_SPAN = 3;
 
     String SETTINGS_COVER = "settings_game_diy_card_cover";
     String SETTINGS_AVATAR = "settings_game_avatar";
@@ -235,7 +253,7 @@ public interface Constants {
     String WIKI_SEARCH_URL = "https://ygocdb.com/card/";
     String URL_HOME_VERSION = "https://ygom.top/ver_code.json";
     String URL_BILIBILI_DYNAMIC = "https://m.bilibili.com/space/16033444/";
-    String URL_HOME_VERSION_ALT = "https://cdn02.moecube.com:444/ygom-site/ver_code.txt";
+    String URL_HOME_VERSION_ALT = "https://cdn02.moecube.com:444/ygom-site/ver_code.json";
     String URL_CARD_IMAGE_DOWNLOAD_LINK = "https://cdn02.moecube.com:444/ygomobile-images/";
     String URL_GENESYS_LFLIST_DOWNLOAD_LINK = "https://cdntx.moecube.com/ygopro-genesys/lflist.conf";
     String URL_CN_DATAVER = "https://cdn02.moecube.com:444/ygopro-super-pre/data/version.txt";
@@ -272,9 +290,12 @@ public interface Constants {
     boolean DECK_SINGLE_PRESS_DRAG = true;
 
     /***
-     * 长按删除
+     * 卡组区「按住进批量勾选」的长按门槛（ms）：系统默认的 500ms 对「按住—看清—再拖动」太急，
+     * 手指还没移动就先进了多选，随后的拖动就成了整组搬运。决斗内卡组编辑器（DeckBatchSelectionManager）
+     * 与卡组管理页（DeckItemTouchHelper / DeckBatchEditController）共用本值：两处所有长按链都按它
+     * 结算（GestureDetector 与 View 内建长按的固定 500ms 只吞事件，不作为生效判据），调手感只改这里
      */
-    long LONG_PRESS_DRAG = 500;
+    long LONG_PRESS_DRAG = 900;
     /***
      * adb shell am start -n cn.garymb.ygomobile/cn.garymb.ygomobile.ui.home.MainActivity -a ygomobile.intent.action.DECK --es android.intent.extra.TEXT 青眼白龙.ydk
      * <p>
@@ -371,6 +392,10 @@ public interface Constants {
     String DEFAULT_THEME_NAME = "未知主题";
 
     String ACTION_RELOAD = "ygomobile.intent.action.RELOAD";
+    /** 经典界面对局页面（{@code :game} 进程）开/关时发给主进程，只发给本应用（见 DuelPresence） */
+    String ACTION_GAME_DUEL = "ygomobile.intent.action.GAME_DUEL";
+    /** 应用内更新：取消下载（通知上的"取消"按钮、对话框里的取消，经下载服务处理） */
+    String ACTION_SELF_UPDATE_CANCEL = "ygomobile.intent.action.SELF_UPDATE_CANCEL";
     String IMAGE_URL = "https://github.com/fallenstardust/YGOMobile-pics/master/pics/%s.jpg";
     String IMAGE_FIELD_URL = "https://github.com/fallenstardust/YGOMobile-pics/master/pics/field/%s.jpg";
     String IMAGE_URL_EX = ".jpg";

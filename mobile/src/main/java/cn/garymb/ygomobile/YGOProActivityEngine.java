@@ -67,6 +67,7 @@ import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.FullScreenUtils;
 import cn.garymb.ygomobile.utils.ImePopupAdjuster;
 import cn.garymb.ygomobile.utils.RightAlignedTiledDrawable;
+import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
 
@@ -101,6 +102,9 @@ abstract class YGOProActivityEngine extends YGOProActivityUi {
         engine = new GameEngine(soundManager);
         engine.setListener(engineCallback);
         engine.setPlayerName(Constants.PlayerName);
+        // 提示栏取字符串资源需用本 Activity 上下文（BaseActivity 按各 Activity 的 Resources 覆写
+        // 游戏语言，Application 上下文会退回系统语言）
+        engine.setUiContext(this);
 
         TextureLoader.get().init();
 
@@ -158,8 +162,10 @@ abstract class YGOProActivityEngine extends YGOProActivityUi {
         if (options != null) {
             long time = intent.getLongExtra(YGOGameOptions.YGO_GAME_OPTIONS_BUNDLE_TIME, 0);
             if (System.currentTimeMillis() - time < YGOGameOptions.TIME_OUT) {
+                // 用户规格：外部直连同样不得在连接建立当拍就进玩家等待界面——先登记“等回执”，
+                // STOC_JOIN_GAME 到达后才由 MainMenuNavigator 弹窗；失败则弹错并落到局域网主界面
+                beginDirectRoomJoin(options.mUserName);
                 joinFromOptions(options);
-                PlayerWaitingDialog.showPlayerWaitingForDirectJoin((YGOProActivity) this, options);
                 return true;
             }
         }
@@ -174,10 +180,10 @@ abstract class YGOProActivityEngine extends YGOProActivityUi {
             int port = intent.getIntExtra("port", 7911);
             String room = intent.getStringExtra("room");
             saveLastConnectionInfo(Constants.PlayerName, host, port, room, "");
+            beginDirectRoomJoin(Constants.PlayerName);
             engine.connectToServer(host, port, false,
                     room != null ? room : "", "",
                     0, 0, 5, 8000, 5, 1, 0, false, false);
-            PlayerWaitingDialog.showPlayerWaitingForDirectJoin((YGOProActivity) this, null);
             return true;
         }
 
@@ -205,6 +211,16 @@ abstract class YGOProActivityEngine extends YGOProActivityUi {
                 keepOnReturn = true;
                 exitOnReturn = false;
             } else if ("-r".equals(arg)) {
+                // 正在游戏（局域网对战/人机/残局/观战，含房间等待与结算收尾）时不得从外部强行切去
+                // 播录像：startReplayPlayback 会 hideMainMenu + hideLanDialogsForDuel + enterReplayUI
+                // + resetField 整层接管决斗界面，正在进行的对局会被盖掉且询问弹窗/场面丢失。
+                // 故只提示不动界面（返回 false 走默认分支）；录像回放本身不算对局，回放中
+                // 从外部点播下一个录像仍正常接管（见 isDuelSessionBusy）
+                if (isDuelSessionBusy()) {
+                    Log.i(TAG, "external replay open ignored: duel in progress");
+                    YGOUtil.showTextToast(R.string.replay_blocked_in_duel, Toast.LENGTH_LONG);
+                    return false;
+                }
                 exitOnReturn = !keepOnReturn;
                 String replayName = null;
                 if (i + 1 < args.length && !args[i + 1].startsWith("-")) {
@@ -222,6 +238,14 @@ abstract class YGOProActivityEngine extends YGOProActivityUi {
                     showReplayDialog = true;
                 }
             } else if ("-s".equals(arg)) {
+                // 与外部打开 .yrp 同一闸门，但多拦一层“正在播录像”：残局是另一场本地引擎会话，
+                // 与回放共用同一条实况管线与同一个 GameField，并行会互相写坏场面（判据差异见
+                // {@code YGOProActivityBase.isDuelOrReplayBusy}）。被拦时同样只提示不动界面。
+                if (isDuelSessionBusy() || isReplaySessionActive()) {
+                    Log.i(TAG, "external single-mode open ignored: session in progress");
+                    YGOUtil.showTextToast(R.string.single_blocked_in_duel, Toast.LENGTH_LONG);
+                    return false;
+                }
                 exitOnReturn = !keepOnReturn;
                 String singleName = null;
                 if (i + 1 < args.length && !args[i + 1].startsWith("-")) {

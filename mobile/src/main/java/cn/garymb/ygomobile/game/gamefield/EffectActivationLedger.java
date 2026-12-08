@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 
+import android.util.Log;
+
 import ocgcore.DataManager;
 import ocgcore.data.Card;
 
@@ -28,7 +30,8 @@ import ocgcore.data.Card;
  * <p>链结算结果（用户新规格）：MSG_CHAIN_NEGATED / MSG_CHAIN_DISABLED 经 {@link #markPledgeNegated}
  * 回到对应条目上，供「持续适用中效果」按用户归纳的记述规律区分两型无效收紧显示（发动被无效只留下
  * 括号内『（这个回合，○○）』；效果被无效另可留下『…发动的回合，○○』；两类都不是效果，
- * 而『这个回合/发动后/发动过的回合』是卡的效果，任一型无效都不适用）。
+ * 而『这个回合/发动后/发动过的回合』是卡的效果，任一型无效都不适用）；永续魔陷类「须在场上才适用」
+ * 的发动若在效果适用前就被连锁弄离场/变里侧，整笔经 {@link #markVoided} 作废、不入列。
  * <p>线程模型：引擎派发线程写（record/setCurrentTurn）、UI/后台绑定线程读；
  * ConcurrentHashMap + CopyOnWrite 集合 + volatile 回合号，无需外部同步；
  * 撤回回退（dropBeyond）沿追加日志剪除后缀条目，与 record 共用 LOG 监视器串行。
@@ -64,6 +67,13 @@ public final class EffectActivationLedger {
          *  MSG_CHAIN_DISABLED（链已结算完毕，括号内与『发动的回合』档按规律仍可能适用）时置位；
          *  状态不入 equals/hashCode（同 negated/disabled：它们是结算结果而非发动身份） */
         public boolean applied;
+        /** 本次发动在「效果适用」之前就已作废（用户新规格）：永续魔法/永续陷阱/装备魔法/场地魔法
+         *  被连锁的其它卡的效果在效果适用前弄离场（破坏/除外/回手）或变里侧时，核心根本不会执行
+         *  本链的效果处理（见 {@code DuelEventHandlerBase#onChainSolving}），这笔发动没有适用过；
+         *  置位后 {@link #markApplied} 与 {@link #markPledgeNegated} 都不再把它标成已适用，
+         *  条目永不进「持续适用中效果」列表（链被无效的到达顺序在本判据之后，故必须用常驻标记）。
+         *  卡详的「已发动」勾不受影响——它确实发动过，只是效果没适用 */
+        public boolean voided;
 
         Activation(int offset, int descOffset, int side, int turn, int location) {
             this.offset = offset;
@@ -112,6 +122,17 @@ public final class EffectActivationLedger {
         return EffectParagraphLookup.offsetOf(code, descRaw);
     }
 
+    /**
+     * desc 是否已指向本卡某个效果段落（对外入口，与 {@link #resolveOffset} 同源同轴）：
+     * 供发动流程判定「这条链的发动报文有没有带效果序号」——没有（如纯「卡的发动」desc==0）
+     * 才能把随后选项窗里点定的那一项当作实际发动的效果入账（两颗心灵、鬼计惰天使、
+     * 磁石战士 电磁地神 一类「发动同时多选一」）；已有序号的链不重复补记，免得把
+     * 代价替代/发动方式许可标记那类同号串误标成已发动。
+     */
+    public static boolean hasParagraphMeaning(int code, int descRaw) {
+        return EffectParagraphLookup.hasParagraphMeaning(code, descRaw);
+    }
+
     /** 登记 code 卡（半场 side、回合 turn、发动区域 location）发动了 descRaw 指向的效果：仅卡码型字符串 id
      *（>MAX_STRING_ID）有段落含义，desc==0（脚本未 SetDescription）与系统字符串 id 忽略。
      * <p>offset 经 {@link #resolveOffset} 按 desc 文本反查到卡面圆圈序，同时保留原始 str 索引进
@@ -123,19 +144,37 @@ public final class EffectActivationLedger {
      *  与服务端每链计数口径的差值只会落在「清不少」的安全侧 */
     public static void record(int code, int descRaw, int side, int turn, int location) {
         long uid = descRaw & 0xFFFFFFFFL;
-        if (code <= 0 || uid <= DataManager.MAX_STRING_ID) return;
+        if (code <= 0) return;
+        // 与可发动登记同口径：系统串只接受「动作分类串（1160/1163~1169）+ 卡面唯一效果段」
+        //（实测 与神之假身的接触 6417578 的 MSG_CHAINING desc=0x491=1169「融合召唤」）；
+        // 【用户新规格3】desc==0（脚本没给卡的发动设 description）不再一律丢弃：本消息只在真正的
+        // 效果发动链上出现（召唤/特召/盖放根本不发 MSG_CHAINING），卡面只有唯一 ① 段时本次发动
+        // 即该段（灵摆呼唤/过度调和/天底的使徒一类），否则这类卡永不入账、持续适用列表永无它们。
+        boolean category = uid <= DataManager.MAX_STRING_ID;
+        if (category && EffectParagraphLookup.categoryParagraph(code, descRaw) < 0
+                && !(descRaw == 0 && EffectParagraphLookup.soleParagraphForNoDescActivation(code) >= 0)) {
+            Log.d(EffectActivatableHints.MARK_TAG, "use-skip code=" + code + " desc=0x"
+                    + Integer.toHexString(descRaw) + " (无段落含义)");
+            return;
+        }
         int offset = EffectParagraphLookup.offsetOf(code, descRaw);
-        int descOffset = (int) (uid & 0xf);
+        // 分类串不占 cdb str 序号轴，取文字时回到归轴后的段落序，避免拿 desc&0xf 读到无关 str
+        int descOffset = category ? offset : (int) (uid & 0xf);
         synchronized (LOG) {
             // 主码行四字段全等即视为同一笔发动（side 为当前视角屏幕侧，swapSides 后两侧
             // 同步翻转，比较口径自洽）
             for (LoggedAdds row : LOG) {
                 Activation a0 = row.acts[0];
                 if (row.codes[0] == code && a0.offset == offset && a0.side == side && a0.turn == turn) {
+                    Log.d(EffectActivatableHints.MARK_TAG, "use-dup code=" + code + " offset=" + offset
+                            + " side=" + side + " turn=" + turn);
                     return;
                 }
             }
         }
+        Log.d(EffectActivatableHints.MARK_TAG, "use+ code=" + code + " desc=0x"
+                + Integer.toHexString(descRaw) + " -> offset=" + offset + " strIdx=" + descOffset
+                + " side=" + side + " turn=" + turn + " loc=0x" + Integer.toHexString(location));
         // alias 镜像：发动的异画卡与其的本卡（或反之）共用同一效果段落编号，两码都要能查到
         Card c = DataManager.get().getCardManager().getCard(code);
         boolean mirror = c != null && c.Alias > 0 && c.Alias != code;
@@ -206,7 +245,7 @@ public final class EffectActivationLedger {
             public void apply(Activation a) {
                 if (disabled) a.disabled = true;
                 else a.negated = true;
-                a.applied = true;
+                if (!a.voided) a.applied = true;
             }
         });
     }
@@ -214,12 +253,32 @@ public final class EffectActivationLedger {
     /**
      * 链效果处理成功（MSG_CHAIN_SOLVED）：把该笔发动标为「已适用」（用户新规格：持续适用中效果的
      * 条目与金色徽标要从「效果成功适用」那一刻起才出现，而不是刚挂上连锁就亮）。
+     * <p>已在适用前作废的条目（{@link #markVoided}，永续魔陷被连锁弄离场那类）不再置位。
      */
     public static void markApplied(int code, int offset, int side, int turn) {
         forEachMatch(code, offset, side, turn, new MatchAction() {
             @Override
             public void apply(Activation a) {
-                a.applied = true;
+                if (!a.voided) a.applied = true;
+            }
+        });
+    }
+
+    /**
+     * 该笔发动在效果适用前即作废（用户新规格）：永续魔法/永续陷阱/装备魔法/场地魔法的发动若在它的
+     * 效果适用前就被连锁的其它卡的效果弄离场（破坏/除外/回手）或变里侧，效果根本不会适用——条目
+     * 作废并退回未适用态，之后即便收到 MSG_CHAIN_SOLVED / MSG_CHAIN_NEGATED / MSG_CHAIN_DISABLED
+     * 也不再计入「持续适用中效果」。
+     * <p>同码同段落同半场同回合只有一条账本条目（{@code record} 按四字段归一），故场上另有一张家
+     * 的同名卡已把该段落效果适用成功（{@code applied} 已置位）时不作废——那只表示这个键已被适用过，
+     * 作废它会连带抹掉另一张已适用的事实。反向（先作废、后有一张同名卡把同段落发动成功）因同一
+     * 归一键无法区分两张卡而仍被压制：账本本就不按 ClientCard 对象登记，此类取保守侧（宁缺列不错列）。
+     */
+    public static void markVoided(int code, int offset, int side, int turn) {
+        forEachMatch(code, offset, side, turn, new MatchAction() {
+            @Override
+            public void apply(Activation a) {
+                if (!a.applied) a.voided = true;
             }
         });
     }

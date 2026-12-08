@@ -4,9 +4,11 @@ import cn.garymb.ygomobile.game.replay.ReplayPosSnap;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.utils.YGOUtil;
@@ -62,11 +64,17 @@ public class GameField {
     public static final int STATUS_DISABLED = 0x0001;
     /** ocgcore common.h STATUS_FORBIDDEN：表示形式/行动被禁止（技能抽取类） */
     public static final int STATUS_FORBIDDEN = 0x04000000;
-    /** duelclient.cpp MSG_CARD_HINT L4116：CHINT_TURN 等卡片状态提示类型（对齐 ocgcore common.h L371-377） */
+    /** ocgcore common.h L365 CHINT_TURN：卡片自身的回合计数（终焉倒计时/光之护封剑/波动加农炮一类
+     *  {@code Card.SetTurnCounter(n)}），value 即剩余回合数，duelclient.cpp L4116-4130 据此播 showcard=6
+     *  的居中数字动画并在气泡里补一行「还剩n个回合」 */
     public static final int CHINT_TURN = 1;
+    /** ocgcore common.h L366 CHINT_CARD：提示值为一张卡码（如「以[名]为对象的…」） */
     public static final int CHINT_CARD = 2;
+    /** ocgcore common.h L367 CHINT_RACE：提示值为种族掩码 */
     public static final int CHINT_RACE = 3;
+    /** ocgcore common.h L368 CHINT_ATTRIBUTE：提示值为属性掩码 */
     public static final int CHINT_ATTRIBUTE = 4;
+    /** ocgcore common.h L369 CHINT_NUMBER：提示值为一个数字（指示物上限一类） */
     public static final int CHINT_NUMBER = 5;
     /** duelclient.cpp MSG_CARD_HINT L4104 CHINT_DESC_ADD：为卡片追加一条效果文字提示 */
     public static final int CHINT_DESC_ADD = 6;
@@ -103,6 +111,14 @@ public class GameField {
 
         public void clear() {
             lp = 8000;
+            // 堆区列表是「定长 null 填充、头部压实」结构：size() 是容量不是张数。曾被按张数
+            // 裁短列表的操作（TAG 换人）削掉的容量必须在此补回，否则下一局 initial 建堆会被
+            // 容量静默截断，表现为卡组/额外张数不是 0 但少于服务端声明的实际张数
+            restoreCapacity(deck, MAX_DECK);
+            restoreCapacity(hand, MAX_HAND);
+            restoreCapacity(grave, MAX_GRAVE);
+            restoreCapacity(removed, MAX_REMOVED);
+            restoreCapacity(extra, MAX_EXTRA);
             for (int i = 0; i < deck.size(); i++) deck.set(i, null);
             for (int i = 0; i < hand.size(); i++) hand.set(i, null);
             for (int i = 0; i < monsterZone.size(); i++) monsterZone.set(i, null);
@@ -111,6 +127,11 @@ public class GameField {
             for (int i = 0; i < removed.size(); i++) removed.set(i, null);
             for (int i = 0; i < extra.size(); i++) extra.set(i, null);
             fieldSpell = null;
+        }
+
+        /** 把定长堆区列表补回应有容量（只增不减，多出的容量原样保留） */
+        private static void restoreCapacity(List<ClientCard> list, int capacity) {
+            while (list.size() < capacity) list.add(null);
         }
 
         public List<ClientCard> getLocationList(int loc) {
@@ -139,6 +160,31 @@ public class GameField {
          *  HINT_ZONE/MSG_FIELD_DISABLED 标注据此落戳，撤回剪除时比较的是「造成者那次发动」
          *  而非标注消息到达时刻（连锁交错时后链先结算、无关发动后登记会误清保留中的标注） */
         public int activationOrdinal;
+        /** 本次发动属「须一直待在场上才适用」的魔陷（对齐 ocgcore processor.cpp L4428-4432 给链打
+         *  CHAIN_CONTINUOUS_CARD 的判据：卡种为永续/装备/场地/灵摆型的魔法或陷阱，且 MSG_CHAINED
+         *  时刻发动卡正表侧在魔陷区）：这类卡在效果适用前被连锁弄离场/变里侧时核心直接跳过本链的
+         *  效果处理，故本端也不能把它计入「持续适用中效果」（见 DuelEventHandlerBase.onChainSolving）。
+         *  在 MSG_CHAINED 落标志而非 MSG_CHAINING，是因为代价在两步之间扣完：以除外自己为代价的
+         *  永续陷阱（D.D. Wave、非再生类）此刻已在除外区，照常适用、不该被打上本标志 */
+        public boolean needStayField;
+        /** 本链是否被引擎问过「卡的发动的同时要不要使用这张卡的效果」（MSG_SELECT_EFFECTYN 携
+         *  系统串 94）：ocgcore {@code add_chain} 的 cteffect 分支（永续陷阱的纯「卡的发动」附带
+         *  场上诱发效果，见 processor.cpp L4239-4268）先挂链再问挑哪个效果，候选效果的 description
+         *  只在随后的 MSG_SELECT_OPTION / HINT_OPSELECTED 里出现，命令与连锁选项携的是「卡的发动」
+         *  本身的 desc（脚本多为 0），故卡详的①②可发动呼吸与已发动打勾只能从这两条报文取。
+         *  <p>本标志用于把它们严格限定在该分支：另一条同样发 MSG_SELECT_OPTION 的链路
+         *  （{@code chain::required_handorset_effects}，processor.cpp L4312-4368）候选的是
+         *  「从手卡/盖放回合发动」这类发动方式许可标记效果，脚本给它们的 SetDescription 复用的
+         *  正是 {@code aux.Stringid(id, n)} 同一根序号轴（实测 无限泡影/拮抗胜负 等用 n=1），
+         *  不加区分会把从未发动过的效果段落标成可发动/已发动。MSG_CHAINING 重建本对象即归零 */
+        public boolean simChoicePending;
+        /** 本链 MSG_CHAINING 携的 desc 是否已经指向本卡某个效果段落（判定见
+         *  {@code EffectActivationLedger.hasParagraphMeaning}）：两颗心灵一类把「卡的发动」
+         *  effect 的 description 留空（desc==0 → false），实际发动哪个序号效果只能在随后的
+         *  选项窗（MSG_SELECT_OPTION）里确定；而 无限泡影 一类发动效果自己就带
+         *  {@code Stringid(id,0)}（true），选项窗里再出现的同号串是代价替代/发动方式许可标记，
+         *  不能再当成另一个已发动效果补记。MSG_CHAINING 重建本对象即归零 */
+        public boolean descHasParagraph;
         public List<ClientCard> targets = new ArrayList<>();
         /** 连锁图标（chain 旋转图 / number 序号）位置快照：MSG_CHAINED 时捕捉发动卡 xyz，卡因结算离开原位时图标不跟随，停在原地直到连锁消失。 */
         public boolean iconPosCaptured;
@@ -186,7 +232,22 @@ public class GameField {
     /** C++ duelclient.cpp L2958 appear = quick_animation ? 12 : 20（本工程无快动画开关，取 20）：MSG_MOVE pl==0 / cl==0 出现与消失卡片的淡入淡出帧数 */
     public static final int APPEAR_FRAME = 20;
     final List<PendingOverlay> pendingOverlays = new ArrayList<>();
+    final int[] keepDeck = new int[2];
+    final int[] keepExtra = new int[2];
+    boolean pilesWiped;
     public int[] extraPCount = new int[2];
+    /**
+     * 玩家级持续描述提示（对齐 client_field.h L91 {@code std::map<int,int> player_desc_hints[2]}，
+     * 并在 {@code ClientField::Clear()} 一并清空）：MSG_PLAYER_HINT 的 PHINT_DESC_ADD/REMOVE 按
+     * desc id 计数（同一提示被多个效果挂上时 >1，撤到 0 才消失）——如「珍珠的加护/限制-A」类
+     * 挂在玩家身上而不是某张卡上的持续效果。
+     * <p>旧实现只取了 CARD_QUESTION 那一支做「不可确认墓地」，其余提示整条丢弃（本端所没有
+     * “玩家级 descHints 通道”的真相）；现已接上，由血条点击的玩家信息气泡列出。
+     * 下标为本地视角侧（0=我方）；引擎派发线程写、主线程读（同在串行派发链上）。
+     */
+    @SuppressWarnings("unchecked")
+    public final TreeMap<Integer, Integer>[] playerDescHints =
+            new TreeMap[]{new TreeMap<>(), new TreeMap<>()};
     public long disabledField;
     /** 待落地的「禁用区域」选择结果（本地视角，位布局同 disabledField）：
      *  {@code Duel.SelectDisableField} 类脚本在玩家选完格子后立刻 Duel.Hint(HINT_ZONE) 宣告同一列，
@@ -318,6 +379,16 @@ public class GameField {
     }
 
     /**
+     * 本局场地布局档（对齐 materials.cpp 的 rule 维：duel_rule>=4 为 rule1/field3，否则 rule0/field2，
+     * 即大师规则、大师规则2、大师规则3 与桌面同口径共用 field2 一套格位与底图）：
+     * 随档重算的预计算表（如 FieldCamera 的取景矩形）以此为键，避开把 static final 快照固定在
+     * 类加载当时的默认档上。
+     */
+    public static boolean isFieldRule1() {
+        return sDuelRule >= 4;
+    }
+
+    /**
      * 竖屏我方手卡绘制尺寸倍率的静态镜像（由 FieldCamera 每次重建相机时写入，横屏/未解算时 1）：
      * 卡面尺寸在渲染层（FieldCardRenderer.handScale）、手卡落点在几何层，两层必须用同一个倍率——
      * 间距与最小露出量按同倍放大，才能使「相邻两卡之间露出的间隔」与横屏等像素；整排带宽封顶
@@ -375,6 +446,10 @@ public class GameField {
     }
 
     public void clear() {
+        // 抹除前先留存双方卡组/额外当时的真实张数并登记待自愈：对局内的清场（切卡组编辑、
+        // 局间切换、断开前后）会把 MSG_START 建好的堆叠一并抹掉，而消息流不会重发开局帧，
+        // 无留存就再也建不回来（观战席位唯一来源就是那一条 MSG_START，表现为堆叠不显示或消失）
+        capturePiles();
         for (int i = 0; i < 2; i++) {
             players[i].clear();
             deckAct[i] = false;
@@ -423,6 +498,10 @@ public class GameField {
         pendulumPreludeR = null;
         pendulumSelectPending = false;
         cantCheckGrave = false;
+        // 玩家级持续提示随场清零（对齐 client_field.cpp Clear 的 player_desc_hints[].clear()），
+        // 否则上一局的「谁身上挂着哪些提示」会带到下一局的气泡里
+        playerDescHints[0].clear();
+        playerDescHints[1].clear();
         tagSurrender = false;
         tagTeammateSurrender = false;
         currentPlayer = 0;
@@ -524,16 +603,26 @@ public class GameField {
         return new int[]{key, 8 + key, 16 + (4 - key), 16 + 8 + (4 - key)};
     }
 
-    /** 该视觉纵列是否已属封区效果：已落地的白 X、待落地的禁区选择结果（pendingDisfieldMask）、
-     *  以及本条 HINT_ZONE 掩码自带的同列 MZ 位三者任一命中即算（两侧怪兽/魔陷任一格被封即该列） */
+    /** 该视觉纵列是否已属封区效果：已落地的白 X、待落地的禁区选择结果命中该列任一格（两侧怪兽/魔陷），
+     *  或本条 HINT_ZONE 掩码自带该列的<b>怪兽格</b>位（封锁龙/黄金国亡灵 等封区类脚本宣告的是怪兽纵列）。
+     *  {@code extraMask} 只比 MZ 位（{@link #columnMonsterBitIndices}）不比 SZ 位：无限泡影类脚本宣告的
+     *  掩码本身就是单个 SZ 位，把同列 SZ 位纳入比对等于自撞上本次来位，泡影的变色格与无效徽记会被整条
+     *  吞掉（用户反馈的失效）；封区类自带的同列 SZ 位仍由白 X／待落暂存两路拦住，判定强度不变 */
     private boolean isColumnLocked(int key, int extraMask) {
         if (key < 0) return false;
         for (int bit : columnBitIndices(key)) {
             if ((disabledField & (1L << bit)) != 0) return true;
             if ((pendingDisfieldMask & (1 << bit)) != 0) return true;
+        }
+        for (int bit : columnMonsterBitIndices(key)) {
             if ((extraMask & (1 << bit)) != 0) return true;
         }
         return false;
+    }
+
+    /** 某视觉纵列两侧的怪兽格位下标（{@link #columnBitIndices} 的前后两个 MZ 位） */
+    private static int[] columnMonsterBitIndices(int key) {
+        return new int[]{key, 16 + (4 - key)};
     }
 
     /** 新落位的封区格清除同视觉纵列已有的 HINT_ZONE 标注（变色格与无效徽记，值同戳一并清）：
@@ -685,37 +774,95 @@ public class GameField {
         }
     }
 
+    /**
+     * 开局堆叠建立（对齐 ClientField::Initial）：服务端声明多少张就建多少张背面占位卡。
+     * <p>旧实现以 {@code i < 列表.size()} 为上限追加，而定长列表的 size() 是容量不是张数，
+     * 容量一旦被 TAG 换人裁短就静默截断；本方法改为先腾空该三个堆区再按张数重建（与 C++
+     * 只在 Clear 之后调用 Initial 的口径等价，且重复调用不会叠卡），容量不足时自动补长。
+     */
     public void initial(int player, int deckc, int extrac, int sidec) {
-        for (int i = 0; i < deckc && i < players[player].deck.size(); i++) {
+        buildPile(players[player].deck, player, CardLocation.Deck.value(), deckc, MAX_DECK);
+        buildPile(players[player].extra, player, CardLocation.Extra.value(), extrac, MAX_EXTRA);
+        buildPile(players[player].removed, player, CardLocation.Removed.value(), sidec, MAX_REMOVED);
+        noteStartPiles(player, deckc, extrac);
+    }
+
+    /**
+     * 按张数重建单个堆区（定长 null 填充列表内覆盖，容量不够则增长）。
+     * 张数按堆区上限封顶：帧内值只到 uint16，脏报文或异构服务端可能给出离谱张数，
+     * 不封顶就会一次性建出数万张占位卡（旧写法被定长容量意外挡住）。
+     */
+    private void buildPile(List<ClientCard> list, int player, int location, int count, int cap) {
+        for (int i = 0; i < list.size(); i++) list.set(i, null);
+        int total = Math.min(count, cap);
+        for (int i = 0; i < total; i++) {
+            while (list.size() <= i) list.add(null);
             ClientCard pcard = new ClientCard();
             pcard.owner = player;
             pcard.controler = player;
-            pcard.location = CardLocation.Deck.value();
+            pcard.location = location;
             pcard.sequence = i;
             pcard.position = CardPosition.FaceDownDefence.value();
-            players[player].deck.set(i, pcard);
+            list.set(i, pcard);
             setCardPos(pcard);
         }
-        for (int i = 0; i < extrac && i < players[player].extra.size(); i++) {
-            ClientCard pcard = new ClientCard();
-            pcard.owner = player;
-            pcard.controler = player;
-            pcard.location = CardLocation.Extra.value();
-            pcard.sequence = i;
-            pcard.position = CardPosition.FaceDownDefence.value();
-            players[player].extra.set(i, pcard);
-            setCardPos(pcard);
+    }
+
+    /** 抹除前留存双方卡组/额外当时的真实张数，并只在确有待回填的堆叠时登记待自愈 */
+    private void capturePiles() {
+        int deckLoc = CardLocation.Deck.value();
+        int extraLoc = CardLocation.Extra.value();
+        keepDeck[0] = getCardCount(0, deckLoc);
+        keepExtra[0] = getCardCount(0, extraLoc);
+        keepDeck[1] = getCardCount(1, deckLoc);
+        keepExtra[1] = getCardCount(1, extraLoc);
+        pilesWiped = keepDeck[0] + keepExtra[0] + keepDeck[1] + keepExtra[1] > 0;
+    }
+
+    /** 开局帧按张数建好堆叠（MSG_START / STOC_DECK_COUNT）：刷新留存并撤销待自愈登记 */
+    private void noteStartPiles(int player, int deckc, int extrac) {
+        keepDeck[player] = deckc;
+        keepExtra[player] = extrac;
+        pilesWiped = false;
+    }
+
+    /** 堆叠已由消息流自行重建（MSG_RELOAD_FIELD 全量重载、TAG 换人）：按场上真实张数刷新留存 */
+    public void syncStartPiles() {
+        int deckLoc = CardLocation.Deck.value();
+        int extraLoc = CardLocation.Extra.value();
+        for (int p = 0; p < 2; p++) {
+            keepDeck[p] = getCardCount(p, deckLoc);
+            keepExtra[p] = getCardCount(p, extraLoc);
         }
-        for (int i = 0; i < sidec && i < players[player].removed.size(); i++) {
-            ClientCard pcard = new ClientCard();
-            pcard.owner = player;
-            pcard.controler = player;
-            pcard.location = CardLocation.Removed.value();
-            pcard.sequence = i;
-            pcard.position = CardPosition.FaceDownDefence.value();
-            players[player].removed.set(i, pcard);
-            setCardPos(pcard);
+        pilesWiped = false;
+    }
+
+    /** 视角互换：留存按本地视角索引存放，随 players 两席一并换位 */
+    public void swapStartPiles() {
+        int t = keepDeck[0];
+        keepDeck[0] = keepDeck[1];
+        keepDeck[1] = t;
+        t = keepExtra[0];
+        keepExtra[0] = keepExtra[1];
+        keepExtra[1] = t;
+    }
+
+    /**
+     * 清场后堆叠自愈：把被抹掉的卡组/额外堆叠按留存张数重建，回填一次即撤销登记。
+     * 只重建卡组与额外两区——除外区可能正放着本局真实的除外卡，开局副卡组占位不参与自愈。
+     *
+     * @return true 表示确实重建了堆叠（调用方需重刷场景）
+     */
+    public boolean repairWipedPiles() {
+        if (!pilesWiped) return false;
+        pilesWiped = false;
+        int deckLoc = CardLocation.Deck.value();
+        int extraLoc = CardLocation.Extra.value();
+        for (int p = 0; p < 2; p++) {
+            buildPile(players[p].deck, p, deckLoc, keepDeck[p], MAX_DECK);
+            buildPile(players[p].extra, p, extraLoc, keepExtra[p], MAX_EXTRA);
         }
+        return keepDeck[0] + keepExtra[0] + keepDeck[1] + keepExtra[1] > 0;
     }
 
     /**
@@ -807,6 +954,7 @@ public class GameField {
 
     // === 卡片增删改 / 超量素材 / 提示（GameFieldCards）===
 
+    /** MSG_CARD_HINT 落地（实现见 {@link GameFieldCards#applyCardHint}）：返回命中的在场卡供调用方跑动画 */
     public ClientCard applyCardHint(int localControler, int location, int sequence, int hintType, int value) {
         return cards.applyCardHint(localControler, location, sequence, hintType, value);
     }
@@ -879,15 +1027,42 @@ public class GameField {
     }
 
     /**
-     * 玩家级描述提示（对齐 duelclient.cpp MSG_PLAYER_HINT L4139-4150）：仅当 CARD_QUESTION（谜题）
-     * 提示挂在本地玩家（localPlayer==0）时，ADD 置、REMOVE 清 cantCheckGrave「不可确认墓地」禁止态，
-     * 由本端点击墓地处（GameFieldControllerBase.showCardCommandMenu）拦截弹 cmdmenudialog。对方座位
-     *（localPlayer==1）挂同类提示由其各自客户端自行禁止，本端墓地不受影响，故此处直接忽略。
+     * 玩家级描述提示（对齐 duelclient.cpp MSG_PLAYER_HINT L4135-4166）：CARD_QUESTION（谜题）提示挂在
+     * 本地玩家（localPlayer==0）时只切 cantCheckGrave「不可确认墓地」禁止态、不记进提示表（与 C++ 同一
+     * if/else 分支），由本端点击墓地处（GameFieldControllerBase.showCardCommandMenu）拦截弹 cmdmenudialog；
+     * 其余提示按 desc id 计数记进 {@link #playerDescHints}，由血条信息气泡列出让玩家看到身上挂着的
+     * 持续效果（用户新规格）。对方座位（localPlayer==1）挂同类提示由其各自客户端自行禁止，
+     * 本端墓地不受影响，但两侧的玩家级提示都要记（气泡两侧都得能查到）。
      */
     public void applyPlayerHint(int localPlayer, int hintType, int value) {
         if (value == CARD_QUESTION && localPlayer == 0) {
             cantCheckGrave = (hintType == PHINT_DESC_ADD);
+            return;
         }
+        if (localPlayer < 0 || localPlayer >= playerDescHints.length) return;
+        TreeMap<Integer, Integer> hints = playerDescHints[localPlayer];
+        if (hintType == PHINT_DESC_ADD) {
+            Integer cur = hints.get(value);
+            hints.put(value, cur == null ? 1 : cur + 1);
+        } else if (hintType == PHINT_DESC_REMOVE) {
+            // 只减已存在的键：C++ 的 map::operator[] 会凭空造出一个 -1 条目并永远挂在提示里
+            // （remove 比 add 多时即此），本端遇不到就不记，同计数归零一样删除
+            Integer cur = hints.get(value);
+            if (cur == null) return;
+            if (cur - 1 <= 0) hints.remove(value);
+            else hints.put(value, cur - 1);
+        }
+    }
+
+    /**
+     * 该侧此刻挂着的玩家级提示 desc id（按 id 升序，与 C++ {@code std::map} 迭代序一致）：
+     * 取快照返回，调用方（主线程以外的渲染/文本组装）不会与后续 ADD/REMOVE 交叉。
+     */
+    public List<Integer> playerHintIds(int localSide) {
+        if (localSide < 0 || localSide >= playerDescHints.length) return Collections.emptyList();
+        TreeMap<Integer, Integer> hints = playerDescHints[localSide];
+        if (hints.isEmpty()) return Collections.emptyList();
+        return new ArrayList<>(hints.keySet());
     }
 
     public void addChainTarget(int localControler, int location, int sequence) {

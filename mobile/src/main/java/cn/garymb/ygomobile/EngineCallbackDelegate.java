@@ -11,9 +11,11 @@ import cn.garymb.ygomobile.game.engine.GameEngine;
 import cn.garymb.ygomobile.game.gamefield.GameField;
 import cn.garymb.ygomobile.game.replay.ReplayMsgMerger;
 import cn.garymb.ygomobile.game.select.ShowDialogUtil;
+import cn.garymb.ygomobile.render.card.CardChainBadgeHelper;
 import cn.garymb.ygomobile.render.spec.SpecEffectOverlay;
 import cn.garymb.ygomobile.ui.dialogs.duel.CardDisplayDialog;
 import cn.garymb.ygomobile.ui.dialogs.duel.YesOrNoDialog;
+import cn.garymb.ygomobile.utils.EngineErrorLog;
 import ocgcore.enums.DuelPhase;
 
 /** 引擎回调委托类（由 YGOProActivity 按 // === 分栏拆分而来）：承载 GameEngine.EngineListener 全部回调实现，并内聚居中特效覆盖层（SpecEffectOverlay）、阶段文字码与本地玩家显示名解析；决斗结束/录像处理子系统拆入同包 DuelEndReplayHandler。与门面同包，通过包级私有直连 YGOProActivity 的共享状态字段与 UI 编排方法，不引入 Context 对象。 */
@@ -124,12 +126,25 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
             case DISCONNECTED:
                 // 断开通讯同样立即清除残留蚂蚁线（包括早退分支，后续界面切换不依赖选择态高亮）
                 activity.fieldCtl.clearSelectionVisuals();
+                // 建立连接/入房阶段就失败（尚停在局域网或建主弹窗）：恢复按钮、留在原弹窗并已由
+                // 引擎知会弹错，不得再进玩家等待界面、也不得回退到主菜单（用户规格）
+                if (activity.onLanJoinAborted()) break;
                 if (duelEnd.duelEndHandling) break; // 决斗结束流程已接管返回逻辑，避免重复
                 if (duelEnd.suppressDisconnectedReturn) {
                     duelEnd.suppressDisconnectedReturn = false; // 退出入口已接管导航，单次消费
                     break;
                 }
-                activity.returnToLanMain(activity.isGameStarted ? "与服务器连接已断开" : null);
+                // 重连终止（30s 重连超时；拒绝接入不再走这条路，改为弹知会等点确定后重试）
+                // 已由 ConnectionManager#abortResume 送达专属知会（1502）并自行收尾 disconnect()：
+                // 本处只做导航，不再叠加同义 toast
+                //（单次消费）。导航落到 LanModeDialog 并回显上次的主机/端口/房间密码（用户规格）。
+                final boolean lossNotified = activity.engine != null
+                        && activity.engine.linkLossNoticeShown;
+                if (activity.engine != null) {
+                    activity.engine.linkLossNoticeShown = false;
+                }
+                activity.returnToLanMain(!lossNotified && activity.isGameStarted
+                        ? activity.mStringManager.getSystemString(1401, "连接已断开。") : null);
                 break;
         }
     }
@@ -190,6 +205,9 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
 
     @Override
     public void onFieldChanged() {
+        // 堆叠自愈先于重绘：对局内任何一次场景变更都可能刚被 UI 切换清过场，
+        // 按留存张数把卡组/额外堆叠补回来（与「谁清的场」解耦，见 GameEngine）
+        if (activity.engine != null) activity.engine.restoreStartPilesIfPending();
         activity.fieldCtl.invalidate();
         activity.runOnUiThread(() -> {
             activity.topInfoManager.updateCardCountDisplay(activity.engine.getField());
@@ -197,6 +215,9 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
             activity.topInfoManager.syncTurnCounter(activity.engine.getField());
             // 堆叠区查看列表弹窗（观战/录像）即时刷新：任何 field 变化后重拉 supplier，将宿主区域最新状态同步到已开着的弹窗（如果有）
             CardDisplayDialog.refreshLiveDialogs();
+            // 连锁对象/结束等场面变化同步刷所有在显弹窗的连锁/对象角标（BECOME_TARGET 与
+            // CHAIN_END 都经本回调；CHAINED/CHAIN_SOLVING 在引擎侧另直接触发，重复刷新幂等）
+            CardChainBadgeHelper.refreshAllVisible();
         });
     }
 
@@ -272,6 +293,20 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
     @Override
     public void onReplayChatReset() {
         activity.runOnUiThread(() -> activity.fieldCtl.clearChatMessages());
+    }
+
+    /**
+     * 引擎脚本日志（对齐 gframe Game::AddDebugMsg / errorlog，gameConf.enable_log = 3）：
+     * ① 追加写 error.log（带时间戳，与崩溃日志同目录的 ygocore/log/error.log）；
+     * ② 以「[Script Error]」上屏（chat type 9，绕过通讯侧「停用聊天/屏蔽观战」门控）。
+     * 来源为 ocgcore 在 process() 中的脚本报错回调（如 Lua 运行时错误、卡数据缺失）。
+     */
+    @Override
+    public void onScriptLog(String message) {
+        EngineErrorLog.append(message);
+        activity.runOnUiThread(() -> {
+            if (activity.fieldCtl != null) activity.fieldCtl.appendScriptLog(message);
+        });
     }
 
     /** 录像打开即全部可见：聊天时间线全部帧体一次性预载入消息记录·聊天tab（解析/格式化在 FieldChatBoard 主线程完成） */
@@ -573,6 +608,16 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
         activity.runOnUiThread(() -> YesOrNoDialog.showMessageDialog(activity, msg));
     }
 
+    /**
+     * 带收口回调的知会（用户新规格：主机拒绝接入后，重试要等玩家点「确定」关掉本窗才做）：
+     * 回调由 {@link YesOrNoDialog#showMessageDialog} 在 dismiss 时统一跑（覆盖点确定与窗被顶替
+     * 收口两条路径，不会把重连挂在暂停态）。
+     */
+    @Override
+    public void onNoticeMessage(String msg, Runnable onDismissed) {
+        activity.runOnUiThread(() -> YesOrNoDialog.showMessageDialog(activity, msg, onDismissed));
+    }
+
     @Override
     public void onReplayData(byte[] data) {
         Log.i(TAG, "Replay data received, size=" + data.length);
@@ -593,6 +638,18 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
     @Override
     public void onTimeLimitUpdate(int player, int leftTime) {
         activity.runOnUiThread(() -> activity.topInfoManager.onTimeLimitUpdate(player, leftTime, activity.engine.getGameTimeLimit()));
+    }
+
+    /**
+     * 对局内链路状态（断线重连，用户规格）：该侧席位正在重连时在其头像上叠转圈 + 半透黑底。
+     * side 已由 {@code ConnectionManager} 按本地视角换算（0=我方含 tag 队友、1=对方），
+     * 本端只负责把指示送到顶部信息条。
+     */
+    @Override
+    public void onLinkStateChanged(int side, boolean lost) {
+        activity.runOnUiThread(() -> {
+            if (activity.topInfoManager != null) activity.topInfoManager.setLinkState(side, lost);
+        });
     }
 
     @Override
@@ -623,12 +680,21 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
         activity.runOnUiThread(() -> specEffect().showNegated(code));
     }
 
+    /**
+     * case 6：回合计数（MSG_CARD_HINT CHINT_TURN，对齐 duelclient.cpp L4116-4130）。
+     * 渲染器早就存在但一直没人接得上：旧 onCardHint 只处理 CHINT_DESC_*，导致终焉倒计时、
+     * 光之护封剑、波动加农炮一类卡的计数完全没有表现。数字格序 = 回合数-1
+     *（number.png 为 1~20 的 5×4 图集，drawing.cpp L1399 直接以 showcardp 取格）；入队即由
+     * 统一动画闸门持闸，16 帧放大 + 14 帧定格 = 30 帧，与 C++ WaitFrameSignal(30) 同长。
+     * <p>code/count 的早退只是防御兼重复：无卡面（遮蔽/里侧卡）与计数非正的情形已由
+     * {@code DuelEventHandler.showTurnCounterAnimation} 改走定时屏障——C++ 不查 code，
+     * 无图也照等 30 帧（drawing.cpp showimg==NULL 即 return），本端相应地不丢这段时间。
+     */
     @Override
-    public void onTurnCounterAnimation(int code, int turnCount) {
-        if (activity.engine != null && activity.engine.replaySkip) return;
-        if (code <= 0 || turnCount <= 0) return;
-        // case 6：回合计数（duelclient.cpp L4123-4129：showcardp = value - 1，showcard = 6）
-        activity.runOnUiThread(() -> specEffect().showCounter(code, turnCount - 1));
+    public void onTurnCounterAnimation(int code, int count) {
+        if (activity.engine != null && activity.engine.replaySkip) return; // 回放快进：丢弃计数大图
+        if (code <= 0 || count <= 0) return;
+        activity.runOnUiThread(() -> specEffect().showCounter(code, count - 1));
     }
 
     @Override
@@ -693,8 +759,13 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
     public void onJoinGame(int lflist, int rule, int mode, int duelRule,
                            int noCheckDeck, int noShuffleDeck,
                            int startLp, int startHand, int drawCount, int timeLimit) {
-        // 对齐 gframe duelclient.cpp L737：STOC_JOIN_GAME 到达即写入 duel_rule/start_lp，早于 MSG_START（猜拳之前），让场地贴图 field/field2/field3 与格子布局按 rule 提前分流
-        activity.engine.field.dInfo.duelRule = duelRule;
+        // 用户规格（对齐 gframe Handle_STOC_JOIN_GAME 才 ShowElement(wHostPrepare)）：收到服务端
+        // 入房回执才弹出玩家等待界面；发起连接当拍不再预弹，失败时因此也不会闪现等待界面
+        activity.onRoomJoinAck();
+        // 对齐 gframe duelclient.cpp L737：STOC_JOIN_GAME 到达即写入 duel_rule/start_lp，早于 MSG_START（猜拳之前），
+        // 让场地底图（field2/field3）与格子布局按 rule 提前分流。必须走 setDuelRule：
+        // 卡片落点取的是静态镜像 GameField.sDuelRule，直接写 dInfo 会让底图与落点分叉到 MSG_START 才一致
+        activity.engine.field.setDuelRule(duelRule);
         activity.engine.field.dInfo.startLp = startLp;
         activity.runOnUiThread(() -> {
             if (activity.playerWaitingDialog != null)
@@ -769,8 +840,17 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
         return specEffectOverlay;
     }
 
-    /** 新一局开场：丢弃上一局残留的居中特效与待播队列（不新建实例），并告知引擎特效已空闲以重开消息闸门 */
-    private void clearSpecEffectsForNewDuel() {
+    /**
+     * 新一局开场 / 回放会话切换：丢弃上一场残留的居中特效与待播队列（不新建实例），并告知引擎特效已空闲以重开消息闸门。
+     * <p>录像路径必须单独有人调用本方法：回放 {@code MSG_START} 故意不切 {@code DUELING} 状态（见
+     * {@code MessageUIHandler.onStart}，否则底部行动区会盖掉录像控制条），于是状态机里那个清理点在整个
+     * 回放生命周期内都不会触发——上一场录像排队的召唤/发动大图与胜负文字会一路播进下一场录像（与
+     * 场地卡片残留同时发生，即用户反馈的“上一个录像的卡片在新录像里混在一起”）。
+     */
+    void clearSpecEffectsForNewDuel() {
+        // 青框高亮的到期定时器不在覆盖层队列里（hide 停不了它），随同一时机一并取消：
+        // 指示物增减 / 随机选卡 / 回合计数三处共用同一登记（DuelEventHandler.cancelPendingHighlights）
+        cancelPendingHighlights();
         if (specEffectOverlay == null) {
             return;
         }
@@ -778,6 +858,13 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
         // 队列被中断不会自然排空 idle 回调：显式通知引擎解除特效侧动画屏障
         if (activity.engine != null) {
             activity.engine.notifySpecEffectIdle();
+        }
+    }
+
+    /** 青框高亮定时器收口：覆盖层动画被中止时，已排队的 postDelayed 不会跟着停（指示物增减/随机选卡/回合计数） */
+    private void cancelPendingHighlights() {
+        if (activity.engine != null && activity.engine.duelEvents != null) {
+            activity.engine.duelEvents.cancelPendingHighlights();
         }
     }
 
@@ -791,8 +878,9 @@ class EngineCallbackDelegate implements GameEngine.EngineListener {
         return specEffectOverlay;
     }
 
-    /** 屏幕旋转重建前释放 drawspec 覆盖层：其 PopupWindow 锚在旧视图树上，setContentView 后必须整层释放并置空，下一次特效/弹幕经 specEffect() 懒建新实例；特效队列被中断不会排空 idle 回调，同步通知引擎解除动画闸门防卡死 */
+    /** 屏幕旋转重建前释放 drawspec 覆盖层：其 PopupWindow 锚在旧视图树上，setContentView 后必须整层释放并置空，下一次特效/弹幕经 specEffect() 懒建新实例；特效队列被中断不会排空 idle 回调，同步通知引擎解除动画闸门防卡死；青框高亮的到期定时器同理需随本层取消 */
     void releaseSpecOverlayForRebuild() {
+        cancelPendingHighlights();
         if (specEffectOverlay != null) {
             specEffectOverlay.release();
             specEffectOverlay = null;

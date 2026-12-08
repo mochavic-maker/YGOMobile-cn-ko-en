@@ -82,7 +82,14 @@ public class PlayerWaitingDialog extends PlayerWaitingDialogMid {
 
         if (state < 8) {
             String oldName = getPlayerName(pos);
-            movePlayer(pos, state);
+            if (!oldName.isEmpty()) {
+                movePlayer(pos, state);
+            } else if (pos != state && state < 4) {
+                // 本端已在该切席请求上做过本地乐观搬席（点“→决斗者”时把名字先挪给了新席位，
+                // 旧席位已清空，见 PlayerWaitingDialogMid）：服务端回显里旧席位名因此为空，
+                // 不能再把空名搬到新席位把刚显示出来的昵称盖掉——只把旧席位的准备勾选复位
+                setPlayerReady(pos, false);
+            }
             if (!oldName.isEmpty() && state >= 4) {
                 addObserver(oldName);
             }
@@ -124,6 +131,16 @@ public class PlayerWaitingDialog extends PlayerWaitingDialogMid {
         int selfType = type & 0x0F;
         boolean isHost = ((type >> 4) & 0x0F) != 0;
         updateTypeChange(selfType, isTag, isHost);
+    }
+
+    /** 设置变更（声音/聊天开关）后重刷等待弹窗自带聊天行的状态图标（由 GameSettingsApplier 调用） */
+    public void refreshLobbyChatIcons() {
+        refreshPwLobbyIcons();
+    }
+
+    /** 旋转重建后按新方向重算聊天行左右让位外边距（行在弹窗窗口内，Activity 树重建不影响它） */
+    public void refreshLobbyChatInsets() {
+        refreshPwChatRowInsets();
     }
 
     public void handleDeckError(int errorType, int cardCode) {
@@ -193,25 +210,9 @@ public class PlayerWaitingDialog extends PlayerWaitingDialogMid {
                 });
         dialog.show();
     }
-    // === 静态入口：由 YGOProActivity 调用（直连/人机直接进入玩家等待界面） ===
-
-    public static void showPlayerWaitingForDirectJoin(YGOProActivity activity, YGOGameOptions options) {
-        activity.hideGameUI();
-        String name = Constants.PlayerName;
-        if (options != null && options.mUserName != null && !options.mUserName.isEmpty()) {
-            name = options.mUserName;
-        }
-        final String playerName = name;
-        View anchor = activity.getDialogContainer();
-        anchor.post(() -> {
-            if (activity.isFinishing() || activity.isDestroyed()) return;
-            PlayerWaitingDialog dialog = new PlayerWaitingDialog(activity, activity.getPlayerWaitingListener());
-            activity.setPlayerWaitingDialog(dialog);
-            dialog.setOnDismissListener(() -> activity.getMainMenuDialog().restoreMainMenu());
-            dialog.show(anchor);
-            dialog.setPlayerName(0, playerName);
-        });
-    }
+    // === 静态入口：由 YGOProActivity 调用（人机/纯单人建主直接进入玩家等待界面）===
+    // 局域网加入/建主与外部 uri 直连不再走本类静态入口：它们由 MainMenuNavigator 在收到
+    // STOC_JOIN_GAME 回执后才弹窗（用户规格：连接失败不得进入等待界面）
 
     public static void showPlayerWaitingForBotHost(YGOProActivity activity) {
         showPlayerWaitingForBotHost(activity, false);

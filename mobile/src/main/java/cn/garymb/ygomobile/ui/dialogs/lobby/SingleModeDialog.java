@@ -6,16 +6,13 @@ import cn.garymb.ygomobile.ui.dialogs.lobby.PlayerWaitingDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -43,9 +40,11 @@ import cn.garymb.ygomobile.ui.adapters.SimpleListAdapter;
 import cn.garymb.ygomobile.ui.adapters.SimpleSpinnerAdapter;
 import cn.garymb.ygomobile.ui.adapters.SimpleSpinnerItem;
 import cn.garymb.ygomobile.utils.BotUtil;
+import cn.garymb.ygomobile.utils.DialogWindowHost;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.PuzzleUtil;
 import cn.garymb.ygomobile.utils.SharedPreferenceUtil;
+import cn.garymb.ygomobile.utils.SafeToast;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
@@ -53,8 +52,8 @@ import ocgcore.StringManager;
 public class SingleModeDialog {
 
     private Context context;
-    private PopupWindow popupWindow;
-    private DraggablePopupHelper draggableHelper;
+    /** 窗口外壳：Dialog 承载（可获焦支持输入法，同时吞掉物理返回键/手势返回不关闭本窗） */
+    private DialogWindowHost windowHost;
     // dismiss 闩锁：内部跳转（hideForNavigation）关闭时不上报外部 dismiss 回调，
     // 避免误触发 restoreMainMenu（同 PlayerWaitingDialog/LanModeDialog 模式）
     private boolean suppressDismiss = false;
@@ -119,10 +118,17 @@ public class SingleModeDialog {
     private int selectedBotIndex = -1;
     private Button tagBtnSelectDeck;
     private Button tagBtnStart;
+    /** 人机信息描述区（规则切换后需按 RefreshBot 口径清空/提示） */
+    private TextView tagBotDesc;
+    /** 人机页当前选中 duel_rule（1..5）：人机列表按 bot.conf 支持位过滤的键 */
+    private int tagCurrentDuelRule = 5;
     /** P2 卡组单元（提示文字 + 按钮）：仅在选中支持自选卡组的人机时整块显示 */
     private View tagBotDeckCell;
     /** 人机列表当前是否处于 TAG 复选态 */
     private boolean tagListMode;
+    /** P2 卡组按钮打开的卡组选择子窗：它以独立窗口/父窗 overlay 形式呈现，不随本弹窗关闭与切页
+     *  自动收起，须由本引用主动关闭 */
+    private DeckSelectorDialog botDeckSelectorDialog;
 
     public SingleModeDialog(Context context, OnSingleModeListener listener) {
         this.context = context;
@@ -202,6 +208,9 @@ public class SingleModeDialog {
         applySoloStrings(customView, soloBtnConfirm, soloBtnCancel);
 
         // 行3 两个下拉统一走 SimpleSpinnerAdapter 同一配置（颜色/下拉背景/字号），保证并列时观感一致
+        // 规则三项与桌面 game.cpp cbBotRule 同口径（bot.conf 只声明 3/4/5 三档的 SUPPORT_* 支持位，
+        // 大师规则与大师规则2 无任何人机声明支持，故不列入）；选中项 id 即协议 duel_rule，
+        // 切换时按支持位重列人机列表（见下方监听，对齐 game.cpp RefreshBot）
         List<SimpleSpinnerItem> ruleItems = new ArrayList<>();
         ruleItems.add(new SimpleSpinnerItem(5, mStringManager.getSystemString(1264, "大师规则（2020）")));
         ruleItems.add(new SimpleSpinnerItem(4, mStringManager.getSystemString(1263, "新大师规则")));
@@ -211,6 +220,11 @@ public class SingleModeDialog {
         ruleAdapter.set(ruleItems);
         spinnerRule.setAdapter(ruleAdapter);
         spinnerRule.setSelection(0);
+        tagBotDesc = tvBotDesc;
+        // 过滤键先与默认选中项（索引0 = duel_rule 5）对齐：首次列表构建（下方 applyBotListSelectMode）就
+        // 要用对档，不能等 setSelection 触发的首次回调（那要到首次布局才跑）；监听本身见下方与决斗模式
+        // 监听同处（需引用后面才声明的 currentMode/selectedPosition）
+        tagCurrentDuelRule = 5;
 
         // 决斗模式三项与建主页/纯单人页同口径（系统串 1244/1245/1246），选中值即协议 HostInfo.mode
         List<SimpleSpinnerItem> duelModeItems = new ArrayList<>();
@@ -251,9 +265,9 @@ public class SingleModeDialog {
             refreshBotListDisplay(selectedPosition[0]);
             // 收藏重排会把条目移出当前视口（收藏置顶 / 取消后回原位），而列表视口不跟随：
             // 不提示时用户会以为刚操作的人机“不见了”，故明确告知它去往了哪里
-            Toast.makeText(context, context.getString(
+            SafeToast.show(context, context.getString(
                             favorite ? R.string.bot_favorite_added : R.string.bot_favorite_removed, name),
-                    Toast.LENGTH_SHORT).show();
+                    Toast.LENGTH_SHORT);
         });
         final SimpleListAdapter puzzleAdapter = new SimpleListAdapter(context);
         puzzleAdapter.set(puzzleNames);
@@ -281,6 +295,27 @@ public class SingleModeDialog {
                 if (currentMode[0] == 0) {
                     // 切赛制保留已选条目：单选项转为 TAG 的 ② 席位，反之亦然
                     selectedPosition[0] = applyBotListSelectMode(tag, selectedPosition[0]);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        // 规则下拉切换：对齐 game.cpp RefreshBot（cbBotRule 变更即重读 bot.conf 并只保留支持该规则的
+        // 人机）——按每个人机在 bot.conf 声明的 SUPPORT_MASTER_RULE_3 / SUPPORT_NEW_MASTER_RULE /
+        // SUPPORT_MASTER_RULE_2020 重列列表，已选但不支持当前规则的人机随之剔除（TAG 复选序同样剪掉）；
+        // 某档下无任何人机声明支持时列表为空并在信息区提示 1385
+        spinnerRule.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                int rule = (int) SimpleSpinnerAdapter.getSelect(spinnerRule);
+                if (rule == tagCurrentDuelRule) return;
+                tagCurrentDuelRule = rule;
+                // 规则行只在人机页显示（残局页整块隐藏，纯单人页有自己的规则下拉）
+                if (currentMode[0] == 0) {
+                    selectedPosition[0] = pruneSelectionsForRule(selectedPosition[0]);
                 }
             }
 
@@ -329,7 +364,9 @@ public class SingleModeDialog {
             if (slots.isEmpty()) {
                 return;
             }
+            dismissBotDeckSelector();
             DeckSelectorDialog deckDialog = new DeckSelectorDialog(context);
+            botDeckSelectorDialog = deckDialog;
             deckDialog.setDisableOperationButtons(true);
             if (tagListMode) {
                 // TAG（含 P2 只占 1 席的情形）：对话框逐席选择，分类/卡组条目尾部标出席位号；
@@ -387,7 +424,13 @@ public class SingleModeDialog {
                 public void onCancelled() {
                 }
             });
-            deckDialog.show(anchorView);
+            // 父窗不隐藏（用户规格）：本窗改用 Dialog 宿主后，子窗不能再走 PopupWindow（会被
+            // 父窗整层盖住），而是作为父窗窗口内的最顶层 overlay 子视图弹出：上层关系由
+            // FrameLayout 子序保证，不赌 WMS 层级；父窗未显示时退回普通弹窗路径
+            deckDialog.setOnDismissCallback(() -> botDeckSelectorDialog = null);
+            if (!deckDialog.showAsOverlay(windowHost)) {
+                deckDialog.show(anchorView);
+            }
         });
 
         lvBotList.setOnItemClickListener((parent, view, position, id) -> {
@@ -402,7 +445,7 @@ public class SingleModeDialog {
                         botSelectionOrder.remove((Integer) botIndex);
                         botAdapter.setItemSelected(position, false);
                     } else if (botSelectionOrder.size() >= TAG_BOT_SEATS) {
-                        Toast.makeText(context, R.string.bot_tag_max_select, Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, R.string.bot_tag_max_select, Toast.LENGTH_SHORT);
                         return;
                     } else {
                         botSelectionOrder.add(botIndex);
@@ -441,6 +484,8 @@ public class SingleModeDialog {
             @Override
             public void onTabSelected(TabLayout.Tab tab) {
                 int position = tab.getPosition();
+                // 切页（含切到残局/纯单人）先收起卡组选择子窗，否则会留在新区块上层
+                dismissBotDeckSelector();
                 // 第三页（纯单人模式）切换到独立整页布局，人机/残局共享区整体隐藏
                 if (position == 2) {
                     layoutSolo.setVisibility(View.VISIBLE);
@@ -535,34 +580,19 @@ public class SingleModeDialog {
             }
             // 竖屏：保持原有设计尺寸不变（已适配正方形）
         }
-        // 传设计尺寸给 setupDraggablePopup：由其按当前屏宽统一限宽，并在屏幕旋转后按新屏宽重新解算
-        popupWindow = new PopupWindow(customView, popupWidth, popupHeight, true);
-        popupWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        popupWindow.setOutsideTouchable(false);
-        // 纯单人页含初始LP/起手/抽卡三个可编辑 EditText：PopupWindow 必须 focusable=true
-        // 才能拿到输入焦点并唤起输入法（对齐同带输入框的 AnnounceCardDialog/EditTextDialog；
-        // focusable=false 时窗口不接收按键，点 EditText 无法弹出输入法、无法修改文本）
-        popupWindow.setFocusable(true);
-        popupWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        popupWindow.setTouchInterceptor((v, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_OUTSIDE) {
-                return true;
-            }
-            return false;
-        });
-        popupWindow.setAnimationStyle(R.style.PopupCenterAnimation);
-
-        draggableHelper = new DraggablePopupHelper(context, "single_mode_dialog");
-        // 竖屏交换宽高比为高大于宽（与横屏宽大于高对称），旋转自动恢复（用户规格）
-        draggableHelper.setupDraggablePopup(popupWindow, customView, popupWidth, popupHeight, true);
-        // 用户规格：本 dialog 横竖屏均不可拖动（对齐 C++ 定位弹窗），其他 dialog 仍可拖动
-        draggableHelper.setDragEnabled(popupWindow, false);
+        // 本弹窗含初始LP/起手/抽卡三个可编辑 EditText：窗口必须可获焦才能唤起输入法；
+        // 而 PopupWindow 的 PopupDecorView 在返回键到达内容层前就自行 dismiss，内容层
+        // 拦不住，含输入框的弹窗因此会随返回键/手势返回关闭。改用 Dialog 承载后既可
+        // 获焦输入，又能在窗口层把物理返回键与手势返回一并吞掉（关闭只走界面退出键）
+        windowHost = new DialogWindowHost(context, customView, popupWidth, popupHeight,
+                true, "single_mode_dialog");
+        windowHost.setOnDismissListener(internalDismissListener);
 
         btnStartBotDuel.setOnClickListener(v -> {
             if (currentMode[0] == 0) {
                 if (!tagListMode && selectedPosition[0] >= botList.size()) {
                     // TAG 走复选集判定（下方按已选列表循环补位），此处只管单选赛型的未选择拦截
-                    Toast.makeText(context, mStringManager.getSystemString(1421, "无效的AI选择"), Toast.LENGTH_SHORT).show();
+                    SafeToast.show(context, mStringManager.getSystemString(1421, "无效的AI选择"), Toast.LENGTH_SHORT);
                     return;
                 }
 
@@ -582,7 +612,7 @@ public class SingleModeDialog {
                 List<String> deckFiles = new ArrayList<>();
                 if (duelMode == YGOProtocol.MODE_TAG) {
                     if (botSelectionOrder.isEmpty()) {
-                        Toast.makeText(context, mStringManager.getSystemString(1421, "无效的AI选择"), Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, mStringManager.getSystemString(1421, "无效的AI选择"), Toast.LENGTH_SHORT);
                         return;
                     }
                     int selected = botSelectionOrder.size();
@@ -592,7 +622,7 @@ public class SingleModeDialog {
                     }
                 } else {
                     if (selectedPosition[0] >= botList.size()) {
-                        Toast.makeText(context, mStringManager.getSystemString(1421, "无效的AI选择"), Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, mStringManager.getSystemString(1421, "无效的AI选择"), Toast.LENGTH_SHORT);
                         return;
                     }
                     appendBotSeat(botList.get(selectedPosition[0]), aiOnlyScissors, 0, botCommands, deckFiles);
@@ -607,7 +637,7 @@ public class SingleModeDialog {
                 }
             } else {
                 if (selectedPosition[0] >= puzzleList.size()) {
-                    Toast.makeText(context, mStringManager.getSystemString(1421, "无效的残局选择"), Toast.LENGTH_SHORT).show();
+                    SafeToast.show(context, mStringManager.getSystemString(1421, "无效的残局选择"), Toast.LENGTH_SHORT);
                     return;
                 }
 
@@ -648,11 +678,17 @@ public class SingleModeDialog {
             }
         });
 
-        btnExitBot.setOnClickListener(v -> popupWindow.dismiss());
-        soloBtnCancel.setOnClickListener(v -> popupWindow.dismiss());
+        btnExitBot.setOnClickListener(v -> {
+            dismissBotDeckSelector();
+            windowHost.dismiss();
+        });
+        soloBtnCancel.setOnClickListener(v -> {
+            dismissBotDeckSelector();
+            windowHost.dismiss();
+        });
 
         anchorView.setVisibility(View.GONE);
-        draggableHelper.showPopup(popupWindow, anchorView);
+        windowHost.show();
     }
 
     /**
@@ -880,6 +916,35 @@ public class SingleModeDialog {
         boolean canStart = tagListMode ? selected > 0 : selectedPosition >= 0;
         tagBtnStart.setEnabled(canStart);
         tagBtnStart.setTextColor(YGOUtil.c(canStart ? R.color.white : R.color.grayDark2));
+        // 当前规则下没有任何人机声明支持（bot.conf 未给该档置位）：对齐 game.cpp RefreshBot 的
+        // botInfo.size()==0 分支，在信息区提示 1385，不让列表默默空着让人以为没加载出来
+        if (count == 0 && tagBotDesc != null)
+            tagBotDesc.setText(mStringManager.getSystemString(1385, "此模式人机尚未实装"));
+    }
+
+    /** 该人机在当前规则档下是否可列入列表（bot.conf 的 SUPPORT_* 标志位） */
+    private boolean isBotVisibleForRule(int botIndex) {
+        if (tagBotList == null || botIndex < 0 || botIndex >= tagBotList.size()) return false;
+        BotUtil.BotInfo bot = tagBotList.get(botIndex);
+        return bot != null && bot.supportsDuelRule(tagCurrentDuelRule);
+    }
+
+    /**
+     * 规则档切换后重列人机：已单选/已复选但不再支持新规则的人机先剔除（对齐 game.cpp RefreshBot
+     * 重读 bot.conf 后重建 lstBotList 并清空 stBotInfo 的做法），再刷新列表与按钮态。
+     *
+     * @return 剔除后的单选原始下标（无人可选时 -1）
+     */
+    private int pruneSelectionsForRule(int selectedPosition) {
+        if (selectedPosition >= 0 && !isBotVisibleForRule(selectedPosition)) selectedPosition = -1;
+        for (int i = botSelectionOrder.size() - 1; i >= 0; i--) {
+            if (!isBotVisibleForRule(botSelectionOrder.get(i))) botSelectionOrder.remove(i);
+        }
+        refreshBotListDisplay(selectedPosition);
+        // 选中被剔除时信息区清空（描述仍属于上一个规则的人机，留着会误导）
+        if (selectedPosition < 0 && tagBotDesc != null
+                && botDisplayIndices.size() > 0) tagBotDesc.setText("");
+        return selectedPosition;
     }
 
     /** 该 AI 因复选顺序将占据的人机席位号标记（P2→②、P3→③、P4→④），未被选中返回空串 */
@@ -895,18 +960,23 @@ public class SingleModeDialog {
     }
 
     /**
-     * 按收藏状态重建人机列表显示顺序：收藏项按原相对顺序置前，其余保持原顺序；
-     * 取消收藏后条目自然回到它在 bot.conf 中的原本位置。
+     * 按收藏状态重建人机列表显示顺序：先按当前规则档的 bot.conf 支持位过滤（对齐 game.cpp
+     * RefreshBot 把不支持 cbBotRule 的人机排除在 botInfo 外），再收藏项按原相对顺序置前，
+     * 其余保持原顺序；取消收藏后条目自然回到它在 bot.conf 中的原本位置。
      */
     private void rebuildBotDisplayOrder() {
         botDisplayIndices.clear();
         if (tagBotBaseNames == null) return;
         Set<String> favorites = SharedPreferenceUtil.getFavoriteBotNames();
-        for (int i = 0; i < tagBotBaseNames.size(); i++) {
-            if (favorites.contains(tagBotBaseNames.get(i))) botDisplayIndices.add(i);
-        }
-        for (int i = 0; i < tagBotBaseNames.size(); i++) {
-            if (!favorites.contains(tagBotBaseNames.get(i))) botDisplayIndices.add(i);
+        for (int pass = 0; pass < 2; pass++) {
+            // pass0 只收收藏项、pass1 只收其余，两趟均按 botList 原序遍历，故相对顺序不变
+            boolean wantFavorite = pass == 0;
+            for (int i = 0; i < tagBotBaseNames.size(); i++) {
+                if (!isBotVisibleForRule(i)) continue;
+                if (favorites.contains(tagBotBaseNames.get(i)) == wantFavorite) {
+                    botDisplayIndices.add(i);
+                }
+            }
         }
     }
 
@@ -943,48 +1013,61 @@ public class SingleModeDialog {
         selectedDeckPath = settings.getLastDeckPath();
     }
 
+    /**
+     * 收起 P2 卡组选择子窗：子窗与本弹窗是各自独立的窗口/视图，父窗关闭或切页不会带着它
+     * 一起消失，故需主动收起（overlay 形式下从父窗包装层摘除，弹窗形式下 dismiss）。
+     */
+    private void dismissBotDeckSelector() {
+        if (botDeckSelectorDialog != null) {
+            botDeckSelectorDialog.dismiss();
+            botDeckSelectorDialog = null;
+        }
+    }
+
     public void dismiss() {
-        if (popupWindow != null && popupWindow.isShowing()) {
-            popupWindow.dismiss();
+        dismissBotDeckSelector();
+        if (windowHost != null && windowHost.isShowing()) {
+            windowHost.dismiss();
         }
     }
 
     public boolean isShowing() {
-        return popupWindow != null && popupWindow.isShowing();
+        return windowHost != null && windowHost.isShowing();
     }
 
     /**
      * 是否可原样重显：弹窗已创建且当前未显示即视为“隐藏待复用”——本窗唯一持有者是
      * Activity 字段，彻底销毁只在 onDestroy（那里紧接置空引用），无需额外隐藏标志；
-     * 关闭（退出按钮/返回键）仅 dismiss 弹窗，视图与选择状态全部保留在 contentView 上
+     * 关闭（退出按钮）仅 dismiss 弹窗，视图与选择状态全部保留在 contentView 上
      */
     public boolean canReshow() {
-        return popupWindow != null && !popupWindow.isShowing();
+        return windowHost != null && !windowHost.isShowing();
     }
 
     /** 重新显示此前隐藏的对话框：不重新 inflate/不重读 bot、残局列表，回到关闭前选择状态 */
     public void reshow(View anchorView) {
-        if (popupWindow == null || draggableHelper == null || popupWindow.isShowing()) return;
+        if (windowHost == null || windowHost.isShowing()) return;
         // 收藏记录可能在关闭期间由其他入口（如 /ai 呼叫弹窗）变更：停在人机页时重排一次，
         // 保证每次显示收藏项都置顶；残局页不动，避免误把 P2 卡组单元重新显示出来
         if (tagBotListView != null && tagBotListView.getAdapter() == tagBotAdapter) {
             refreshBotListDisplay(selectedBotIndex);
         }
-        draggableHelper.showPopup(popupWindow, anchorView);
+        windowHost.show();
     }
 
     /** 内部跳转（人机对战建主进入玩家等待界面）：抑制外部 dismiss 回调后关闭，
      * 避免误触发 restoreMainMenu 在等待界面上层弹出主菜单 */
     public void hideForNavigation() {
-        if (popupWindow == null || !popupWindow.isShowing()) return;
+        dismissBotDeckSelector();
+        if (windowHost == null || !windowHost.isShowing()) return;
         suppressDismiss = true;
-        popupWindow.dismiss();
+        windowHost.dismiss();
     }
 
     public void setOnDismissListener(PopupWindow.OnDismissListener listener) {
         this.externalDismissListener = listener;
-        if (popupWindow != null) {
-            popupWindow.setOnDismissListener(internalDismissListener);
+        if (windowHost != null) {
+            windowHost.setOnDismissListener(internalDismissListener);
         }
     }
 
@@ -1014,6 +1097,8 @@ public class SingleModeDialog {
                 GameEngine engine = activity.getEngine();
                 engine.setBotMode(true);
                 engine.setPlayerName(Constants.PlayerName);
+                // 记下本局来源：对局已开始后退出走 returnToLanMain，那里据此回到单人页而非主菜单
+                activity.singleModeSession = true;
                 // 1. 建立局域网主机：参数对齐 duelclient.cpp 中 bot_mode 的 CTOS_CreateGame，
                 //    lflist=0（无禁限）/ rule=5(放开卡池) / 时限固定 0（人机页不提供回合时间）；
                 //    duel_rule / no_check_deck / no_shuffle_deck / mode / LP / 起手 / 抽卡 均取自人机页面板
@@ -1026,7 +1111,9 @@ public class SingleModeDialog {
                 engine.gameLflist = 0;
                 engine.gameRule = 5;
                 engine.gameMode = duelMode;
-                engine.field.dInfo.duelRule = duelRule;
+                // 走 setDuelRule 而非直写 dInfo：场地底图与卡片落点按 duel_rule 分流，而落点读的是
+                // 静态镜像 sDuelRule，猜拳前的等待界面就要看到正确布局
+                engine.field.setDuelRule(duelRule);
                 engine.gameNoCheckDeck = noCheckDeck ? 1 : 0;
                 engine.gameNoShuffleDeck = noShuffleDeck ? 1 : 0;
                 engine.gameStartLp = startLP;
@@ -1043,6 +1130,8 @@ public class SingleModeDialog {
 
             @Override
             public void onStartSingleMode(String luaFilePath, boolean noShuffleToDeck) {
+                // 残局同样属于单人页开启的会话（退出经 returnToLanMain 回单人页）
+                activity.singleModeSession = true;
                 activity.getEngine().startSingleMode(luaFilePath, noShuffleToDeck);
             }
 
@@ -1052,6 +1141,8 @@ public class SingleModeDialog {
                                         boolean noCheckDeck, boolean noShuffleDeck) {
                 GameEngine engine = activity.getEngine();
                 engine.setPlayerName(Constants.PlayerName);
+                // 记下本局来源：对局已开始后退出走 returnToLanMain，那里据此回到单人页而非主菜单
+                activity.singleModeSession = true;
                 // soloMode 编码到 mode bit4(0x10)，服务端 GameRoom.createGame 从 hostInfo.soloMode() 读取，
                 // 同一连接归位 players[0]==players[1]（对齐 MainMenuNavigator.onCreateHostConfirmed 纯单人分支）
                 engine.soloMode = true;
@@ -1065,6 +1156,8 @@ public class SingleModeDialog {
                 engine.gameLflist = lflist;
                 engine.gameRule = cardAllowed;
                 engine.gameMode = modeIdx;
+                // 纯单人房主同样已掌握 duel_rule：提前写入，使等待/开局前的场地布局档与所选规则一致
+                engine.field.setDuelRule(duelRule);
                 engine.gameNoCheckDeck = noCheckDeck ? 1 : 0;
                 engine.gameNoShuffleDeck = noShuffleDeck ? 1 : 0;
                 engine.gameStartLp = startLP;

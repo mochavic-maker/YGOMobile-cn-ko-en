@@ -106,8 +106,15 @@ abstract class YesOrNoDialogBase {
     protected int cardCode = 0;
     // 链式询问的卡片列表
     protected List<CardChainItem> chainCards = null;
-    // 是否启用左右互换「是/否」按钮位置（用户规格）
-    protected boolean swapButtonPositions = false;
+    // 是否启用左右互换「是/否」按钮位置（用户规格）：null = 实时跟随设置项 swapButtonPositions，
+    // 显式 setSwapButtonPositions 仅作覆盖（漏设就不交换的旧行为导致多处询问不交换，见 build）
+    protected Boolean swapButtonPositions;
+
+    /** 交换态求解：调用点未显式指定就实时读设置项，保证每个双按钮询问窗都按设置交换 */
+    protected boolean isSwapButtonPositions() {
+        return swapButtonPositions != null ? swapButtonPositions
+                : AppsSettings.get().getIntSettings("swapButtonPositions", 0) == 1;
+    }
 
     // MSG_SELECT_EFFECTYN 被询问卡（askedEffectValid 时有效，用户规格：诱发效果被询问时
     // 卡角呼吸绿点 + 点卡/点询问窗卡图出对应序号段落发光）：归属半场与区域坐标快照，
@@ -436,6 +443,15 @@ abstract class YesOrNoDialogBase {
         askedSequence = sequence;
         EffectActivatableHints.register(code & 0x7fffffff, side, desc);
         GameField field = engine.getField();
+        // 「卡的发动同时选效果」门槛的第二道保险（主路径在 MessageUIHandler
+        // .noteSimultaneousChoice 的报文层）：ocgcore add_chain 的 cteffect 分支恒以系统串 94
+        //「是否现在使用这张卡的效果？」询问（processor.cpp L4248），候选效果的 description 只在
+        // 紧随的 MSG_SELECT_OPTION / HINT_OPSELECTED 里出现，卡详的①②打勾只能从那里补记；
+        // 两条路径任一命中即可，不会因报文层解析意外而丢标记
+        if (desc == 94 && field != null && field.currentChain != null
+                && field.currentChain.code == (code & 0x7fffffff)) {
+            field.currentChain.simChoicePending = true;
+        }
         if (field != null) {
             askedCard = field.getCard(side, askedLocation, sequence);
             if (askedCard != null) field.effectYnAsking = askedCard;
@@ -547,8 +563,8 @@ abstract class YesOrNoDialogBase {
      */
     public void refreshSwapButtonPositions() {
         if (popupWindow == null || !popupWindow.isShowing()) return;
-        if (type != TYPE_YES_NO || contentView == null) return;
-        boolean swap = AppsSettings.get().getIntSettings("swapButtonPositions", 0) == 1;
+        if (contentView == null) return;
+        boolean swap = isSwapButtonPositions();
         this.swapButtonPositions = swap;
         LinearLayout area = contentView.findViewById(R.id.yes_no_button_area);
         Button pos = contentView.findViewById(R.id.btn_yes_no_positive);

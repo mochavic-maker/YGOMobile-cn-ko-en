@@ -46,6 +46,7 @@ import java.util.List;
 
 import cn.garymb.ygomobile.AppsSettings;
 import cn.garymb.ygomobile.Constants;
+import cn.garymb.ygomobile.DuelPresence;
 import cn.garymb.ygomobile.lite.BuildConfig;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.loader.CardLoader;
@@ -59,6 +60,7 @@ import cn.garymb.ygomobile.ui.mycard.arena.MycardDuelArenaFragment;
 import cn.garymb.ygomobile.ui.mycard.mcchat.MycardChatFragment;
 import cn.garymb.ygomobile.ui.plus.DialogPlus;
 import cn.garymb.ygomobile.ui.settings.SettingFragment;
+import cn.garymb.ygomobile.utils.CrashHandler;
 import cn.garymb.ygomobile.utils.DownloadUtil;
 import cn.garymb.ygomobile.utils.LogUtil;
 import cn.garymb.ygomobile.utils.OkhttpUtil;
@@ -66,6 +68,7 @@ import cn.garymb.ygomobile.utils.ScreenUtil;
 import cn.garymb.ygomobile.utils.ServerUtil;
 import cn.garymb.ygomobile.utils.SharedPreferenceUtil;
 import cn.garymb.ygomobile.utils.YGOUtil;
+import cn.hutool.core.util.StrUtil;
 import ocgcore.DataManager;
 import ocgcore.LimitManager;
 import ocgcore.StringManager;
@@ -80,6 +83,29 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
     private static final int TYPE_DOWNLOAD_GENESYS_LFLIST_OK = 2;
     private static final int TYPE_DOWNLOAD_GENESYS_LFLIST_ING = 3;
     private static final int TYPE_DOWNLOAD_GENESYS_LFLIST_FAILED = 4;
+    /** 底部页签记忆键：从决斗界面返回时本页可能被系统重建（方向差异引起的配置变更、内存回收等），
+     *  重建后必须回到离开前那一页——用户反馈：从萌卡观战列表进观战、退出决斗界面却落到首页
+     *  并重走资源检查浮窗（本类 onCreate 硬编 setFirstSelectedPosition(0) + 只 add HomeFragment） */
+    private static final String PREF_HOME_TAB_INDEX = "home_tab_index";
+    /** 底部页签总数（0首页 / 1检索 / 2卡组管理 / 3萌卡 / 4设置） */
+    private static final int HOME_TAB_COUNT = 5;
+    /**
+     * 各页签的崩溃诊断场景名（与 {@link #HOME_TAB_COUNT} 一一对应，下标即页签序号）：
+     * 本页各页签靠 hide/show 切换，fragment 生命周期不随之变化，故在切页入口统一登记；
+     * 使“栈里没有应用帧”的框架层崩溃（如安卓 7.x 的 Toast BadTokenException）也能定位到页面。
+     * 卡组页的批量勾选子态由 {@code DeckManagerFragmentBase} 在同一前缀上细化。
+     */
+    private static final String[] TAB_SCENES = {
+            "主界面-首页", "主界面-卡片检索", "主界面-卡组编辑", "主界面-萌卡", "主界面-设置"};
+
+    /**
+     * 冷启动（从桌面图标经 LogoActivity 进入）时清掉页签记忆：完全退出应用后重新打开
+     * 应回到默认首页，而不是沿用上次退出前那一页（用户规格）。只清“本次启动”的起点，
+     * 应用运行期间（退出决斗界面返回、Activity 被系统重建等）仍照常恢复上次页签。
+     */
+    public static void clearSavedTabIndex() {
+        AppsSettings.get().saveIntSettings(PREF_HOME_TAB_INDEX, 0);
+    }
     public static String Version;
     public static String Update_time;
     public static String Cache_link;
@@ -120,10 +146,15 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
         initQbSdk();
         //
         checkNotch();
+        AppSelfUpdate.cleanUpInstalled(this);
         checkUpgrade(URL_HOME_VERSION);
         downloadGeneSysLflist();
         //showNewbieGuide("homePage");
         initBottomNavigationBar();
+        if (savedInstanceState != null) {
+            //页面被系统重建（如切换深色模式）时还会拿到当初那个 Intent：点更新通知的标记已处理过，别再来一遍
+            getIntent().removeExtra(AppSelfUpdateService.EXTRA_OPEN_SELF_UPDATE);
+        }
         onNewIntent(getIntent());
         ServerUtil.initExCardState();//检查扩展卡版本
         // 初始化用户唯一码
@@ -146,6 +177,12 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent.getBooleanExtra(AppSelfUpdateService.EXTRA_OPEN_SELF_UPDATE, false)) {
+            //点了应用内更新的通知
+            intent.removeExtra(AppSelfUpdateService.EXTRA_OPEN_SELF_UPDATE);
+            AppSelfUpdateDialog.showFromNotification(this);
+            return;
+        }
         int mFlag = intent.getIntExtra("flag", 0);
         if (mFlag == 4) { //判断获取到的flag值
             switchSettingFragment();
@@ -165,6 +202,10 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
 
     private void initBottomNavigationBar() {
         frameLayout = findViewById(R.id.fragment_content);
+        // 恢复上次所在页签（越界退回首页）：onNewIntent(getIntent()) 在本方法之后跑，
+        // 外部 uri/flag 指定的页签仍会覆盖这里恢复的那一页
+        int first = AppsSettings.get().getIntSettings(PREF_HOME_TAB_INDEX, 0);
+        if (first < 0 || first >= HOME_TAB_COUNT) first = 0;
         // 获取页面上的底部导航栏控件
         bottomNavigationBar = findViewById(R.id.bottom_navigation_bar);
         bottomNavigationBar
@@ -176,7 +217,7 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
                 .setActiveColor(R.color.holo_blue_bright)
                 .setBarBackgroundColor(R.color.transparent)
                 .setMode(BottomNavigationBar.MODE_FIXED)
-                .setFirstSelectedPosition(0)
+                .setFirstSelectedPosition(first)
                 .initialise();//所有的设置需在调用该方法前完成
 
         bottomNavigationBar.setTabSelectedListener(this);
@@ -190,12 +231,51 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
         fragment_duel_arena = new MycardDuelArenaFragment();
         fragment_mycard_web = new MyCardWebFragment();
 
-        mFragment = fragment_home;
+        mFragment = tabFragment(first);
+        markTabScene(first);
         getSupportFragmentManager().beginTransaction()
                 .setCustomAnimations(R.anim.push_in, R.anim.push_out,
                         R.anim.push_in, R.anim.push_out)
-                .add(R.id.fragment_content, fragment_home).commit();
-        getSupportActionBar().hide();
+                .add(R.id.fragment_content, mFragment).commit();
+        hideSupportActionBar();
+    }
+
+    /**
+     * 主题已换成无 AppCompat ActionBar 的 {@code AppTheme.Home}（缘由见 styles.xml 里该主题的
+     * 注释：ActionBarOverlayLayout 按 stable 状态栏高度给内容加顶边距，与本页不要 ActionBar 事实
+     * 相互矛盾，还会在开头闪一下标题栏）：正常情况下这里取到 null，保留判空与 hide 入口，
+     * 防有人把主题换回带 ActionBar 那套时又静默地重新装上那层偏移。
+     */
+    private void hideSupportActionBar() {
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().hide();
+        }
+    }
+
+    /** 页签下标 → 该页 fragment（与 {@link #onTabSelected} 的分流一一对应，恢复现场用） */
+    private Fragment tabFragment(int position) {
+        switch (position) {
+            case 1:
+                return fragment_search;
+            case 2:
+                return fragment_deck_cards;
+            case 3:
+                return fragment_mycard;
+            case 4:
+                return fragment_settings;
+            default:
+                return fragment_home;
+        }
+    }
+
+    /**
+     * 把当前页登记为崩溃诊断场景名（越界退回首页名）。决斗界面/回放自己会写更精确的
+     * 场景，回到本页时由 {@link #onResume} 重新覆盖回页签场景；本页内部的对话框（如
+     * {@code DeckManageDialog}）不暂停 fragment，不会覆盖这里。
+     */
+    private void markTabScene(int page) {
+        CrashHandler.getInstance().setScene(page >= 0 && page < TAB_SCENES.length
+                ? TAB_SCENES[page] : TAB_SCENES[0]);
     }
 
     private void showNewsCounts() {
@@ -261,6 +341,8 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
 
     @SuppressLint("ResourceType")
     public void switchSettingFragment() {
+        AppsSettings.get().saveIntSettings(PREF_HOME_TAB_INDEX, 4);
+        markTabScene(4);
         bottomNavigationBar.setFirstSelectedPosition(4).initialise();
         getSupportFragmentManager().beginTransaction()
                 .setCustomAnimations(R.anim.push_in, R.anim.push_out,
@@ -284,6 +366,10 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
 
     @SuppressLint("ResourceType")
     public void switchFragment(Fragment fragment, int page, boolean replace) {
+        // 记下当前页签：本页被重建时据此回到离开前那一页（见 {@link #PREF_HOME_TAB_INDEX}）
+        AppsSettings.get().saveIntSettings(PREF_HOME_TAB_INDEX, page);
+        // 崩溃诊断场景名跟着页签走（hide/show 切页不会触发 fragment 生命周期，只能在此登记）
+        markTabScene(page);
         if (fragment_settings != null && fragment_settings.isAdded() && !fragment_settings.isHidden())
             getSupportFragmentManager().beginTransaction()
                     .setCustomAnimations(R.anim.push_in, R.anim.push_out,
@@ -363,7 +449,13 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
     @Override
     protected void onResume() {
         super.onResume();
+        // 从决斗界面/其他 Activity 返回：场景名回到当前页签（随后非隐藏 fragment 的 onResume
+        // 会把卡组页这类页面级的子态再补上）
+        markTabScene(AppsSettings.get().getIntSettings(PREF_HOME_TAB_INDEX, 0));
         ServerUtil.initExCardState();//检查扩展卡版本
+        //应用内更新：经典界面对局进程异常结束时清掉"对局中"；已下完而通知显示不了时，提示一次安装
+        DuelPresence.check();
+        AppSelfUpdateDialog.onHomeResumed(this);
     }
 
     @Override
@@ -486,7 +578,7 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
     private void parseVersionJson(String jsonStr) {
         try {
             JSONObject json = new JSONObject(jsonStr);
-            Version = json.optString("versionname");
+            Version = json.optString("versionname").trim();
             Update_time = json.optString("update_time");
             JSONArray downloadLink = json.optJSONArray("download_link");
             if (downloadLink != null && downloadLink.length() > 0) {
@@ -508,17 +600,10 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
                 arrangeCodeList(Cache_pre_release_code);
             }
             if (!TextUtils.isEmpty(Version) && !TextUtils.isEmpty(Cache_link)
-                    && Version.compareTo(BuildConfig.VERSION_NAME) > 0) {
-                DialogPlus dialog = new DialogPlus(getActivity());
-                dialog.setMessage(R.string.Found_Update);
-                dialog.setLeftButtonText(R.string.download_home);
-                dialog.setLeftButtonListener((dlg, s) -> {
-                    Intent intent = new Intent(Intent.ACTION_VIEW);
-                    intent.setData(Uri.parse(Cache_link));
-                    startActivity(intent);
-                    dialog.dismiss();
-                });
-                dialog.show();
+                    && StrUtil.compareVersion(Version, BuildConfig.VERSION_NAME) > 0) {
+                AppSelfUpdateDialog.offer(getActivity(), Version, Cache_link, json.optString("sha256"));
+            } else {
+                AppSelfUpdate.pruneCache(getActivity(), null);
             }
         } catch (JSONException e) {
             Log.e(Constants.TAG, "parse version json error: " + e);
@@ -565,27 +650,8 @@ public abstract class HomeActivity extends BaseActivity implements BottomNavigat
                 .setRightButtonText(R.string.agree) // 同意按钮
                 .setOnCloseLinster(null); // 禁止通过关闭按钮退出
 
-        // 根据系统语言加载特定的隐私政策文件
-        String language = getContext().getResources().getConfiguration().locale.getLanguage();
-        String fileaddr = "";
-        if (!language.isEmpty()) {
-            if (language.equals(AppsSettings.languageEnum.Chinese.name)) {
-                fileaddr = "file:///android_asset/user_Privacy_Policy_CN.html";
-            } else if (language.equals(AppsSettings.languageEnum.Korean.name)) {
-                fileaddr = "file:///android_asset/user_Privacy_Policy_KO.html";
-            } else if (language.equals(AppsSettings.languageEnum.Spanish.name)) {
-                fileaddr = "file:///android_asset/user_Privacy_Policy_ES.html";
-            } else if (language.equals(AppsSettings.languageEnum.Japanese.name)) {
-                fileaddr = "file:///android_asset/user_Privacy_Policy_JP.html";
-            } else if (language.equals(AppsSettings.languageEnum.Portuguese.name)) {
-                fileaddr = "file:///android_asset/user_Privacy_Policy_PT.html";
-            } else {
-                fileaddr = "file:///android_asset/user_Privacy_Policy_EN.html";
-            }
-        }
-
-        // 加载URL，这样会初始化WebView并设置默认的按钮监听器
-        dialogPlus.loadUrl(fileaddr, Color.TRANSPARENT);
+        // 隐私政策已合并为单页多语言文本，具体语言由页面根据当前系统语言自行选择
+        dialogPlus.loadUrl("file:///android_asset/user_privacy_policy.html", Color.TRANSPARENT);
 
         // 在loadUrl之后按钮监听器，覆盖默认的监听器，才能实现自定义的监听方法
         dialogPlus.setRightButtonListener((dlg, i) -> {

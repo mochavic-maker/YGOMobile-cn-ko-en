@@ -99,9 +99,9 @@ abstract class CardDetailPanelBase {
     protected MarchingAntsDrawable antsHighlight;
 
     /**
-     * 侧边六按钮查找：横屏、竖屏均直接从视图树取——横屏六按钮列 layout_image_buttons_panel
-     * 作为 layout_game_right 水平行最左侧一格直接承载在树内（不再用独立 PopupWindow 浮层，
-     * 以免盖住可拖动的 popup 窗口），竖屏则取底部按钮行的树内按钮。
+     * 侧边六按钮查找：横屏、竖屏均直接从视图树取——横屏六按钮 layout_image_buttons_panel
+     * 作为 layout_game_right 底部功能行里聊天输入框左侧的一格直接承载在树内（不再用独立
+     * PopupWindow 浮层，以免盖住可拖动的 popup 窗口），竖屏则取底部按钮行的树内按钮。
      */
     protected ImageButton findSideButton(int id) {
         View v = activity.findViewById(id);
@@ -128,6 +128,12 @@ abstract class CardDetailPanelBase {
         binder.setDeckCardListHandler(handler);
     }
 
+    /** 卡组编辑检索词供体（由 DeckEditorManager 注入、退出编辑置空）：非空且当前词不为空时，
+     *  卡名与描述里完全匹配该词的子段铺半透明灰底（与 CardSearcher 同款，用户新规格） */
+    public void setKeywordHighlightSource(java.util.function.Supplier<String> source) {
+        binder.setKeywordHighlightSource(source);
+    }
+
     /**
      * 更新聊天按钮图标（对齐 gframe event_handler.cpp BUTTON_CHATTING：启用聊天显示 tTalk）；
      * 停用聊天时聊天输入框就地转为卡片关键词检索，按钮改用既有搜索图标 ic_search
@@ -143,9 +149,8 @@ abstract class CardDetailPanelBase {
 
     /**
      * 把既有 ic_search 矢量按 tTalk 精灵同边长绘成位图再交给按钮，而不直接 setImageResource：
-     * btn_chat 是 wrap_content + adjustViewBounds，图标固有尺寸就是按钮尺寸（矢量的 24dp 会
-     * 把按钮从 30dp 顶到 32dp），而横屏聊天输入框又锁定为按钮实测高，两样会跟着被放大（用户反馈）。
-     * 按精灵尺寸栅格化后，聊天态与检索态的按钮与输入框尺寸完全一致。
+     * 按钮高度已固定 30dp，宽度由 adjustViewBounds 按图标固有尺寸求出，矢量默认的 24dp
+     * 与精灵的 45px 会让聊天态与检索态两张按钮一宽一窄；按精灵尺寸栅格化后两态完全一致。
      */
     private Bitmap getSearchIconBitmap() {
         Bitmap talk = TextureLoader.get().getTalkTexture();
@@ -179,9 +184,9 @@ abstract class CardDetailPanelBase {
     }
 
     /**
-     * 侧边功能按钮整列显隐（用户规格：横屏按钮列已自 carddetailpanel 平移至
-     * layout_game_right 最左侧 GameFieldView 上一层，不再随卡详面板根一起隐藏）：
-     * 竖屏底部按钮行在卡组编辑时随顶部面板仍可见，故卡组编辑经本方法整列 INVISIBLE
+     * 侧边功能按钮整行显隐（用户规格：横屏按钮已自 carddetailpanel 平移至
+     * layout_game_right 底部功能行、与聊天输入框同在一行，不再随卡详面板根一起隐藏）：
+     * 竖屏底部按钮行在卡组编辑时随顶部面板仍可见，故卡组编辑经本方法整行 INVISIBLE
      * 隐藏，与旧「面板隐藏→按钮不可见」行为一致；决斗/大厅场景恢复可见，
      * 单按钮态（录像隐表情、大厅隐记录/加速）由各自入口叠加管控
      */
@@ -237,6 +242,14 @@ abstract class CardDetailPanelBase {
 
     public void showCard(ClientCard clientCard) {
         binder.showCard(clientCard);
+    }
+
+    /**
+     * 「持续适用中效果」列表行点击专用入口（用户新规格）：除卡码/半场外还带上列表那一行展示的
+     * 时长语子句与其段落文档序，详情里对应文本铺半透明灰底，玩家能一眼对上号。
+     */
+    public void showApplyingEffectCard(ClientCard clientCard, String clause, int clauseOffset) {
+        binder.showCard(clientCard, clause, clauseOffset);
     }
 
     public void showCard(Card card) {
@@ -337,6 +350,10 @@ abstract class CardDetailPanelBase {
      */
     protected boolean savedCancelOrFinishShown;
     protected String savedCancelOrFinishText;
+    /** 重建前「洗切手卡」是否被通讯允许显示（snapshot 快照）：重建尾部 onGameUIShown 会无条件
+     *  updateShuffleButton(false) 复位，不存这一份就再也回不来——空闲命令（MSG_SELECT_IDLECMD）
+     *  不会因旋转重发，玩家横竖屏切换后按钮永久消失（用户反馈） */
+    protected boolean savedShuffleAllowed;
 
     /**
      * 重建前（bindViews 换新视图树、onGameUIShown 复位之前）快照当前按钮态与文字。
@@ -346,6 +363,8 @@ abstract class CardDetailPanelBase {
         savedCancelOrFinishShown = cancelOrFinishShown;
         savedCancelOrFinishText = btnCancelOrFinish != null
                 ? btnCancelOrFinish.getText().toString() : null;
+        // 洗切手卡同为当前空闲命令询问的一部分，一并快照（见 savedShuffleAllowed）
+        savedShuffleAllowed = shuffleAllowedByMsg;
     }
 
     /**

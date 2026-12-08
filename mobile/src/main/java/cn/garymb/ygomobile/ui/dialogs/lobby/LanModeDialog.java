@@ -1,13 +1,10 @@
 package cn.garymb.ygomobile.ui.dialogs.lobby;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -22,9 +19,11 @@ import cn.garymb.ygomobile.YGOProActivity;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.network.LanDiscoveryManager;
 import cn.garymb.ygomobile.ui.adapters.HostListAdapter;
+import cn.garymb.ygomobile.utils.DialogLayerHost;
 import cn.garymb.ygomobile.utils.DialogScale;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.YGOUtil;
+import cn.garymb.ygomobile.utils.SafeToast;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
 
@@ -38,18 +37,33 @@ public class LanModeDialog {
     public static final StringManager mStringManager = DataManager.get().getStringManager();
 
     private final Context context;
-    private PopupWindow popupWindow;
+    /**
+     * 大厅宿主窗（{@link DialogLayerHost}）：本弹窗不再独占一个窗口，而是作为宿主窗里的
+     * 一层显示。好处是：与后续接入的建主窗/等待窗同窗，层间前后关系由 FrameLayout 子序
+     * 保证（不会再现「父窗是独立窗、子窗仍在 Activity DecorView」那种遮挡）；且宿主窗自带
+     * 大厅聊天行时，输入法升起会把底部行与本层一起抬高，无需外部测距联动。
+     */
+    private DialogLayerHost layerHost;
+    /** 本弹窗的根视图（作为层面板）与其设计（未限宽）尺寸，供每次显示时按当前方向重解 */
+    private View layerView;
+    private int layerW;
+    private int layerH;
     /** 通过“退出/内部跳转”隐藏（而非销毁）时置位：供原样重显，保留全部视图状态 */
     private boolean hiddenForReuse = false;
     /** 内部跳转（前往建主/玩家等待）时抑制外部 dismiss 回调，避免误触发“回到主菜单” */
     private boolean suppressDismiss = false;
     private PopupWindow.OnDismissListener externalDismissListener;
-    private DraggablePopupHelper draggableHelper;
 
     private EditText etNickname;
     private EditText etHostIp;
     private EditText etHostPort;
     private EditText etRoomPassword;
+
+    // 需随「连接中」状态锁定/解锁的入口按钮（对齐 gframe wLanWindow 的 btnJoinHost/btnCreateHost/
+    // btnJoinCancel 三键）：弹窗实例会被 reshow 复用，故从 show() 局部变量提升为字段
+    private Button btnCreateHost;
+    private Button btnJoinGame;
+    private Button btnExitLan;
 
     private LanDiscoveryManager discoveryManager;
     private HostListAdapter hostListAdapter;
@@ -78,10 +92,9 @@ public class LanModeDialog {
     }
 
     public void setOnDismissListener(PopupWindow.OnDismissListener listener) {
+        // 只需存外部回调：宿主层的收起回调固定为下面这个字段，showLayer 每次都传入它，
+        // 不需要（也不能）在这里重新显示一次宿主层
         this.externalDismissListener = listener;
-        if (popupWindow != null) {
-            popupWindow.setOnDismissListener(internalDismissListener);
-        }
     }
 
     public void show(View anchorView) {
@@ -91,10 +104,10 @@ public class LanModeDialog {
         etHostIp = customView.findViewById(R.id.et_host_ip);
         etHostPort = customView.findViewById(R.id.et_host_port);
         etRoomPassword = customView.findViewById(R.id.et_room_password);
-        Button btnCreateHost = customView.findViewById(R.id.btn_create_host);
+        btnCreateHost = customView.findViewById(R.id.btn_create_host);
         Button btnRefreshLan = customView.findViewById(R.id.btn_refresh_lan);
-        Button btnJoinGame = customView.findViewById(R.id.btn_join_game);
-        Button btnExitLan = customView.findViewById(R.id.btn_exit_lan);
+        btnJoinGame = customView.findViewById(R.id.btn_join_game);
+        btnExitLan = customView.findViewById(R.id.btn_exit_lan);
         ListView lvHostList = customView.findViewById(R.id.lv_host_list);
 
         // 行内标签与“加入游戏”按钮文字统一复用 gframe 既有系统字符串（对齐 game.cpp wLanWindow），
@@ -150,24 +163,13 @@ public class LanModeDialog {
             }
             // 竖屏：保持原有设计尺寸不变（已适配正方形）
         }
-        // 传设计尺寸给 setupDraggablePopup：由其按当前屏宽统一限宽，并在屏幕旋转后按新屏宽重新解算
-        popupWindow = new PopupWindow(customView, popupWidth, popupHeight, true);
-        popupWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        popupWindow.setOutsideTouchable(true);
-        popupWindow.setFocusable(true);
-        popupWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        popupWindow.setTouchInterceptor((v, event) -> false);
-        popupWindow.setAnimationStyle(R.style.PopupCenterAnimation);
-        popupWindow.setOnDismissListener(internalDismissListener);
-
-        customView.setFocusableInTouchMode(true);
-        customView.requestFocus();
-
-        draggableHelper = new DraggablePopupHelper(context, "lan_mode_dialog");
-        // 竖屏交换宽高比为高大于宽（与横屏宽大于高对称），旋转自动恢复（用户规格）
-        draggableHelper.setupDraggablePopup(popupWindow, customView, popupWidth, popupHeight, true);
-        // 用户规格：本 dialog 横竖屏均不可拖动（对齐 C++ 定位弹窗），其他 dialog 仍可拖动
-        draggableHelper.setDragEnabled(popupWindow, false);
+        // 本弹窗含昵称/IP/端口/密码输入框，窗口必须可获焦才能唤起输入法；而 PopupWindow 的
+        // PopupDecorView 会在返回键到达内容层前自行 dismiss，所以必须走独立窗承载。
+        // 不直接建 DialogWindowHost，而是把根视图交给大厅宿主窗作为一层：层尺寸由宿主按
+        // 当前方向重解（横屏限宽 2/3 、竖屏正方形），返回键与系统栏仍由宿主窗统一吞掉/对齐
+        layerView = customView;
+        layerW = popupWidth;
+        layerH = popupHeight;
 
         btnCreateHost.setOnClickListener(v -> {
             if (listener != null) {
@@ -214,7 +216,7 @@ public class LanModeDialog {
 
                 @Override
                 public void onDiscoveryError(String message) {
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
+                    SafeToast.show(context, message, Toast.LENGTH_SHORT);
                 }
             });
         });
@@ -226,11 +228,11 @@ public class LanModeDialog {
             String nickname = etNickname.getText().toString().trim();
 
             if (ip.isEmpty()) {
-                Toast.makeText(context, mStringManager.getSystemString(1705, "请输入主机IP"), Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, mStringManager.getSystemString(1705, "请输入主机IP"), Toast.LENGTH_SHORT);
                 return;
             }
             if (port.isEmpty()) {
-                Toast.makeText(context, mStringManager.getSystemString(1706, "请输入端口"), Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, mStringManager.getSystemString(1706, "请输入端口"), Toast.LENGTH_SHORT);
                 return;
             }
 
@@ -240,7 +242,37 @@ public class LanModeDialog {
         });
 
         anchorView.setVisibility(View.GONE);
-        draggableHelper.showPopup(popupWindow, anchorView);
+        showInHost();
+    }
+
+    /** 把本弹窗作为一层显示到宿主窗（每次显示都按当时方向重解层尺寸） */
+    private void showInHost() {
+        if (!(context instanceof android.app.Activity) || layerView == null) return;
+        layerHost = DialogLayerHost.get((android.app.Activity) context);
+        layerHost.showLayer(layerView, layerW, layerH, true, internalDismissListener);
+    }
+
+    /** 收起本层；宿主窗内已无其它层且无底部行时，宿主窗随之关闭 */
+    private void hideFromHost() {
+        if (layerHost != null && layerView != null) layerHost.hideLayer(layerView);
+    }
+
+    /**
+     * 连接进行中（已发出 CTOS_JOIN_GAME，正在等 STOC_JOIN_GAME 回执）：锁定建主/加入/退出三键，
+     * 「加入游戏」改写为“连接中…”，并把弹窗改为不可点外关闭，避免在等回执期间被误关。
+     * <p>对齐 gframe：{@code BUTTON_JOIN_HOST}/{@code BUTTON_HOST_CONFIRM} 成功 StartClient 后把
+     * {@code btnCreateHost/btnJoinHost/btnJoinCancel} 置不可用，而 {@code ConnectTimeout}/
+     * {@code ClientEvent(BEV_EVENT_EOF)} 失败分支里重新启用并把窗口留在 wLanWindow。
+     */
+    public void setConnecting(boolean connecting) {
+        if (btnJoinGame != null) {
+            btnJoinGame.setEnabled(!connecting);
+            btnJoinGame.setText(connecting
+                    ? mStringManager.getSystemString(1707, "连接中…")
+                    : mStringManager.getSystemString(1223, "加入游戏"));
+        }
+        if (btnCreateHost != null) btnCreateHost.setEnabled(!connecting);
+        if (btnExitLan != null) btnExitLan.setEnabled(!connecting);
     }
 
     /**
@@ -255,41 +287,37 @@ public class LanModeDialog {
     }
 
     public boolean isShowing() {
-        return popupWindow != null && popupWindow.isShowing();
+        return layerHost != null && layerHost.isLayerShowing(layerView);
     }
 
     /** 退出到主菜单：保留实例供复用，并触发外部 dismiss 回调（恢复主菜单） */
     public void hide() {
-        if (popupWindow == null) return;
+        if (!isShowing()) return;
         hiddenForReuse = true;
-        if (popupWindow.isShowing()) {
-            popupWindow.dismiss();
-        }
+        hideFromHost();
     }
 
     /** 内部跳转（前往建主/玩家等待）：保留实例供复用，但不触发外部 dismiss 回调；
      * 弹窗退场动画会延迟触发 onDismiss，抑制标志由回调内消费复位，
      * 否则延迟回调会误触发 restoreMainMenu（建主后进等待界面主菜单错误叠出） */
     public void hideForNavigation() {
-        if (popupWindow == null) return;
+        if (!isShowing()) return;
         hiddenForReuse = true;
-        if (popupWindow.isShowing()) {
-            suppressDismiss = true;
-            popupWindow.dismiss();
-        }
+        suppressDismiss = true;
+        hideFromHost();
     }
 
     /** 是否为“隐藏待复用”状态：可被 reshow() 原样重显 */
     public boolean canReshow() {
-        return hiddenForReuse && popupWindow != null;
+        return hiddenForReuse && layerView != null;
     }
 
     /** 重新显示此前隐藏的对话框，保留其原有布局与已填信息 */
     public void reshow(View anchorView) {
-        if (popupWindow == null || draggableHelper == null) return;
-        if (popupWindow.isShowing()) return;
+        if (isShowing()) return;
         hiddenForReuse = false;
-        draggableHelper.showPopup(popupWindow, anchorView);
+        // 重显走 showInHost：宿主会在每次显示时按当前方向重解层尺寸，不会再沿用另一方向的比例
+        showInHost();
     }
 
     /** 彻底销毁：停止搜索并关闭弹窗（触发外部 dismiss 回调，除非已置空） */
@@ -298,8 +326,8 @@ public class LanModeDialog {
         if (discoveryManager != null) {
             discoveryManager.stopDiscovery();
         }
-        if (popupWindow != null && popupWindow.isShowing()) {
-            popupWindow.dismiss();
+        if (isShowing()) {
+            hideFromHost();
         }
     }
 

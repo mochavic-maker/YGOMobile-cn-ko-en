@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.text.InputFilter;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -41,6 +42,7 @@ import cn.garymb.ygomobile.ui.activities.ShareFileActivity;
 import cn.garymb.ygomobile.ui.adapters.SimpleListAdapter;
 import cn.garymb.ygomobile.utils.DialogScale;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
+import cn.garymb.ygomobile.utils.SafeToast;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import cn.garymb.ygomobile.Constants;
 import ocgcore.DataManager;
@@ -58,6 +60,26 @@ public class ReplayModeDialog {
     private PopupWindow popupWindow;
     private File selectedReplayFile;
     private int startTurn = 1;
+    /**
+     * 当前选中录像的总回合数（选录像时按消息流里的 MSG_NEW_TURN 条数数出）；
+     * -1 = 数不出（旧格式无逐帧消息流），此时不做“起始回合超出”提示
+     */
+    private int replayTotalTurns = -1;
+    /** ocgcore common.h 的 MSG_NEW_TURN（与 EngineMessage/ReplayMessageSlicer 同值） */
+    private static final int MSG_NEW_TURN = 40;
+    /**
+     * 起始回合输入过滤：只放过数字（进而是正整数），非数字字符直接丢弃；位数与单行另由
+     * 布局的 {@code android:maxLength}/{@code android:maxLines}/{@code android:digits} 卡住。
+     */
+    private static final InputFilter START_TURN_FILTER = (source, start, end, dest, dstart, dend) -> {
+        StringBuilder kept = new StringBuilder();
+        for (int i = start; i < end; i++) {
+            char c = source.charAt(i);
+            if (c >= '0' && c <= '9') kept.append(c);
+        }
+        if (kept.length() == end - start) return null;
+        return kept.toString();
+    };
     private File replayDir;
     private SimpleListAdapter replayAdapter;
     private DraggablePopupHelper draggableHelper;
@@ -139,7 +161,10 @@ public class ReplayModeDialog {
         popupWindow = new PopupWindow(customView, popupWidth, popupHeight, true);
         popupWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popupWindow.setOutsideTouchable(false);
-        popupWindow.setFocusable(false);
+        // 本窗含「播放起始于回合」输入框：PopupWindow 必须 focusable=true 才能拿到输入焦点并
+        // 唤起输入法（旧写法显式 setFocusable(false) 覆盖了构造参数，点 EditText 永远弹不出键盘、
+        // 文字也改不了，即用户反馈的“起始回合无法输入”）。返回键仍由 setupDraggablePopup 的
+        // ignoreBackKey 处理，而该方法对含输入框的弹窗有意不置 not-focusable（否则无法输入）
         popupWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         popupWindow.setTouchInterceptor((v, event) -> {
             if (event.getAction() == MotionEvent.ACTION_OUTSIDE) {
@@ -170,25 +195,16 @@ public class ReplayModeDialog {
         });
 
         etStartTurn.setOnEditorActionListener((v, actionId, event) -> {
-            try {
-                String text = etStartTurn.getText().toString();
-                if (!text.isEmpty()) {
-                    startTurn = Integer.parseInt(text);
-                    if (startTurn < 1) {
-                        startTurn = 1;
-                        etStartTurn.setText("1");
-                    }
-                }
-            } catch (NumberFormatException e) {
-                etStartTurn.setText("1");
-                startTurn = 1;
-            }
+            applyStartTurnInput();
             return false;
         });
+        // 逐字过滤 + 逐字同步：窗口不可获焦时只能靠 editorAction 落值，改为可获焦后输入
+        // 即时生效，避免玩家改完直接点「载入录像」而 startTurn 还停在旧值
+        etStartTurn.setFilters(new InputFilter[]{START_TURN_FILTER});
 
         btnShareReplay.setOnClickListener(v -> {
             if (selectedReplayFile == null) {
-                Toast.makeText(context, "请先选择录像", Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, "请先选择录像", Toast.LENGTH_SHORT);
                 return;
             }
             shareReplay(selectedReplayFile);
@@ -196,7 +212,7 @@ public class ReplayModeDialog {
 
         btnExtractDeck.setOnClickListener(v -> {
             if (selectedReplayFile == null) {
-                Toast.makeText(context, "请先选择录像", Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, "请先选择录像", Toast.LENGTH_SHORT);
                 return;
             }
             extractDeck(selectedReplayFile);
@@ -215,7 +231,7 @@ public class ReplayModeDialog {
 
         btnDeleteReplay.setOnClickListener(v -> {
             if (selectedReplayFile == null) {
-                Toast.makeText(context, "请先选择录像", Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, "请先选择录像", Toast.LENGTH_SHORT);
                 return;
             }
             confirmDeleteReplay(selectedReplayFile, lvReplayList);
@@ -223,7 +239,7 @@ public class ReplayModeDialog {
 
         btnLoadReplay.setOnClickListener(v -> {
             if (selectedReplayFile == null) {
-                Toast.makeText(context, "请先选择录像", Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, "请先选择录像", Toast.LENGTH_SHORT);
                 return;
             }
             loadReplay(selectedReplayFile);
@@ -231,7 +247,7 @@ public class ReplayModeDialog {
 
         btnRenameReplay.setOnClickListener(v -> {
             if (selectedReplayFile == null) {
-                Toast.makeText(context, "请先选择录像", Toast.LENGTH_SHORT).show();
+                SafeToast.show(context, "请先选择录像", Toast.LENGTH_SHORT);
                 return;
             }
             showRenameDialog(selectedReplayFile, lvReplayList);
@@ -317,6 +333,38 @@ public class ReplayModeDialog {
         }
     }
 
+    /**
+     * 把输入框文本落回 {@link #startTurn}：空/非数字/小于 1 一律回到 1 并把文本同步回写，
+     * 保证面板上看到的与实际起播用的是同一个值。
+     */
+    private void applyStartTurnInput() {
+        if (etStartTurn == null) return;
+        String text = etStartTurn.getText().toString().trim();
+        int value = 1;
+        try {
+            if (!text.isEmpty()) value = Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            value = 1;
+        }
+        if (value < 1) value = 1;
+        startTurn = value;
+        if (!String.valueOf(value).equals(text)) etStartTurn.setText(String.valueOf(value));
+    }
+
+    /**
+     * 数出录像的总回合数：V2 逐帧消息流里每条 MSG_NEW_TURN 即一个回合（与
+     * {@code ReplayPlayer.skipTurn} 按 MSG_NEW_TURN 递减快进同一口径）。无逐帧流（旧格式/
+     * 引擎重跑）时返回 -1，调用方据此跳过超出判定。
+     */
+    private static int countReplayTurns(ReplayReader.ReplayData data) {
+        if (data == null || data.msgFrames == null || data.msgFrames.isEmpty()) return -1;
+        int turns = 0;
+        for (byte[] frame : data.msgFrames) {
+            if (frame != null && frame.length > 0 && (frame[0] & 0xFF) == MSG_NEW_TURN) turns++;
+        }
+        return turns > 0 ? turns : -1;
+    }
+
     private File[] getReplayFiles() {
         if (replayDir == null || !replayDir.exists()) return null;
         File[] files = replayDir.listFiles((dir, name) -> name.endsWith(".yrp"));
@@ -354,7 +402,7 @@ public class ReplayModeDialog {
     private void extractDeck(File replayFile) {
         ReplayReader.ReplayData replayData = ReplayReader.loadReplay(replayFile.getAbsolutePath());
         if (replayData == null) {
-            Toast.makeText(context, "无法加载录像", Toast.LENGTH_SHORT).show();
+            SafeToast.show(context, "无法加载录像", Toast.LENGTH_SHORT);
             return;
         }
 
@@ -393,7 +441,7 @@ public class ReplayModeDialog {
                 .setPositiveButton(v -> {
                     Set<Integer> selectedPositions = adapter.getMultiSelectedPositions();
                     if (selectedPositions.isEmpty()) {
-                        Toast.makeText(context, "未选择要提取的卡组", Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, "未选择要提取的卡组", Toast.LENGTH_SHORT);
                         return;
                     }
                     int successCount = 0;
@@ -405,9 +453,9 @@ public class ReplayModeDialog {
                             successCount++;
                         }
                     }
-                    Toast.makeText(context, successCount > 0
+                    SafeToast.show(context, successCount > 0
                             ? "成功提取 " + successCount + " 个卡组" : "提取失败",
-                            Toast.LENGTH_SHORT).show();
+                            Toast.LENGTH_SHORT);
                 });
         dialog.show();
     }
@@ -423,11 +471,11 @@ public class ReplayModeDialog {
                 .setPositiveButton(v -> {
                     boolean deleted = ReplayReader.deleteReplay(replayFile.getAbsolutePath());
                     if (deleted) {
-                        Toast.makeText(context, "已删除: " + replayFile.getName(), Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, "已删除: " + replayFile.getName(), Toast.LENGTH_SHORT);
                         selectedReplayFile = null;
                         refreshReplayList();
                     } else {
-                        Toast.makeText(context, "删除失败", Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, "删除失败", Toast.LENGTH_SHORT);
                     }
                 });
         dialog.show();
@@ -446,6 +494,15 @@ public class ReplayModeDialog {
     }
 
     private void loadReplay(File replayFile) {
+        // 起始回合取输入框当前值（不依赖键盘的“确定”动作已触发过）
+        applyStartTurnInput();
+        // 超出录像实际回合数：快进目标永远不会命中（skipTurn 减不到 0），起播只会直接跳到结尾，
+        // 故不静默降级而是 toast 提示并留在本窗，让玩家改数再播
+        if (replayTotalTurns > 0 && startTurn > replayTotalTurns) {
+            SafeToast.show(context, "该录像只有 " + replayTotalTurns + " 个回合，无法从第 "
+                    + startTurn + " 回合开始播放", Toast.LENGTH_SHORT);
+            return;
+        }
         // 记录本次播放的录像，供退出回放后重新打开本界面时还原选中
         lastSelectedReplayPath = replayFile.getAbsolutePath();
         if (popupWindow != null) {
@@ -470,14 +527,14 @@ public class ReplayModeDialog {
                     @Override
                     public boolean onConfirm(String newName) {
                         if (newName.isEmpty()) {
-                            Toast.makeText(context, "名称不能为空", Toast.LENGTH_SHORT).show();
+                            SafeToast.show(context, "名称不能为空", Toast.LENGTH_SHORT);
                             return false;
                         }
                         if (!ReplayReader.renameReplay(replayFile.getAbsolutePath(), newName)) {
-                            Toast.makeText(context, "重命名失败", Toast.LENGTH_SHORT).show();
+                            SafeToast.show(context, "重命名失败", Toast.LENGTH_SHORT);
                             return false;
                         }
-                        Toast.makeText(context, "重命名成功", Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, "重命名成功", Toast.LENGTH_SHORT);
                         selectedReplayFile = null;
                         refreshReplayList();
                         return true;
@@ -493,6 +550,8 @@ public class ReplayModeDialog {
 
     private void updateReplayInfo(TextView tvReplayInfo, File replayFile) {
         ReplayReader.ReplayData data = ReplayReader.loadReplay(replayFile.getAbsolutePath());
+        // 顺带数出本录像的总回合数，供“载入录像”校验起始回合是否越界
+        replayTotalTurns = countReplayTurns(data);
         if (data == null) {
             tvReplayInfo.setText("无法读取录像信息");
             return;
@@ -572,6 +631,10 @@ public class ReplayModeDialog {
     public void reshow(View anchorView) {
         if (popupWindow == null || draggableHelper == null || popupWindow.isShowing()) return;
         refreshListPreservingSelection();
+        // 本窗按用户规格隐掉复用而不是重建，而面板尺寸只在首次 show 时按当时方向解算过一次；
+        // 旋转又不会重建本窗（Activity 声明了 configChanges），不重解就会沿用另一方向的比例
+        //（与 SingleMode/Lan 同一类问题，用户反馈的横屏下显示不完）
+        DraggablePopupHelper.refitPopupForOrientation(popupWindow);
         draggableHelper.showPopup(popupWindow, anchorView);
     }
 
@@ -736,6 +799,12 @@ public class ReplayModeDialog {
                 });
             }
         });
+        // 起播前收口上一场仍在播/排队的居中特效（召唤、发动、胜负大图与阶段文字），且紧贴在
+        // loadAndPlay（内含 stop() 作废旧会话）之前：本方法全程在主线程，两者之间不会插入任何派发，
+        // 旧会话的投喂又已被会话代次丢弃，收口后的队列不会被旧消息重新填回。
+        // 为何需要本处：外部直接起播（onNewIntent / -r 参数）不经 quitReplay，没有那个退出点可清；
+        // 而回放不进 DUELING 状态，状态机里的新一局清特效永远不触发，旧大图会一路播到新录像中央
+        activity.clearReplaySpecEffects();
         player.loadAndPlay(replayPath, startTurn);
     }
 
@@ -791,6 +860,9 @@ public class ReplayModeDialog {
             player.detachListener();
             player.stop();
         }
+        // stop() 已丢弃派发链上的旧会话消息与投喂投递，此刻再收口居中特效才不会被随后落地的
+        // 旧消息重新排入队列；两者缺一都会把上一场录像的卡片/大图带进下一个录像（用户反馈）
+        activity.clearReplaySpecEffects();
         // 与观战退出（returnToLanMain → dismissOpenGameDialogs）同口径：先把仍挂在窗口上的
         // 决斗内弹窗收口，再收决斗场 UI——PopupWindow 不随 layout 隐藏而消失，否则会浮在
         // 录像选择界面上

@@ -107,9 +107,9 @@ public final class ImePopupAdjuster extends ImePopupAdjusterMid {
      *                     传 false 维持旧的「收缩窗口 + 内容贴底」整 dialog 抬高方式（用户规格：
      *                     决斗记录弹窗不加最小化功能）；自定位弹窗的整窗上移不受此参数影响。
      *                     弹窗内容含 EditText 时无论传值一律强制按不最小化处理（用户规格：
-     *                     不得缩小包含 edittext 布局的 dialog）。不参与联动的弹窗（现：玩家
-     *                     等待）直接不调本方法，同时应自行置 ADJUST_NOTHING 以免 WMS 压缩窗口
-     *                     把居中内容顶上去（用户反馈的反复闪动）。
+     *                     不得缩小包含 edittext 布局的 dialog）。不参与联动的弹窗直接不调本方法
+     *                     （现：玩家等待弹窗——聊天行与面板同窗，键盘升降由窗口 ADJUST_RESIZE
+     *                     原生完成，无需本类抬升）。
      */
     public static void attach(PopupWindow popup, boolean autoMinimize) {
         if (popup == null) return;
@@ -265,8 +265,22 @@ public final class ImePopupAdjuster extends ImePopupAdjusterMid {
         schedule(0L);
     }
 
-    /** 当前输入法态（dialog 需要在显示时判断是否立即抬升时可用） */
+    /**
+     * 当前输入法态（dialog 需要在显示时判断是否立即抬升、收缩横条需要判断键盘是否抬起时可用）：
+     * <b>一律先实测再读锁存</b>。锁存态 {@code sImeUp} 只由聊天输入框所在窗口的全局布局回调翻转，
+     * 键盘经输入法自带收起键、被其他窗口顶替、失去焦点等方式收起而未回调时就会滞留为真（用户
+     * 反馈：竖屏把 dialog 最小化后点横条毫无反应，转屏经 notifyImeHidden 复位即恢复），而横条
+     * 「键盘抬起期间不响应」的守卫一旦被滞留态卡住，该 dialog 就永久失去展开能力。故实测与锁存
+     * 不一致时按同一条事件路径补发（同时唤醒解算，停在抬升/自动最小化态的弹窗一并收敛）；
+     * 无参照物不可判时退回锁存态，行为与实测前一致。
+     */
     public static boolean isImeUp() {
+        int measured = measureImeShowing();
+        if (measured >= 0 && (measured == 1) != sImeUp) {
+            View chat = sChatInput != null ? sChatInput.get() : null;
+            if (measured == 1) notifyImeShown(chat);
+            else notifyImeHidden();
+        }
         return sImeUp;
     }
 

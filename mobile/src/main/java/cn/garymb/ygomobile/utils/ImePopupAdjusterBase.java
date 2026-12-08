@@ -1,12 +1,15 @@
 package cn.garymb.ygomobile.utils;
 
 import android.content.Context;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -119,15 +122,14 @@ abstract class ImePopupAdjusterBase {
         final boolean liftMode;
         /** true = 包装层弹窗不做自动最小化，维持旧的「收缩窗口 + 内容贴底」整 dialog 抬高
          *  （{@code ImePopupAdjuster.attach(popup, false)} 传 autoMinimize=false，或因含 EditText 被
-         *  强制置位，用户规格：决斗记录 / 含输入框弹窗不加最小化；玩家等待弹窗已完全不登记） */
+         *  强制置位，用户规格：决斗记录 / 含输入框弹窗不加最小化；玩家等待弹窗不登记） */
         final boolean noAutoMinimize;
         /** true = 弹窗内容子树含 EditText（宣言卡搜索框、录像保存名称等）：一律不缩小/
          *  不最小化；聊天输入框未持焦时（弹窗自身输入框唤起键盘）完全不介入，保留其
          *  原生 ADJUST_RESIZE 输入路径（用户规格） */
         final boolean hasEditText;
-        /** true = 决斗记录弹窗方式（不最小化且自身无输入框；玩家等待弹窗早前同此方式，
-         *  现按用户新规格不再登记，改 ADJUST_NOTHING + 自由拖动）：抬升改由「聊天输入框实测
-         *  上沿相对静置基准是否真被抬高」的几何判定驱动，不论输入法是否显示都不再受
+        /** true = 决斗记录弹窗方式（不最小化且自身无输入框）：抬升改由「聊天输入框
+         *  实测上沿相对静置基准是否真被抬高」的几何判定驱动，不论输入法是否显示都不再受
          *  显隐事件翻转影响；键盘显示期冻结本弹窗 softInputMode，消除 WMS 二次 resize
          *  与本类还原下发的互相拉扯（输入框未抬高时快速上下闪动的根源，用户反馈） */
         final boolean followChatLift;
@@ -364,6 +366,27 @@ abstract class ImePopupAdjusterBase {
         int[] loc = new int[2];
         chat.getLocationOnScreen(loc);
         return loc[1] > 0 ? loc[1] : -1;
+    }
+
+    /**
+     * 实测输入法此刻是否在屏：1=显示、0=未显示、-1=无参照物不可判（调用方退回事件锁存态）。
+     * API 30+ 取窗口 insets 的 IME 可见性（权威值）；更早版本退回「窗口高 − 可见帧底边」
+     * 经验判定，阈值与 {@code ChatInputUI.isImeVisible} 同口径，保证与驱动 {@code sImeUp}
+     * 的看门狗用同一把尺子量，不会因判据不同而互相否证。
+     */
+    protected static int measureImeShowing() {
+        View chat = sChatInput != null ? sChatInput.get() : null;
+        View root = chat != null ? chat.getRootView() : null;
+        if (root == null || !root.isAttachedToWindow()) return -1;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsets insets = root.getRootWindowInsets();
+            if (insets != null) return insets.isVisible(WindowInsets.Type.ime()) ? 1 : 0;
+        }
+        int total = root.getHeight();
+        if (total <= 0) return -1;
+        Rect frame = new Rect();
+        root.getWindowVisibleDisplayFrame(frame);
+        return total - frame.bottom > total * 0.15f ? 1 : 0;
     }
 
     /**

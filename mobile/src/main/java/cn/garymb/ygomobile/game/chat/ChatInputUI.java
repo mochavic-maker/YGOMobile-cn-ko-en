@@ -42,8 +42,6 @@ public class ChatInputUI {
     private static final int CONTRAST_RETRY_MAX = 10;
     /** 浅/深背景判定阈值（Rec.601 加权亮度 ×1000）：不低于它取黑色下划线与黑色文字 */
     private static final int LIGHT_BACKDROP_LUMINANCE = 140 * 1000;
-    /** 绑定时捕获的 XML 基准高度（px，<=0 表示 wrap/自适应），缩放不叠乘 */
-    private int baseInputHeight = -2;
     /** 当前 HUD 等比缩放系数（与 gameTopInfo 同源，见 GameTopInfoManager.applyTopInfoSize） */
     private float hudScaleFactor = 1f;
 
@@ -101,8 +99,6 @@ public class ChatInputUI {
     public void bindChatInput(EditText chatInput) {
         this.etChatInput = chatInput;
         if (etChatInput != null) {
-            android.view.ViewGroup.LayoutParams lp = etChatInput.getLayoutParams();
-            baseInputHeight = (lp != null) ? lp.height : -2;
             // 聊天态文字色快照：检索态按背景明暗改色后据此还原 XML 观感，须在首次贴样式前取
             defaultTextColor = etChatInput.getTextColors();
         }
@@ -117,8 +113,9 @@ public class ChatInputUI {
     }
 
     /**
-     * 接入 gameTopInfo 的 HUD 缩放体系：输入框字号/高度/边距与血条面板按同一系数
-     * 随 layout_game_right 实测尺寸等比缩放（修复平板高分辨率下固定 dp 显得极细、难点）
+     * 接入 gameTopInfo 的 HUD 缩放体系：输入框字号与左右边距跟血条面板按同一系数
+     * 随 layout_game_right 实测尺寸等比缩放（修复平板高分辨率下固定 dp 显得极细、难点）；
+     * 高度不随系数走（见 {@link #applyChatInputScale}）
      */
     public void bindHudScale(GameTopInfoManager topInfoManager) {
         if (topInfoManager == null) return;
@@ -130,13 +127,12 @@ public class ChatInputUI {
         });
     }
 
-    /** 按 HUD 系数缩放输入框：基准与 XML 一致（字号 9sp、左右边距 6dp、竖屏固定高）；
-     *  手机上系数≈1 保持原样，上限 3 倍防平板过度放大；下限强为 1（不随全面屏的 HUD 内缩变小）：
-     *  横屏输入框的高度由 YGOProActivity.syncChatInputHeightToToggle 锁为侧按钮列 btn_chat 实测高
-     *  （与六按钮同高同基线，用户规格），本类只能改字号/边距；若让它跟着 relief 缩字就会白变小而
-     *  不能回收任何纵向净空（下锚线不变），故内缩只作用于血条面板与提示行边距。
-     *  竖屏不参与缩放（系数强为 1）：竖屏底部行的 6 个功能按钮为 XML 固定高，输入框
-     *  若随 HUD 系数放大（30dp×系数）就会高于按钮且不再贴底（用户规格：同高且贴底） */
+    /** 按 HUD 系数只缩放输入框字号与左右内边距：基准与 XML 一致（字号 9sp、左右边距 6dp），
+     *  手机上系数≈1 保持原样，上限 3 倍防平板过度放大，下限强为 1（不随全面屏的 HUD 内缩变小）。
+     *  高度一律不在此写：横竖屏底部行都按 XML 固定 30dp（与同行 6 按钮同基准），本方法若按系数
+     *  重写高度就会把固定高乘到最大 90dp，重新造出「输入框异常大」；且系数>1 时输入框会比按钮高
+     *  且不贴底。若让它跟着 relief 缩字则白变小而回收不了纵向净空（下锚线不变），故内缩只作用于
+     *  血条面板与提示行边距；竖屏不参与缩放（系数强为 1） */
     private void applyChatInputScale(float f) {
         if (etChatInput == null) return;
         float scale = isPortrait() ? 1f : Math.max(1f, Math.min(3f, f));
@@ -144,11 +140,6 @@ public class ChatInputUI {
         float density = context.getResources().getDisplayMetrics().density;
         int pad = Math.round(6f * scale * density);
         etChatInput.setPadding(pad, 0, pad, 0);
-        android.view.ViewGroup.LayoutParams lp = etChatInput.getLayoutParams();
-        if (lp != null && baseInputHeight > 0) {
-            lp.height = Math.round(baseInputHeight * scale);
-            etChatInput.setLayoutParams(lp);
-        }
     }
 
     /** 当前是否竖屏（竖屏底部行为「6 按钮 + 输入框」同一行，高度以按钮为基准不随屏缩放） */
@@ -263,14 +254,47 @@ public class ChatInputUI {
      */
     public static void clearFocusIfTouchedOutside(Activity act, float screenX, float screenY) {
         if (act == null) return;
-        View chat = act.findViewById(R.id.et_chat_input);
+        // 按下点不在决斗行输入框上时取消焦点并收起输入法
+        clearFocusIfOutside(act, act.findViewById(R.id.et_chat_input), screenX, screenY);
+    }
+
+    private static void clearFocusIfOutside(Activity act, View chat, float screenX, float screenY) {
         if (chat == null || !chat.hasFocus()) return;
+        if (!chat.isShown()) {
+            // 行已隐藏（退出大厅/进决斗）：焦点与键盘一并收尾
+            chat.clearFocus();
+            return;
+        }
         int[] loc = new int[2];
         chat.getLocationOnScreen(loc);
         if (screenX >= loc[0] && screenX < loc[0] + chat.getWidth()
                 && screenY >= loc[1] && screenY < loc[1] + chat.getHeight()) {
             return; // 触点就在输入框上：保持焦点，交由点击链路唤起输入法
         }
+        chat.clearFocus();
+        InputMethodManager imm = (InputMethodManager)
+                act.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && chat.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(chat.getWindowToken(), 0);
+        }
+    }
+
+    /**
+     * 强制取消聊天输入框焦点并收起输入法（不看触点是否落在输入框矩形内）：
+     * 供弹窗包装层在「触点同时落在弹窗内容与聊天输入框矩形重叠区」时使用——重叠区的
+     * 按下归弹窗元素（见 {@code DragFrameLayoutImpl#resolveGestureTarget}），而按用户
+     * 规格点弹窗元素等同点输入框之外，仍须让输入框失焦、停止光标并收起输入法，否则
+     * 残留焦点会让下一次点输入框之外的区域出现“键盘莫名弹起”的错位。
+     */
+    public static void clearChatInputFocus(Activity act) {
+        if (act == null) return;
+        // 弹窗元素：决斗行输入框失焦收键盘（大厅聊天行在等待弹窗自己的窗口里，
+        // 点面板空白处由弹窗自身收键盘，见 PlayerWaitingDialogMid#attachPwChatRow）
+        clearFocusAndHideIme(act, act.findViewById(R.id.et_chat_input));
+    }
+
+    private static void clearFocusAndHideIme(Activity act, View chat) {
+        if (chat == null || !chat.hasFocus()) return;
         chat.clearFocus();
         InputMethodManager imm = (InputMethodManager)
                 act.getSystemService(Context.INPUT_METHOD_SERVICE);

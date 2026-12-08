@@ -10,10 +10,14 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
@@ -34,6 +38,7 @@ import cn.garymb.ygomobile.AppsSettings;
 import cn.garymb.ygomobile.Constants;
 import cn.garymb.ygomobile.YGOProActivity;
 import cn.garymb.ygomobile.bean.events.DeckFile;
+import cn.garymb.ygomobile.game.engine.GameEngine;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.network.YGOProtocol;
 import cn.garymb.ygomobile.render.field.TextureLoader;
@@ -41,6 +46,8 @@ import cn.garymb.ygomobile.ui.dialogs.duel.YesOrNoDialog;
 import cn.garymb.ygomobile.utils.AiDeckUtil;
 import cn.garymb.ygomobile.utils.DeckUtil;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
+import cn.garymb.ygomobile.utils.SafeToast;
+import cn.garymb.ygomobile.utils.ScreenEdgeUtil;
 import ocgcore.StringManager;
 import ocgcore.data.LimitList;
 
@@ -94,24 +101,20 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         // 传设计尺寸给 setupDraggablePopup：由其按当前屏宽统一限宽，并在屏幕旋转后按新屏宽重新解算
         popupWindow = new PopupWindow(customView, popupWidth, popupHeight, true);
         popupWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        // 等待界面自身无输入控件：改为非获焦弹窗（同 MainMenuDialog），把窗口焦点留给 Activity，
-        // 否则大厅聊天输入框 et_chat_input 无法获得窗口焦点弹起输入法；
-        // outsideTouchable 同步关闭，避免点外部区域误 dismiss 弹窗触发回主菜单
+        // 等待弹窗自带大厅聊天行（输入框在本弹窗窗口内）：窗口必须获焦——只有获焦窗口才会
+        // 成为输入法目标，并按 ADJUST_RESIZE 被系统整体压到键盘之上（聊天行贴窗口底缘随之上移、
+        // 面板在同一窗口里一起抬高，二者不可能互相遮挡）。outsideTouchable 同步关闭，
+        // 避免点外部区域误 dismiss 弹窗触发回主菜单
         popupWindow.setOutsideTouchable(false);
-        popupWindow.setFocusable(false);
-        // 用户新规格：本弹窗不跟随输入法抬高。早前它经 ImePopupAdjuster 整窗抬高（见 show() 末尾
-        // 注释），同时 ADJUST_RESIZE 又让 WMS 在键盘升起时压缩铺满窗口的包装层，使 Gravity.CENTER
-        // 的内容随之上移、键盘收起再落回——两个控制器叠在一起就是反复上下闪动且仍遮挡输入框的
-        // 根源。改 ADJUST_NOTHING 后窗口矩形与内容位置完全不动，需要让位时由玩家自己按住拖到一旁
-        // （见下方 setDragEnabled）；键盘可见可点靠下面的 INPUT_METHOD_NEEDED 分层，与位置无关
-        popupWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        popupWindow.setFocusable(true);
+        popupWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         popupWindow.setTouchInterceptor((v, event) -> false);
         popupWindow.setAnimationStyle(R.style.PopupCenterAnimation);
         popupWindow.setOnDismissListener(internalDismissListener);
 
         // 全屏弹窗窗口不得作为 touch-modal：置为非模态后窗口边界外的触摸仍会派发给其他窗口。
-        // 但软键盘落在全屏窗口的边界“内”，单靠本设置挡不住键盘区域触摸被全屏层吞掉——
-        // Android 12+ 的分层修复见下方 setInputMethodMode 块。
+        // 本弹窗已获焦并作为 IME 目标按 ADJUST_RESIZE 让位，键盘自然分层在本窗口之上，
+        // 不存在“键盘盖在弹窗下、按键点不动”的问题。
         // PopupWindow#setTouchModal 自 API 29（Q）才公开（此前为 @hide），Android 7/8 直接调用会
         // NoSuchMethodError，故低版本保持默认 touch-modal=true：本弹窗被包装层铺满整屏，屏内
         // 触摸本就全部落在窗口矩形内、照旧派发到本窗口，拖拽（DragFrameLayout.handleDrag）与
@@ -122,37 +125,24 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
             popupWindow.setTouchModal(false);
         }
 
-        // 输入法分层修复（用户反馈：等待对话框显示时点大厅聊天输入框，输入法弹在 dialog
-        // 下方且按键点不动）：
-        // Android 12(S) 起系统把软键盘改为相对“IME 目标窗口”分层——键盘只垫在目标窗口之上，
-        // 普通非获焦 PopupWindow 不被视为目标，反而压在键盘之上；本弹窗又被 DraggablePopupHelper
-        // 铺成全屏，键盘区域触摸落在全屏层界内、被包装层转发给 Activity decor，IME 收不到事件，
-        // 表现为按键点不动。Android 11 及以下键盘恒在所有应用窗口之上，无此问题亦无需本设置
-        // （旧系统里同组合语义相反：自动补全下拉压键盘）。
-        // 非获焦弹窗置 INPUT_METHOD_NEEDED 使 PopupWindow.computeFlags() 为本窗口加
-        // FLAG_ALT_FOCUSABLE_IM，其官方语义（见 WindowManager.LayoutParams 注释）为
-        // “不可获焦但按输入法目标对待，分层在输入法窗口之下”：键盘显示在 dialog 上方、
-        // 按键直达 IME 窗口；窗口焦点仍留给 Activity，et_chat_input 获焦与输入链路不受影响。
-        // 本块只管分层（键盘可见可点），不再改 softInputMode：位置一律由玩家拖动决定
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            popupWindow.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
-        }
+        // 输入法分层：本窗口获焦后即为 IME 目标，键盘天然分层在其上方；低版本
+        // （Android 11 及以下）键盘恒在所有应用窗口之上，同样无需额外设置。
+        // 包装层统一应用的 INPUT_METHOD_NEEDED 在获焦窗口上是空操作，不再手动覆盖
 
         draggableHelper = new DraggablePopupHelper(context, DIALOG_ID);
         // 竖屏宽铺满屏宽且高与宽相等（正方形），转回横屏恢复设计宽高比（用户规格）
         draggableHelper.setupDraggablePopup(popupWindow, customView, popupWidth, popupHeight, true);
-        // 用户新规格：本 dialog 恢复可随意按住拖动（早前按「对齐 C++ 定位弹窗」禁掉，
-        // 而今它不再跟随输入法抬高，遮挡聊天输入框时必须能手动拖开）；拖拽偏移由包装层
-        // 记忆并在下次显示时回放（仅 API >= 29，原因见下方低版本清位）
+        // 大厅聊天行装进本弹窗自己的窗口（用户规格：聊天行与等待弹窗是同一个布局/同一个窗口）：
+        // 行作为包装层（铺满弹窗窗口）的底部子视图贴住窗口底缘，面板让出底部行高；
+        // 窗口获焦 + ADJUST_RESIZE，键盘抬起时整个窗口连同聊天行、面板一起被顶到键盘之上
+        attachPwChatRow(popupWindow, customView);
+        // 用户规格：本 dialog 保持可按住拖动（默认居中，拖到别处后留在原处）；
+        // 聊天行钉在窗口底缘不随面板拖动，面板拖到哪都不会把行带离屏幕底部
         draggableHelper.setDragEnabled(popupWindow, true);
-        // API < 29 保持 touch-modal（无 setTouchModal 可调）：那种情况下一旦把拖拽位以
-        // showAtLocation 的 x/y 回放成窗口偏移，屏上会留一条落在窗口矩形外的窄带，窄带内的触摸
-        // 会被本弹窗按 ACTION_OUTSIDE 吞掉（包装层拿不到 DOWN，也就不会转发给 Activity）而不再
-        // 穿透——表现为贴屏边的卡与聊天框点不动。低版本一律不回放窗口偏移，使窗口恒铺满整屏，
-        // 缝隙从根上消失；本会话内的拖拽平移与点卡转发均不受影响（退出口本来也会清位）
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
-            draggableHelper.clearSavedPosition();
-        }
+        // 聊天行必须恒贴屏幕真实底缘：拖拽记忆位会被 showPopup 回放成全窗窗口的绝对偏移，
+        // 把整窗连同聊天行推出屏幕底（低版本还会在窗口外留下 ACTION_OUTSIDE 窄带）。
+        // 不一致回放记忆位，一律按整屏居中显示（退出时 releaseOnExit 本就会清位）
+        draggableHelper.clearSavedPosition();
 
         loadLastDeckInfo();
 
@@ -208,7 +198,7 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
                 deckSelectorDialog.dismiss();
             } else {
                 deckPickTarget = 0;
-                deckSelectorDialog.show(btnPwDeckSelect);
+                showDeckSelectorOverlay(deckSelectorDialog);
             }
         });
 
@@ -220,6 +210,9 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
 
         btnPwDuelistMode.setOnClickListener(v -> {
             boolean isSpectator = (selfPos >= 4);
+            // TAG：已勾选准备时不可切席（服务端 TagDuel::ToDuelist 对已准备席位直接拒绝，
+            // 按钮同态已置灰，此处兜底防误触）；非 TAG：决斗者不可切席，只有观战者可入座
+            if (!isSpectator && (isSelfReady || !isTagMode)) return;
             int targetPos;
             if (isSpectator) {
                 targetPos = findFirstEmptyPos();
@@ -234,6 +227,8 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
                     selfName = getPlayerName(targetPos);
                 } else {
                     selfName = getPlayerName(selfPos);
+                    // 在显的表情气泡随本玩家跟到新席位继续显示（用户规格：总显示时长不变）
+                    if (isTagMode) moveSeatEmote(fromPos, targetPos);
                     setPlayerName(targetPos, selfName);
                     setPlayerReady(targetPos, wasReady);
                 }
@@ -276,8 +271,8 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
             }
             if (listener != null) listener.onPlayerWaitingToObserver();
             btnPwSpectatorMode.setEnabled(false);
-            btnPwDuelistMode.setEnabled(true);
             if (btnPwReady != null) btnPwReady.setVisibility(View.INVISIBLE);
+            // →决斗者键的可用态（观战席位恒可入座）由 refreshPlayerDisplay 统一重估
             refreshPlayerDisplay();
         });
 
@@ -290,12 +285,8 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         startScriptLoadMonitor();
 
         draggableHelper.showPopup(popupWindow, anchorView);
-        // 不再向 ImePopupAdjuster 登记（用户新规格：本弹窗不参与输入法抬升联动）。它是铺满窗口
-        // 的包装层弹窗且按 autoMinimize=false 登记（内容无 EditText，席位名只是 et_ 前缀的
-        // TextView），于是落在 followChatLift 方式：登记即冻结本窗 softInputMode，再按「输入框
-        // 实测被抬高」逐轮测—改地收缩窗口并把内容贴底整体抬高、落定后还原——两个定位控制器
-        // 在真机上仍然互相拉扯（上下闪动），且抬高结果仍压住聊天输入框。不登记后工具类不再
-        // 写它的窗口矩形与内容重力，弹窗停在玩家拖到的位置
+        // 弹窗与大厅聊天行同窗：键盘抬起/收起由本窗口 ADJUST_RESIZE 原生处理，
+        // 不做任何额外抬升/还原下发（单一控制器，不闪动）
         if (listener != null) listener.onPlayerWaitingShown();
     }
 
@@ -330,6 +321,8 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         // 1215 开始、1210 退出、1254 卡组选择），XML 中的中文仅作兜底
         if (btnPwDuelistMode != null)
             btnPwDuelistMode.setText(mStringManager.getSystemString(1251, "→决斗者"));
+        // 初态先按当前席位/准备态推算（房间信息与 TYPE_CHANGE 到达后会再刷）
+        updateDuelistModeButtonState();
         if (btnAiSummon != null) {
             btnAiSummon.setText(R.string.btn_ai_summon);
             // 用户规格：/ai 呼叫 Bot 仅房主可见；TYPE_CHANGE 可能早于本窗创建，先按当前房主态初始化
@@ -367,7 +360,11 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
                 if (listener != null) listener.onAiSummonRequested(deckName);
             });
         }
-        aiDeckSelectDialog.show(btnAiSummon, decks, getBanlistName(roomLflist));
+        // 与 P2 选卡组窗同口径：同窗 overlay 恒在等待面板/聊天行之上，显示期间父窗控件不可点，
+        // 可拖动且每次打开回默认居中；模态期间先收键盘，避免按键继续写进背后的聊天框
+        hidePwLobbyKeyboard();
+        aiDeckSelectDialog.showAsOverlay(DraggablePopupHelper.popupOverlayHost(popupWindow),
+                btnAiSummon, decks, getBanlistName(roomLflist));
     }
 
     /** 当前房间禁卡表限制表（与服务器 DeckChecker 同口径两表反查）；N/A、未收录或空表返回 null（无禁限）。 */
@@ -425,6 +422,8 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         if (layoutTagPlayers != null) {
             layoutTagPlayers.setVisibility(mode == 2 ? View.VISIBLE : View.INVISIBLE);
         }
+        // 决斗模式变化决定→决斗者键是否允许切席（TAG 未准备可切，非 TAG 仅观战者可入座）
+        updateDuelistModeButtonState();
         updateStartButtonState();
     }
     public void updateTypeChange(int selfType, boolean isTag, boolean isHost) {
@@ -445,26 +444,16 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
                 btnPwSpectatorMode.setEnabled(false);
                 btnPwSpectatorMode.setTextColor(Color.GRAY);
             }
-            if (btnPwDuelistMode != null) {
-                btnPwDuelistMode.setEnabled(true);
-                btnPwDuelistMode.setTextColor(Color.WHITE);
-            }
         } else {
             if (btnPwReady != null) btnPwReady.setVisibility(View.VISIBLE);
             if (btnPwSpectatorMode != null) {
                 btnPwSpectatorMode.setEnabled(true);
                 btnPwSpectatorMode.setTextColor(Color.WHITE);
             }
-            if (btnPwDuelistMode != null) {
-                if (!isTag || isSelfReady) {
-                    btnPwDuelistMode.setEnabled(false);
-                    btnPwDuelistMode.setTextColor(Color.GRAY);
-                } else {
-                    btnPwDuelistMode.setEnabled(true);
-                    btnPwDuelistMode.setTextColor(Color.WHITE);
-                }
-            }
         }
+        // “→决斗者”可用性统一由席位/准备态推算（用户规格：TAG 已准备不可切席，取消准备恢复；
+        // 非 TAG 决斗者不可切席，观战者可入座）
+        updateDuelistModeButtonState();
 
         if (selfType >= 4 && tvWatchCount != null) {
             tvWatchCount.setVisibility(View.VISIBLE);
@@ -551,7 +540,7 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
             btnPwReady.setOnClickListener(v -> {
                 if (!isSelfReady) {
                     if (!sendDeckIfLoaded()) {
-                        Toast.makeText(context, mStringManager.getSystemString(1406, "无效卡组。"), Toast.LENGTH_SHORT).show();
+                        SafeToast.show(context, mStringManager.getSystemString(1406, "无效卡组。"), Toast.LENGTH_SHORT);
                         return;
                     }
                     isSelfReady = true;
@@ -570,6 +559,8 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
                 // 自身 checkbox，否则 updateStartButtonState 判定主机位永远未勾选，
                 // 开始按钮永远无法恢复可用（远端玩家经 handlePlayerChange 回显无此问题）
                 syncSelfCheckboxAndStartState(checkboxes);
+                // 准备态变化后重估→决斗者键：TAG 已准备不可切席，取消准备后恢复
+                updateDuelistModeButtonState();
             });
         }
     }
@@ -584,9 +575,9 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         for (int seat = 0; seat < required; seat++) {
             List<List<Integer>> sec = parseDeckSections(soloSeatDeckPaths[seat]);
             if (sec == null) {
-                Toast.makeText(context, soloSeatHasDeck(seat)
+                SafeToast.show(context, soloSeatHasDeck(seat)
                         ? mStringManager.getSystemString(1406, "无效卡组")
-                        : mStringManager.getSystemString(1301, "请先选择卡组"), Toast.LENGTH_SHORT).show();
+                        : mStringManager.getSystemString(1301, "请先选择卡组"), Toast.LENGTH_SHORT);
                 return false;
             }
             parsed.add(sec);
@@ -601,6 +592,9 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
     /** 由外部（MainMenuNavigator.showPlayerWaiting）在建主完成后同步开/关 solo UI */
     public void setSoloMode(boolean solo) {
         this.soloMode = solo;
+        // solo 开关直接决定席位是否遮蔽（见 seatDisplayName 的 solo 例外），而建主入口都是先
+        // setPlayerName 再本方法，早写入的席位文本是按非 solo 算的，需按新模式重渲染一次
+        refreshSeatNames();
         // 子标签与对方选卡按钮在 initPlayerWaitingViews 中已统一置为 GONE，此处不再恢复；
         // solo 时席位自行接收选卡交互，非 solo 时则当任何玩家自己发送 STC_DECK_UPDATE。
         if (solo) {
@@ -659,9 +653,18 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         } else {
             if (deckSelectorDialog.isShowing()) deckSelectorDialog.dismiss();
             deckPickTarget = seat;
-            View anchor = (seat == 1) ? etPwPlayer2Name : (seat == 2) ? etPwPlayer3Name : etPwPlayer4Name;
-            deckSelectorDialog.show(anchor);
+            showDeckSelectorOverlay(deckSelectorDialog);
         }
+    }
+
+    /**
+     * 卡组选择子窗以本弹窗窗口内的同窗 overlay 显示（与 P2 选卡组窗同一套口径）：恒在等待面板
+     * 与聊天行之上，显示期间面板外点击被全屏容器拦住，仍可拖动，每次打开回默认居中；父窗未在显/
+     * 包装层不可用时内部退回独立 PopupWindow 路径。模态期间先收键盘，避免按键继续写进背后的聊天框。
+     */
+    private void showDeckSelectorOverlay(DeckSelectorDialog dialog) {
+        hidePwLobbyKeyboard();
+        dialog.showAsOverlay(DraggablePopupHelper.popupOverlayHost(popupWindow));
     }
     protected void setupKickButtons() {
         if (btnPwKickPlayer1 != null) btnPwKickPlayer1.setOnClickListener(v -> sendKickPacket(0));
@@ -719,10 +722,289 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
             btnPwStartGame.setTextColor(Color.GRAY);
         }
     }
+
+    // === 大厅聊天行（等待界面显示期间接管聊天；装在本弹窗自己的窗口里，与面板同窗同帧抬高） ===
+
+    /** 输入框当前是否为检索态（停用聊天）：发送走关键词卡片列表、保留查询词，与决斗行同源 */
+    private boolean pwChatSearchMode;
+    /** 本弹窗当前绑定的大厅聊天行实例：重复绑定同一行时只重刷图标/形态，不清草稿 */
+    private View pwChatRowView;
+
+    /**
+     * 把大厅聊天行装进等待弹窗自己的窗口（用户规格：聊天行与等待弹窗是同一个布局/同一个
+     * 窗口，键盘抬起时一起抬高，弹窗不会遮住聊天行）：
+     * <ul>
+     *   <li>行作为包装层（DragFrameLayout，铺满弹窗窗口）的底部子视图、gravity=BOTTOM
+     *       钉在窗口底缘——无键盘时即屏幕最底缘，与决斗底部行同位；</li>
+     *   <li>面板（包装层 child 0）底部外边距让出整条行高：键盘抬起窗口变矮时面板居中
+     *       区域排除行带，底边不会压到行上；</li>
+     *   <li>行登记为包装层「钉底子视图」：拖拽平移只作用于面板，行始终贴住窗口底缘；</li>
+     *   <li>窗口获焦 + ADJUST_RESIZE：输入框在本窗口，键盘抬起时 WMS 把整个弹窗窗口
+     *       压到键盘之上，行随底边上移、面板在剩余区域居中——同窗同帧抬高，绝无互相遮挡。</li>
+     * </ul>
+     */
+    private void attachPwChatRow(PopupWindow popup, View panel) {
+        View root = popup == null ? null : popup.getContentView();
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup wrapper = (ViewGroup) root;
+        View row = wrapper.findViewById(R.id.layout_pw_chat_row);
+        if (row == null) {
+            row = LayoutInflater.from(context).inflate(R.layout.layout_lobby_chat_row, wrapper, false);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            wrapper.addView(row, lp);
+        }
+        // 面板让出底部行高：居中区域排除聊天行，窗口再矮面板底边也不会压到行上
+        if (panel != null && panel.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) panel.getLayoutParams();
+            int rowH = context.getResources().getDimensionPixelSize(R.dimen.lobby_chat_row_height);
+            if (plp.bottomMargin != rowH) {
+                plp.bottomMargin = rowH;
+                panel.setLayoutParams(plp);
+            }
+        }
+        // 行钉在窗口底缘：拖拽只移动面板，行不动
+        DraggablePopupHelper.setPinnedChild(popup, row);
+        // 包装层初始化时按「面板无输入框」把窗口置为非获焦：行已入窗，改回获焦，
+        // 输入法才会以本窗口为目标并按 ADJUST_RESIZE 压缩它
+        popup.setFocusable(true);
+        // 点面板空白处收键盘（按钮/输入框自己消费触摸，不受影响）
+        if (panel != null) {
+            panel.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) hidePwLobbyKeyboard();
+                return false;
+            });
+        }
+        setupPwChatRow();
+    }
+
+    /**
+     * 绑定大厅聊天行（layout_lobby_chat_row，已装在本弹窗窗口的包装层底缘）：
+     * 设置 / 音乐开关 / 表情 / 聊天开关 四键与决斗底部行同源，输入框发送走大厅聊天。
+     * <p>输入框在本弹窗窗口内（窗口获焦）：点按即由系统正常聚焦并唤起输入法，
+     * 下面显式唤起只作偶发不弹时的兜底；键盘抬起由 ADJUST_RESIZE 整窗让位。
+     */
+    void setupPwChatRow() {
+        if (!(context instanceof YGOProActivity)) return;
+        final YGOProActivity act = (YGOProActivity) context;
+        View root = popupWindow == null ? null : popupWindow.getContentView();
+        View row = root == null ? null : root.findViewById(R.id.layout_pw_chat_row);
+        if (row == null) return;
+        // 重复绑定同一行（如显示后补同步）：只重刷图标/形态，不清草稿
+        boolean sameRow = row == pwChatRowView;
+        pwChatRowView = row;
+        // 竖屏时整行按屏幕底部实际显示范围左右内缩（外边距：行布局区一起让开圆角屏切口）；
+        // 横屏由适配工具清空外边距（侧栏布局不属本适配范围）
+        ScreenEdgeUtil.applyBottomRowMarginInset(row);
+        btnPwLobbySettings = row.findViewById(R.id.btn_pw_lobby_settings);
+        btnPwLobbySound = row.findViewById(R.id.btn_pw_lobby_sound);
+        btnPwLobbyEmote = row.findViewById(R.id.btn_pw_lobby_emote);
+        btnPwLobbyChat = row.findViewById(R.id.btn_pw_lobby_chat);
+        etPwLobbyChatInput = row.findViewById(R.id.et_pw_lobby_chat_input);
+        if (btnPwLobbySettings != null) {
+            btnPwLobbySettings.setOnClickListener(v -> act.showSettingsDialog());
+        }
+        if (btnPwLobbySound != null) {
+            btnPwLobbySound.setOnClickListener(v -> {
+                act.toggleSoundMute();
+                updatePwLobbySoundIcon();
+            });
+        }
+        if (btnPwLobbyEmote != null) {
+            btnPwLobbyEmote.setOnClickListener(v -> act.toggleEmotionDialog(btnPwLobbyEmote));
+        }
+        if (btnPwLobbyChat != null) {
+            btnPwLobbyChat.setOnClickListener(v -> {
+                act.toggleChatInput();
+                updatePwLobbyChatIcon();
+                updatePwChatInputMode();
+            });
+        }
+        updatePwLobbySoundIcon();
+        updatePwLobbyChatIcon();
+        if (etPwLobbyChatInput == null) return;
+        if (!sameRow) etPwLobbyChatInput.setText("");
+        // 初始形态按当前聊天开关直接贴上（不触发检索→聊天的清词逻辑）
+        pwChatSearchMode = AppsSettings.get().getIntSettings("chkDisableChatting", 0) == 1;
+        applyPwChatInputMode();
+        etPwLobbyChatInput.setOnClickListener(v -> showPwLobbyKeyboard());
+        etPwLobbyChatInput.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) showPwLobbyKeyboard();
+            return false;
+        });
+        etPwLobbyChatInput.setOnEditorActionListener((v, actionId, event) -> {
+            boolean isSend = actionId == EditorInfo.IME_ACTION_SEND
+                    || actionId == EditorInfo.IME_ACTION_SEARCH
+                    || actionId == EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN);
+            if (isSend) {
+                sendPwChatMessage();
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /** 显式唤起输入法：本窗口已获焦时系统一般自行弹出，此处只作兜底（点按/按下都调） */
+    private void showPwLobbyKeyboard() {
+        if (etPwLobbyChatInput == null) return;
+        etPwLobbyChatInput.post(() -> {
+            if (etPwLobbyChatInput == null) return;
+            etPwLobbyChatInput.requestFocus();
+            InputMethodManager imm = (InputMethodManager)
+                    context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return;
+            try {
+                if (!imm.showSoftInput(etPwLobbyChatInput, InputMethodManager.SHOW_IMPLICIT)) {
+                    imm.showSoftInput(etPwLobbyChatInput, InputMethodManager.SHOW_FORCED);
+                }
+            } catch (Exception e) {
+                android.util.Log.e("PlayerWaitingDialog", "show lobby chat IME error: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    /** 收起大厅输入法并清焦点（退出大厅/释放等待界面时调用） */
+    private void hidePwLobbyKeyboard() {
+        if (etPwLobbyChatInput == null) return;
+        etPwLobbyChatInput.clearFocus();
+        InputMethodManager imm = (InputMethodManager)
+                context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && etPwLobbyChatInput.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(etPwLobbyChatInput.getWindowToken(), 0);
+        }
+    }
+
+    /**
+     * 按当前聊天开关重贴输入框形态（用户规格：关掉聊天后输入框立刻转为检索态）：
+     * 检索态 = 背景下横线 + 文字阴影 + 搜索动作键，聊天态 = 四周描边 + 发送键；与决斗行
+     * ChatInputUI#applySearchStyle 同款。检索→聊天的真实翻转时清掉遗留查询词。
+     */
+    private void updatePwChatInputMode() {
+        if (etPwLobbyChatInput == null) return;
+        boolean search = AppsSettings.get().getIntSettings("chkDisableChatting", 0) == 1;
+        if (pwChatSearchMode && !search) {
+            etPwLobbyChatInput.setText("");
+        }
+        pwChatSearchMode = search;
+        applyPwChatInputMode();
+    }
+
+    /** 贴输入框形态样式（不动字号/高度：尺寸由 XML 与决斗行同一基准决定） */
+    private void applyPwChatInputMode() {
+        if (etPwLobbyChatInput == null) return;
+        boolean search = pwChatSearchMode;
+        // 换背景会带出档案自带内边距，先记后还，两态切换不跳尺寸
+        int pl = etPwLobbyChatInput.getPaddingLeft();
+        int pt = etPwLobbyChatInput.getPaddingTop();
+        int pr = etPwLobbyChatInput.getPaddingRight();
+        int pb = etPwLobbyChatInput.getPaddingBottom();
+        etPwLobbyChatInput.setBackgroundResource(search
+                ? R.drawable.ygopro_search_underline : R.drawable.ygopro_base_background);
+        etPwLobbyChatInput.setPadding(pl, pt, pr, pb);
+        etPwLobbyChatInput.setShadowLayer(search ? 2f : 0f, 1f, 1f, Color.BLACK);
+        etPwLobbyChatInput.setImeOptions(search
+                ? EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                : EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        // imeOptions 变更对已连接的输入法不自动生效，持焦时补一次 restartInput 重报键名
+        if (etPwLobbyChatInput.hasFocus()) {
+            InputMethodManager imm = (InputMethodManager)
+                    context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.restartInput(etPwLobbyChatInput);
+        }
+    }
+
+    /** 发送：聊天态经 CTOS_CHAT（清空并收键盘）；检索态弹关键词卡片列表，保留查询词 */
+    private void sendPwChatMessage() {
+        if (etPwLobbyChatInput == null) return;
+        String message = etPwLobbyChatInput.getText().toString().trim();
+        if (message.isEmpty()) return;
+        final YGOProActivity act = context instanceof YGOProActivity ? (YGOProActivity) context : null;
+        if (pwChatSearchMode) {
+            if (act != null && act.getCardDetailPanel() != null) {
+                act.getCardDetailPanel().showKeywordSearchResult(message);
+            }
+            return;
+        }
+        etPwLobbyChatInput.setText("");
+        if (act != null) {
+            GameEngine engine = act.getEngine();
+            if (engine != null && engine.getClient() != null) {
+                engine.sendChat(message);
+            }
+        }
+        hidePwLobbyKeyboard();
+    }
+
+    /** 音乐图标：与决斗行同源（开=tPlay、静音=tMute；皮肤纹理缺失回落矢量图） */
+    private void updatePwLobbySoundIcon() {
+        if (btnPwLobbySound == null) return;
+        boolean soundOn = AppsSettings.get().getIntSettings("chkEnableSound", 1) == 1
+                || AppsSettings.get().getIntSettings("chkEnableMusic", 1) == 1;
+        Bitmap bmp = soundOn ? TextureLoader.get().getPlayTexture() : TextureLoader.get().getMuteTexture();
+        if (bmp != null) {
+            btnPwLobbySound.setImageBitmap(bmp);
+        } else {
+            btnPwLobbySound.setImageResource(soundOn ? R.drawable.ic_volume_on : R.drawable.ic_volume_off);
+        }
+    }
+
+    /** 聊天开关图标：启用聊天=tTalk、停用聊天=搜索图标（对齐决斗行 updateChatIcon 两态） */
+    private void updatePwLobbyChatIcon() {
+        if (btnPwLobbyChat == null) return;
+        boolean disabled = AppsSettings.get().getIntSettings("chkDisableChatting", 0) == 1;
+        Bitmap bmp = disabled ? null : TextureLoader.get().getTalkTexture();
+        if (bmp != null) {
+            btnPwLobbyChat.setImageBitmap(bmp);
+        } else {
+            btnPwLobbyChat.setImageResource(disabled ? R.drawable.ic_search : R.drawable.rename);
+        }
+    }
+
+    /**
+     * 屏幕旋转重建后按新方向/新圆角重新应用聊天行左右让位（供 Activity 旋转回显调用）：
+     * 行在弹窗窗口内、不随 Activity 视图树重建，需主动重算一次外边距。
+     */
+    void refreshPwChatRowInsets() {
+        setupPwChatRow();
+    }
+
+    /** 设置变更（声音/聊天开关）后重刷图标与输入框形态（供 GameSettingsApplier 经顶类调用） */
+    void refreshPwLobbyIcons() {
+        updatePwLobbySoundIcon();
+        updatePwLobbyChatIcon();
+        updatePwChatInputMode();
+    }
+
+    /** 退出等待界面时摘掉大厅聊天行上的监听（行随弹窗窗口一同释放，先摘监听避免残留持有） */
+    private void releasePwChatRow() {
+        hidePwLobbyKeyboard();
+        if (btnPwLobbySettings != null) btnPwLobbySettings.setOnClickListener(null);
+        if (btnPwLobbySound != null) btnPwLobbySound.setOnClickListener(null);
+        if (btnPwLobbyEmote != null) btnPwLobbyEmote.setOnClickListener(null);
+        if (btnPwLobbyChat != null) btnPwLobbyChat.setOnClickListener(null);
+        if (etPwLobbyChatInput != null) {
+            etPwLobbyChatInput.setText("");
+            etPwLobbyChatInput.setOnClickListener(null);
+            etPwLobbyChatInput.setOnTouchListener(null);
+            etPwLobbyChatInput.setOnEditorActionListener(null);
+        }
+        btnPwLobbySettings = null;
+        btnPwLobbySound = null;
+        btnPwLobbyEmote = null;
+        btnPwLobbyChat = null;
+        etPwLobbyChatInput = null;
+        pwChatRowView = null;
+    }
+
     /** 内部跳转（决斗开始/返回主界面）：抑制外部 dismiss 回调后关闭；
      * 弹窗退场动画会延迟触发 onDismiss，抑制标志由回调内消费复位 */
     public void hideForNavigation() {
         stopScriptLoadMonitor();
+        hidePwLobbyKeyboard();
         dismissDeckErrorDialog();
         if (aiDeckSelectDialog != null) aiDeckSelectDialog.dismiss();
         if (popupWindow == null) return;
@@ -732,13 +1014,13 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
         }
     }
 
-    // 输入法抬升/还原已抽取到 cn.garymb.ygomobile.utils.ImePopupAdjuster，供决斗中的是/否询问、
-    // 宣言类、录像保存等 dialog 登记使用；本弹窗按用户新规格不再登记（抬升路径在真机上
-    // 反复闪动且仍遮挡聊天输入框），改为 ADJUST_NOTHING + 自由拖动，详见 show() 内注释。
+    // 聊天行与面板同窗：键盘抬升/还原完全由窗口 ADJUST_RESIZE 完成，不向 ImePopupAdjuster
+    // 登记，也就无需在关闭前撤销抬升。
     // 拖拽位仅在本次等待会话内回放，退出界面由 releaseOnExit 清除，下次进入回默认居中。
 
     public void dismiss() {
         stopScriptLoadMonitor();
+        hidePwLobbyKeyboard();
         hideAllSeatEmotes();
         dismissDeckErrorDialog();
         if (aiDeckSelectDialog != null) aiDeckSelectDialog.dismiss();
@@ -769,6 +1051,7 @@ abstract class PlayerWaitingDialogMid extends PlayerWaitingDialogBase {
      */
     public void releaseOnExit() {
         stopScriptLoadMonitor();
+        releasePwChatRow();
         hideAllSeatEmotes();
         dismissDeckErrorDialog();
         if (aiDeckSelectDialog != null) {

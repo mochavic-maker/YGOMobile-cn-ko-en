@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 
 import cn.garymb.ygomobile.audio.SoundManager;
 import cn.garymb.ygomobile.game.engine.GameEngine;
+import cn.garymb.ygomobile.game.gamefield.GameField;
 
 /**
  * STOC 通讯回调处理（自 DuelClient.StocHandler 平移为顶层类，逻辑零改；
@@ -30,6 +31,10 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         // 同理丢弃上一会话的服务端能力位（换成不支持撤回的服务器时不得残留按钮）
         engine.serverCapsUndo = false;
         engine.serverCapsAskResend = false;
+        engine.serverCapsResume = false;
+        engine.serverCapsFieldSnapshot = false;
+        // 新会话作废上一场的重连尝试与两侧头像指示（不拖到下一局的 prepareForDisplay）
+        engine.resetLinkStates();
         engine.undoAvailable = false;
         // 新连接同样复位撤回闩锁（onConnected 早于 onDuelStart）：上一局残留的
         // 「已撤回、等待新操作」状态不得带入新会话，否则本局按钮会被永久压住
@@ -41,6 +46,17 @@ public class DuelStocHandler implements DuelClient.ClientListener {
     @Override
     public void onDisconnected() {
         Log.i(TAG, "Disconnected from server");
+        // 入房阶段（已 CONNECTED、未收到 JOIN_GAME）就断开：按 C++ ClientEvent 同一分支弹 1402
+        // 并停在原弹窗，不进等待界面也不走下面的对局重连（本端还没席位可言）
+        if (engine.onJoinLinkLost()) {
+            return;
+        }
+        // 对局中本端与主机的链路意外中断（非用户主动退出）：先进入重连，不把界面退回大厅、
+        // 也不清场（用户规格：我方头像显示转圈 + 半透黑底并尝试重新请求）；重连期间不得
+        // 走下面的状态位复位，否则 tpSwapped/观战视角会被误清带入接回后的局面
+        if (!engine.client.wasUserClosed() && engine.beginLinkResume("socket closed")) {
+            return;
+        }
         // 断线兜底复位：本局 tpSwapped 仅当服务端实际执行了 TPResult 才会置真，连接已
         // 断开时下一场无论复用 GameEngine 与否都不应该带入上一场的 game-index 语义；
         // 非异常断线场景已由 onDuelStart / onChangeSide / onWaitingSide 三处复位，本行
@@ -56,6 +72,25 @@ public class DuelStocHandler implements DuelClient.ClientListener {
     @Override
     public void onError(String message) {
         Log.e(TAG, "Network error: " + message);
+    }
+
+    @Override
+    public void onResumeAck(int seat, int turn, int currentPlayer, int phase) {
+        // 重连成功：本端已接回原席位，服务端紧接着一批 reload/refresh 全量重同步
+        engine.onResumeAck(seat, turn, currentPlayer, phase);
+    }
+
+    @Override
+    public void onPeerLinkState(int seat, int state) {
+        // 某席位掉线重连中 / 已重连 / 宽限耗尽离开：由 ConnectionManager 按本方队/对方队分侧上报
+        engine.onPeerLinkState(seat, state);
+    }
+
+    @Override
+    public void onWaitingPlayer(int seat) {
+        // STOC_WAITING_PLAYER（本工程扩展）：记下「此刻在等哪个席位」，由等待提示拼成
+        // 「等待<昵称>行动中...」；连上第三方 gframe 主机时收不到本包，seat 保持 -1，提示退回原文
+        engine.onWaitingPlayer(seat);
     }
 
     @Override
@@ -114,7 +149,8 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         // STOC_DECK_COUNT 在 STOC_DUEL_START 之后、MSG_START 之前下发双方卡组/额外/副卡组数量，
         // 供猜拳阶段在场地展示「卡组堆叠 / 额外卡组堆叠 / 除外区堆叠(显示副卡组数量)」。
         // 对齐 duelclient.cpp STOC_DECK_COUNT L584-598：C++ 用字面量 Initial(0)/Initial(1)（本地视角），
-        // 故此处不经 localPlayer 映射；field 已由 onDuelStart 清空，这里只填充不重复 clear。
+        // 故此处不经 localPlayer 映射；initial 自身就是把三个堆区按声明张数重建（不累加），
+        // 并把张数记入 GameField 自愈留存。
         engine.field.initial(0, deck0, extra0, side0);
         engine.field.initial(1, deck1, extra1, side1);
         engine.mainHandler.post(() -> {
@@ -124,6 +160,11 @@ public class DuelStocHandler implements DuelClient.ClientListener {
 
     @Override
     public void onDuelStart() {
+        // 先落 inDuel 再硬清场：prepareNewDuel 把 field.clear() 作为队列首条动作同步排空，
+        // 排空尾又回调 onFieldChanged，而堆叠自愈只在真正对局中回填（见
+        // GameEngine.restoreStartPilesIfPending）——不先置假就会把上一局的卡组/额外堆叠
+        // 原地复活一次，新一局的 MSG_START 尚未落地时看上去就是残留旧局面
+        engine.inDuel = false;
         // 新一局开场硬复位（对齐 C++ STOC_DUEL_START 的 dField.Clear()）：同步丢弃上一局遗留的
         // 待派发消息与动画/持闸状态，并把清场作为新一局的第一条串行动作——旧实现把清场排到队列
         // 尾，若上一局在对方动画播完前投降，会先把旧动画（含投降演出）全部播完才开始新一局。
@@ -148,7 +189,6 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         engine.soloSideSession = 0;
         engine.bindViewNames();
         engine.duelStarted = true;
-        engine.inDuel = false;
         engine.siding = false;
         // 新一局开球前重置先攻交换标志，避免上一局的交换状态泄漏到本局“等待先攻结果”窗口
         // 使同阵营聊天错分到右侧。
@@ -163,6 +203,8 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         // 经 updateBGM 按 DUEL 场景起播
         // 对局开场清理残留提示（对齐 game.cpp CloseGameWindow L2426 stHintMsg->setVisible(false)）
         engine.hintManager.stopWaitHint();
+        // 新一局作废上一局的「在等谁」席位（服务端会在本局首次挂询问时重新下发）
+        engine.hintManager.setWaitingSeat(-1);
         engine.hintManager.postDuelHintHide();
     }
 
@@ -185,6 +227,7 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         engine.setEngineState(GameEngine.GameState.DUEL_END);
         engine.soundManager.stopBGM();
         engine.hintManager.stopWaitHint();
+        engine.hintManager.setWaitingSeat(-1);
         engine.hintManager.postDuelHintHide();
     }
 
@@ -324,7 +367,17 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         String errorMsg;
         switch (msg) {
             case YGOProtocol.ERRMSG_JOINERROR:
-                errorMsg = "无法加入房间";
+                // 对齐 duelclient.cpp ERRMSG_JOINERROR 的码值→串号：0=人满(1403)、1=密码错误(1404)、
+                // 2=其余拒绝(1405)；服务端发完本包即关连，界面据 DISCONNECTED 停在局域网界面
+                errorMsg = code == 0 ? "无法加入主机。" : (code == 1 ? "密码错误。" : "主机拒绝了连接。");
+                int joinErrSys = code == 0 ? 1403 : (code == 1 ? 1404 : 1405);
+                // 重连期间的拒绝＝服务端已不再保留本席位（宽限期耗尽/房间已散）：交给重连流程
+                // 暂停自动重试并弹唯一一条知会（用户新规格：点「确定」之后才再试一次，
+                // 不拦就会「拒绝→重试→拒绝」按秒刷屏）
+                if (engine.onJoinRefused(joinErrSys, errorMsg)) {
+                    return;
+                }
+                errorMsg = engine.sysNotice(joinErrSys, errorMsg);
                 break;
             case YGOProtocol.ERRMSG_DECKERROR: {
                 int errorType = (code >> 28) & 0xF;
@@ -335,10 +388,16 @@ public class DuelStocHandler implements DuelClient.ClientListener {
                 return;
             }
             case YGOProtocol.ERRMSG_SIDEERROR:
-                errorMsg = "副卡组错误";
+                // 对齐 duelclient.cpp ERRMSG_SIDEERROR → sys 1408（更换副卡组失败。）
+                errorMsg = engine.sysNotice(1408, "更换副卡组失败。");
                 break;
             case YGOProtocol.ERRMSG_VERERROR:
-                errorMsg = "版本不匹配";
+                // 对齐 duelclient.cpp ERRMSG_VERERROR L502：sys 1411「版本不匹配(%X.0%X.%X)。」
+                // 按 code>>12 / (code>>4)&0xff / code&0xf 三段十六进制填充
+                errorMsg = engine.sysNotice(1411, "版本不匹配(%X.0%X.%X)。")
+                        .replaceFirst("%X", versionHex(code >> 12))
+                        .replaceFirst("%X", versionHex((code >> 4) & 0xFF))
+                        .replaceFirst("%X", versionHex(code & 0x0F));
                 break;
             default:
                 errorMsg = "未知错误: " + msg;
@@ -351,13 +410,67 @@ public class DuelStocHandler implements DuelClient.ClientListener {
         });
     }
 
+    /** sys 1411 的 %X 占位值：C++ {@code %X} 为大写十六进制。 */
+    private static String versionHex(int v) {
+        return Integer.toHexString(v & 0xFFFF).toUpperCase();
+    }
+
     @Override
     public void onTypeChange(int type) {
         Log.i(TAG, "Type changed to: " + type);
+        // 决斗中途才连入的观战：开局帧早已发完，本端手上只有往后的消息流，场上会是空堆——
+        // 主动向服务端索取一份当前局面快照（张数 + reload + 各区遮蔽刷新 + FIELD_FINISH）。
+        // 服务端已声明会在 joinGame 落观战席时自行推一次（HOST_CAP_FIELD_SNAPSHOT）时不再重复
+        // 索取，免得两批 reload 把场面重建两次；不实现该包号的第三方服务器直接丢弃本包。
+        // 席位阈值按房间模式：TAG 席位 0..3、其余 0..1。
+        if (engine.client.selfType > (engine.gameMode == 2 ? 3 : 1)
+                && !engine.serverCapsFieldSnapshot) {
+            engine.requestField();
+        }
         engine.mainHandler.post(() -> {
             if (engine.listener != null) engine.listener.onTypeChange(type);
         });
         engine.setEngineState(GameEngine.GameState.LOBBY);
+    }
+
+    /**
+     * STOC_FIELD_FINISH：服务端给本连接的定向局面快照批次已发完（观战中途接入）。
+     * 本包在主线程即时到达，而它前面那批 {@code MSG_RELOAD_FIELD}/各区刷新还排在通讯串行
+     * 队列里，直接回填会被随后落地的 reload 把回合数归零——故同样排到队列尾部，
+     * 与快照同序生效（同 {@link #clearFieldAfterPendingMsgs()} 的理由）。
+     */
+    @Override
+    public void onFieldFinish(int turn, int currentPlayer, int phase, int viewSwap) {
+        engine.postOnMsgQueue(() -> applySpectatorSnapshot(turn, currentPlayer, phase, viewSwap));
+    }
+
+    /** {@link #onFieldFinish} 的队列内落地：补对局语境，并回填 reload 帧不携的回合数/回合方/阶段。 */
+    private void applySpectatorSnapshot(int turn, int currentPlayer, int phase, int viewSwap) {
+        // 只处理观战席位收到的补发（内置服务端也只对观战下发本批）：TAG 席位 0..3、其余 0..1
+        if (engine.client.selfType <= (engine.gameMode == 2 ? 3 : 1)) {
+            return;
+        }
+        GameField field = engine.field;
+        if (turn >= 0) {
+            field.turnCount = turn;
+        }
+        if (currentPlayer >= 0 && currentPlayer < 2) {
+            // 载荷是协议侧索引：统一转本地视角后再写，与 reload 落地的两侧归属同口径
+            field.currentPlayer = engine.localPlayer(currentPlayer);
+        }
+        if (phase >= 0) {
+            field.currentPhase = phase;
+        }
+        // 首次进入时才按快照的换边位整场翻一次：中途接入的观战没收到开局帧（0x10/0x11），
+        // 整批快照只能先按默认边建好，换过边的局靠这一步把两侧定到真值边上
+        if (engine.enterSpectatorDuelFromSnapshot() && viewSwap >= 0) {
+            engine.applySnapshotViewSwap(viewSwap != 0);
+        }
+        if (engine.listener != null) {
+            engine.listener.onFieldChanged();
+            engine.listener.onTurnStarted(field.currentPlayer);
+            engine.listener.onPhaseChanged(field.currentPhase);
+        }
     }
 
     @Override
@@ -398,11 +511,19 @@ public class DuelStocHandler implements DuelClient.ClientListener {
                            int noCheckDeck, int noShuffleDeck,
                            int startLp, int startHand, int drawCount, int timeLimit,
                            int extCaps) {
+        // 真正入房成功（对齐 C++ 置 CONNECT_STATE_JOINED）：撤回连接阶段的回执看门狗，此后
+        // 宿主据本包才弹出玩家等待界面（连接建好但未入房不得进等待界面）
+        engine.notifyJoinAck();
         // 服务端能力位（HostInfo pad 扩展）：支持撤回时在连入方也点亮撤回按钮，
         // 让“谁操作谁撤回”在两台设备对局时同样成立（房主端另经 isHost 保证）
         engine.serverCapsUndo = (extCaps & YGOProtocol.HOST_CAP_UNDO) != 0;
         // bit1：服务端会在询问可能被丢掉时重发（CTOS_ASK_RESEND），看门狗仅在它为真时布防
         engine.serverCapsAskResend = (extCaps & YGOProtocol.HOST_CAP_ASK_RESEND) != 0;
+        // bit2：服务端允许对局中掉线的席位带原席位号接回（CTOS_RESUME_GAME），
+        // 第三方 gframe 主机不置位，本端对其重连只会重试到超时后按断线收尾
+        engine.serverCapsResume = (extCaps & YGOProtocol.HOST_CAP_RESUME) != 0;
+        // bit3：服务端会在观战中途入座时主动补发快照，本端无需再索取（onTypeChange 里的闸门）
+        engine.serverCapsFieldSnapshot = (extCaps & YGOProtocol.HOST_CAP_FIELD_SNAPSHOT) != 0;
         // Solo mode is encoded in mode bit 4 (0x10). Strip it before storing gameMode so
         // existing comparisons (gameMode==2 for tag / ==MODE_MATCH etc.) keep working.
         engine.soloMode = (mode & 0x10) != 0;

@@ -20,6 +20,7 @@ import android.widget.Toast;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -57,7 +58,7 @@ public class FieldChatBoard extends FieldChatBoardBase {
         // 按原文入表）。回放模式的逐帧重现不再记录：录像聊天在打开时已经 preloadReplayChat
         // 一次性全量预载，避免重复入表
         if (ctl.engine == null || !ctl.engine.replayMode)
-            DuelLogDialog.addChat(formatChatLogLine(playerType, message));
+            DuelLogDialog.addChat(playerType, message, formatChatLogLine(playerType, message));
         AppsSettings settings = AppsSettings.get();
         if (message == null) message = "";
         // 严格对齐 gframe duelclient.cpp STOC_CHAT 对 chat_player_type 的门控分组：
@@ -124,20 +125,45 @@ public class FieldChatBoard extends FieldChatBoardBase {
                 message = textSb.toString().trim();
                 if (message.isEmpty()) return;
             }
-            // 我方（含我方 tag 同伴）→ tv_chat_message_1；对方（含对方 tag）→ tv_chat_message_2。
-            // 先按 gframe ChatLocalPlayer 把发送方决斗序号转为命名槽位 chatType，
-            // 再据 chatType 分边与取名——修复后攻时对方消息被拼上我方昵称的错位。
-            // 分边：一律以 isChatOurTeam(playerType) 为准，直接根据服务端 chat_player_type
-            // 判定同阵营，保证“我方及队友固定左侧、对手固定右侧”不随 inDuel/tpSwapped 时间
-            // 窗口偏一；昵称前缀仍取 chatLocalType+chatNameByLocalType，保证同阵营中“队首与
-            // tag 同伴”在 hostname/hostname_tag 两个槽位上不错位。
+            // 我方（含我方 tag 同伴）→ 左血条下；对方（含对方 tag）→ 右血条下。
+            // 先按 gframe ChatLocalPlayer 把发送方决斗序号转为命名槽位 chatType（0=左队首、
+            // 1=右队首、2=左队友、3=右队友），然后侧位与昵称都从这一个真值取：侧位 =
+            // chatType 的 bit0（对齐 game.cpp AddChatMsg 的 player==0||2 归左侧），前缀 =
+            // chatNameByLocalType(chatType) 按同一侧读 playerInfos。旧写法侧位另走一套
+            // duelIsFirst+inDuel/selfType 判定，两条链在观战席位上不同步，就是“切视角后名字已
+            // 换边而聊天仍在原侧”的根因（现统一由 chatLocalType 随视角翻转）。
             int chatType = chatLocalType(playerType);
             boolean selfSide = isChatOurTeam(playerType);
-            appendSideChat(selfSide, chatNameByLocalType(chatType) + ": " + message);
+            appendSideChat(selfSide, chatType, playerType, message);
         } else {
             // 系统/脚本错误/观战消息：门控与归一已在方法开头按 gframe 分组完成，此处只渲染
             showChatDanmaku(showType, message);
         }
+    }
+
+    /**
+     * 本地引擎脚本日志上屏（errorlog，对齐 gframe game.cpp Game::AddDebugMsg 的 enable_log&1
+     * 分支：直接 {@code AddChatMsg(msg, 9)}，绕过 STOC_CHAT 的门控）：以「[Script Error]」显示，
+     * 不受「停用聊天/屏蔽观战」开关影响——脚本错误属于本地诊断信息，被设置项吞掉会让报错
+     * 彻底消失。大厅态进静态列表、决斗态进弹幕、决斗未开始则随其它非玩家消息缓存待回灌。
+     */
+    public void appendScriptLog(String message) {
+        if (message == null || message.isEmpty()) return;
+        // 消息记录·聊天tab 同步入表（回放态不重复记录，与 appendChat 同口径）
+        if (ctl.engine == null || !ctl.engine.replayMode)
+            DuelLogDialog.addChat(9, message, formatChatLogLine(9, message));
+        if (lobbyChatMode) {
+            appendLobbyChat(9, message);
+            return;
+        }
+        if (!duelUiStarted()) {
+            pendingLobbyMsgs.addLast(new PendingLobbyMsg(9, message));
+            while (pendingLobbyMsgs.size() > MAX_LOBBY_CHAT_LINES) {
+                pendingLobbyMsgs.removeFirst();
+            }
+            return;
+        }
+        showChatDanmaku(9, message);
     }
     /**
      * 我方/对方侧玩家聊天（含同队 tag 队友）：对局玩家聊天不是弹幕——在发送方
@@ -145,11 +171,19 @@ public class FieldChatBoard extends FieldChatBoardBase {
      * 横竖屏同规格），最多 MAX_CHAT_LINES 行、超出移除最上方最旧一条（等效上滚）。
      * 容器由 SpecEffectOverlay 的 PopupWindow 承载（在 GL 曲面之上；tv_chat_message_1/2
      * 是普通 View，会被 setZOrderOnTop(true) 的 GameFieldView 整层遮挡，历史根因），
-     * 颜色对齐 drawing.cpp chatColor[0..3]（玩家消息白色），前缀已由调用方拼好「昵称: 内容」。
+     * 颜色对齐 drawing.cpp chatColor[0..3]（玩家消息白色），昵称前缀由 {@link #sideChatText} 按
+     * 当前隐藏昵称设置拼好。
      * 仅系统/观战消息在 showChatDanmaku 中以弹幕形式横向滚动。
+     *
+     * @param chatType 发送方命名槽位（{@code chatLocalType} 结果，0-3），开关切换时据此重算前缀
+     * @param playerType 发送方原始 chat_player_type（0-3），视角切换时据此按新视角重新分侧
      */
-    protected void appendSideChat(boolean selfSide, String line) {
-        TimedLine entry = new TimedLine(line, System.currentTimeMillis());
+    protected void appendSideChat(boolean selfSide, int chatType, int playerType, String message) {
+        // 发送时固定真名：之后隐藏昵称开关重算、视角切换重排都只读这个串，不再回查任何
+        // 会随时间变化的名字源（开局帧前后的座位绑定、切视角后的槽位归属）
+        String senderName = chatNameByLocalType(chatType);
+        TimedLine entry = new TimedLine(chatType, playerType, senderName, message,
+                chatNickPrefix(senderName) + ": " + message, System.currentTimeMillis());
         LinkedList<TimedLine> lines = selfSide ? myChatLines : opChatLines;
         lines.addLast(entry);
         while (lines.size() > MAX_CHAT_LINES) {
@@ -202,13 +236,33 @@ public class FieldChatBoard extends FieldChatBoardBase {
         }
     }
     /**
-     * 切换视角（观战/录像 ReplaySwap）时左右对调双方聊天内容：仅对调 gametopinfo 昵称会让
-     * player1 的消息错显示到 player2 一侧，故连同两侧聊天行一并对调，再按新视角整列重挂。
-     * 聊天行文本内已内嵌发送者昵称前缀，整行随左右搬迁即与对调后的玩家名天然对齐。
+     * 切换视角（观战/录像 ReplaySwap）时把双方聊天行按新视角重新分侧。
+     * <p>
+     * 旧实现直接对调两侧列表（“翻转一次 = 交换两侧”的对称假设）：只要有一次历史与视角
+     * 不同步（交换调用落空、交换时血条尚未布局被丢弃、手动与自动翻转交错等），旧消息就会
+     * 留在原侧，而后续新消息已按新视角分边——连续切换后两侧都会出现同一玩家的消息，
+     * 双方血条下的聊天信息彻底混乱（用户反馈）。
+     * <p>
+     * 现改为幂等重算：两侧历史取并集按到达顺序重排，逐条按发送者 {@code playerType} 用当前
+     * 视角的 {@link #isChatOurTeam(int)} 重新归位。无论此前交换偏了几次，下一次都用
+     * {@code duelIsFirst} 真值重算，不会累积错位；昵称前缀已随行固定，不受影响。
      */
     public void swapChatSides() {
-        swapListContent(myChatLines, opChatLines);
-        swapListContent(myChatPending, opChatPending);
+        List<TimedLine> all = new ArrayList<>(myChatLines.size() + opChatLines.size());
+        all.addAll(myChatLines);
+        all.addAll(opChatLines);
+        // 稳定排序保留同一毫秒内的到达先后（Collections.sort 为稳定排序）
+        Collections.sort(all, (a, b) -> Long.compare(a.addedAt, b.addedAt));
+        myChatLines.clear();
+        opChatLines.clear();
+        for (TimedLine line : all) {
+            (isChatOurTeam(line.playerType) ? myChatLines : opChatLines).add(line);
+        }
+        while (myChatLines.size() > MAX_CHAT_LINES) myChatLines.removeFirst();
+        while (opChatLines.size() > MAX_CHAT_LINES) opChatLines.removeFirst();
+        // pending 与 lines 同源：随后整列重挂走 lines 全量渲染，清空防重复补挂
+        myChatPending.clear();
+        opChatPending.clear();
         relayoutSideChatRows(true, 0);
         relayoutSideChatRows(false, 0);
     }
@@ -315,8 +369,8 @@ public class FieldChatBoard extends FieldChatBoardBase {
         String text;
         int color;
         if (playerType >= 0 && playerType < 4) {
-            // 玩家消息：昵称: 内容（颜色对齐 chatColor[0..3] 白色）
-            text = chatNickname(playerType) + ": " + message;
+            // 玩家消息：昵称: 内容（颜色对齐 chatColor[0..3] 白色）；开启隐藏昵称时前缀走 [********]
+            text = lobbyPlayerChatText(playerType, message);
             color = YGOUtil.c(R.color.white);
         } else if (playerType == 8) {
             text = "[System]: " + message;
@@ -335,6 +389,9 @@ public class FieldChatBoard extends FieldChatBoardBase {
         }
         TextView tv = new TextView(ctl.activity);
         tv.setText(text);
+        // 登记本行的类型与原文：隐藏昵称开关切换时据此重算前缀（见 refreshLobbyChatNames），
+        // 否则已显示的聊天行会一直挂着切换前的真名/遮蔽名
+        tv.setTag(new PendingLobbyMsg(playerType, message));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);  // 与 tv_chat_message 统一 9sp
         tv.setTextColor(color);
         tv.setBackgroundColor(CHAT_BG_COLOR);               // 对齐 drawing.cpp draw2DRectangle 0xa0000000
@@ -362,6 +419,70 @@ public class FieldChatBoard extends FieldChatBoardBase {
             lobbyChatContainer.removeViewAt(0);
         }
     }
+    /**
+     * 决斗内双方聊天行文本：「昵称: 内容」，开启隐藏昵称时前缀取 [********]
+     * （对齐 gframe AddChatMsg 把玩家 0-3 归一为隐藏名桶 10，行色/分边仍按发送方）。
+     */
+    protected String sideChatText(int chatType, String message) {
+        return chatNickPrefix(chatNameByLocalType(chatType)) + ": " + message;
+    }
+
+    /**
+     * 隐藏玩家昵称开关切换后重算双方聊天行的前缀并整列重挂：两侧在屏行与尚未落容器的
+     * 暂存行是同一批 TimedLine 对象，逐个改写 text 后 relayoutSideChatRows 会按新文本重建视图。
+     * 大厅聊天模式（分侧行不展示）或两侧均无在屏行时无需重建容器，只重算文本即可。
+     */
+    protected void refreshSideChatNames() {
+        for (TimedLine line : myChatLines) retextLine(line);
+        for (TimedLine line : opChatLines) retextLine(line);
+        for (TimedLine line : myChatPending) retextLine(line);
+        for (TimedLine line : opChatPending) retextLine(line);
+        if (lobbyChatMode || (myChatLines.isEmpty() && opChatLines.isEmpty())) return;
+        relayoutSideChatRows(true, 0);
+        relayoutSideChatRows(false, 0);
+    }
+
+    /** 按当前设置重算单行的展示文本：仅前缀由玩家昵称拼成的行（chatType 0-3）参与。
+     *  前缀一律用发送时固定的真名（senderName），不按 chatType 重查：历史行不该被之后的
+     *  视角切换、换备重绑改写（切视角后再开关隐藏昵称即串名） */
+    protected void retextLine(TimedLine line) {
+        if (line == null || line.chatType < 0 || line.chatType > 3) return;
+        line.text = chatNickPrefix(line.senderName) + ": " + line.message;
+    }
+
+    /** 大厅玩家(0-3)聊天行文本：对齐 gframe game.cpp AddChatMsg L2295——勾选隐藏玩家昵称时
+     *  玩家类型归一为 10（隐藏名桶），前缀取 [********]；颜色仍按发送方座位（chatColor[0..3]）。
+     */
+    protected String lobbyPlayerChatText(int playerType, String message) {
+        return chatNickPrefix(chatNickname(playerType)) + ": " + message;
+    }
+
+    /**
+     * 隐藏玩家昵称开关的统一重渲染入口（由 {@code GameSettingsApplier.apply} 经
+     * {@code GameFieldController.refreshChatNicknames} 调用）：三处聊天文本同时按新设置切换，
+     * 不依赖下一条消息到达——大厅聊天列表、决斗内双方聊天行、消息记录·聊天tab。
+     */
+    public void refreshChatNicknameDisplay() {
+        refreshLobbyChatNames();
+        refreshSideChatNames();
+        DuelLogDialog.refreshChatLines(this::formatChatLogLine);
+    }
+
+    /**
+     * 即时重渲染大厅聊天列表的玩家前缀：只重写玩家行（0-3），系统/脚本错误/观战行的
+     * 前缀与本设置无关。
+     */
+    protected void refreshLobbyChatNames() {
+        if (lobbyChatContainer == null) return;
+        for (int i = 0; i < lobbyChatContainer.getChildCount(); i++) {
+            View child = lobbyChatContainer.getChildAt(i);
+            if (!(child instanceof TextView) || !(child.getTag() instanceof PendingLobbyMsg)) continue;
+            PendingLobbyMsg line = (PendingLobbyMsg) child.getTag();
+            if (line.type < 0 || line.type >= 4) continue;
+            ((TextView) child).setText(lobbyPlayerChatText(line.type, line.text));
+        }
+    }
+
     // === 决斗内聊天行/弹幕长按观察（覆盖层事件穿透，触摸由 Activity 派发后命中文字） ===
 
     /**
@@ -404,15 +525,17 @@ public class FieldChatBoard extends FieldChatBoardBase {
         }
     }
     /**
-     * 聊天tab行格式化（与 appendLobbyChat 的前缀/取名口径一致，但不受任何屏蔽设置影响）：
+     * 聊天tab行格式化（与 appendLobbyChat 的前缀/取名口径同源）：
      * 玩家(0-3)→「昵称: 内容」（昵称经 chatLocalType/chatNameByLocalType 按先攻视角取值，
-     * 实况与回放预载同源）；8→[System]；9→[Script Error]；观战 11-19 无前缀（对齐大厅列表，
-     * 观战昵称服务端不下发）；其余（4-7/10/20+ 含归一前的隐藏名路径）→[********]。
+     * 实况与回放预载同源；开启隐藏玩家昵称时前缀同样取 [********]）；8→[System]；
+     * 9→[Script Error]；观战 11-19 无前缀（对齐大厅列表，观战昵称服务端不下发）；
+     * 其余（4-7/10/20+ 含归一前的隐藏名路径）→[********]。
+     * 与显示屏蔽开关（禁用聊天/屏蔽观战）无关，记录始终全量保留。
      */
     protected String formatChatLogLine(int playerType, String message) {
         if (message == null) message = "";
         if (playerType >= 0 && playerType < 4)
-            return chatNameByLocalType(chatLocalType(playerType)) + ": " + message;
+            return chatNickPrefix(chatNameByLocalType(chatLocalType(playerType))) + ": " + message;
         if (playerType == 8) return "[System]: " + message;
         if (playerType == 9) return "[Script Error]: " + message;
         if (playerType >= 11 && playerType <= 19) return message;
@@ -434,7 +557,7 @@ public class FieldChatBoard extends FieldChatBoardBase {
             String text = new String(body, 1, body.length - 1,
                     StandardCharsets.UTF_8);
             if (text.isEmpty()) continue;
-            DuelLogDialog.addChat(formatChatLogLine(playerType, text));
+            DuelLogDialog.addChat(playerType, text, formatChatLogLine(playerType, text));
         }
     }
 
@@ -492,9 +615,9 @@ public class FieldChatBoard extends FieldChatBoardBase {
     /** 将表情图片气泡显示到发送方头像下方，并刷新自动隐藏计时 */
     protected void showEmoteBubble(int playerType, String code) {
         if (ctl.engine == null) return;
-        // 与文字聊天同一套阵营判定：isChatOurTeam 直接以服务端 chat_player_type 映射同阵营位，
-        // 保证“我方与队友表情固定左侧头像、对手及对手队友表情固定右侧头像”，不受先攻交换＼
-        // 发牌动画期间本地 chatType 映射偏一影响。
+        // 与文字聊天同一个判定（isChatOurTeam 已收口到 chatLocalType 的槽位 bit0）：
+        // 保证“我方与队友表情固定左侧头像、对手及对手队友表情固定右侧头像”，并随观战
+        // 「切换视角」一同换边，不会出现在名字已换边而气泡还在原侧的情形。
         boolean selfSide = isChatOurTeam(playerType);
         ImageView bubble = selfSide ? ivPlayerEmoteBubble : ivOpponentEmoteBubble;
         if (bubble == null) return;

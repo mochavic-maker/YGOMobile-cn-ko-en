@@ -48,6 +48,7 @@ import cn.garymb.ygomobile.loader.ImageLoader;
 import cn.garymb.ygomobile.utils.DialogScale;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.ImePopupAdjuster;
+import cn.garymb.ygomobile.utils.SafeToast;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
 import ocgcore.data.Card;
@@ -237,7 +238,8 @@ public class YesOrNoDialog extends YesOrNoDialogBase {
                 .setCancelable(false);
     }
     
-    /** 是否启用左右互换「是/否」按钮位置，启用后左边显示"否"右边显示"是"（用户规格）*/
+    /** 是否启用左右互换「是/否」按钮位置，启用后左边显示"否"右边显示"是"（用户规格）；
+     *  不调本方法时默认实时读 swapButtonPositions 设置项，双按钮询问窗无需逐个调用点传旗 */
     public YesOrNoDialog setSwapButtonPositions(boolean swap) {
         this.swapButtonPositions = swap;
         return this;
@@ -358,10 +360,13 @@ public class YesOrNoDialog extends YesOrNoDialogBase {
                 positiveLp.setMarginEnd(0);
             }
             
-            // 交换正负按钮位置：按 setSwapButtonPositions 设置；
-            // 用户规格——启用后左「否」右「是」；点击事件仍绑定在原按钮对象上，
-            // btnPositive→positiveListener（「是」语义）、btnNegative→negativeListener（「否」语义）不变。
-            if (swapButtonPositions && type == TYPE_YES_NO) {
+            // 交换正负按钮位置：未显式指定的窗也按设置项生效（此前只认 setSwapButtonPositions
+            // 传的旗，连锁询问/卡组与分类删除确认/队友投降请求等多处没传，开关开了也不交换）；
+            // 用户规格——启用后左「否」右「是」；判据取「两个按钮都实际可见」而不是 type：
+            // 只需显示是（确定）的单按钮窗不参与交换，可见那颗永远是 btnPositive，
+            // 不会被换成否（取消）；点击事件仍绑定在原按钮对象上，btnPositive→positiveListener
+            // （「是」语义）、btnNegative→negativeListener（「否」语义）不变。
+            if (isSwapButtonPositions() && btnNegative.getVisibility() == View.VISIBLE) {
                 LinearLayout.LayoutParams lpPositive = (LinearLayout.LayoutParams) btnPositive.getLayoutParams();
                 LinearLayout.LayoutParams lpNegative = (LinearLayout.LayoutParams) btnNegative.getLayoutParams();
                 // 等宽：两个按钮各占一半（此前 XML 已设 weight=1，此处再兜底防止外部改动）
@@ -782,13 +787,29 @@ public class YesOrNoDialog extends YesOrNoDialogBase {
      * 落点是决斗场区域，菜单态下那块区域未布局、弹窗会看不见，但 INFO 音效仍按 C++ 响。
      */
     public static void showMessageDialog(YGOProActivity activity, String text) {
-        if (activity == null || text == null || text.isEmpty()) return;
+        showMessageDialog(activity, text, null);
+    }
+
+    /**
+     * 同上，并在本窗收口时回调 {@code onDismissed}（用户新规格：「主机拒绝了连接」这类知会要拿它
+     * 当下一步动作的闸门——重试只在窗被关掉之后才发生，而不是拒绝当拍就重试）。
+     * <p>挂在 {@code setOnDismissListener} 而不是「确定」按钮上：本窗不可返回键取消，正常路径
+     * 只有点确定这一条；但 {@link #dismissNoticeDialog()}（新知会顶替、退出对战收口）也会走 dismiss，
+     * 若只挂按钮回调，知会被顶掉时等回调的那一方（重连）会永远停在暂停态。
+     */
+    public static void showMessageDialog(YGOProActivity activity, String text, Runnable onDismissed) {
+        if (activity == null || text == null || text.isEmpty()) {
+            if (onDismissed != null) onDismissed.run();
+            return;
+        }
         dismissNoticeDialog();
         View region = gameDialogRegion(activity);
         if (region == null || !region.isShown()) {
-            Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+            SafeToast.show(activity, text, Toast.LENGTH_LONG);
             SoundManager sm = activity.getSoundManager();
             if (sm != null) sm.playSoundEffect(SoundManager.SFX.INFO);
+            // 菜单态只能退化成 Toast（没有可点的确定键），否则等回调的一方会挂在无窗状态
+            if (onDismissed != null) onDismissed.run();
             return;
         }
         YesOrNoDialog dialog = new YesOrNoDialog(activity);
@@ -801,6 +822,7 @@ public class YesOrNoDialog extends YesOrNoDialogBase {
                 .setTopmostLayer(true)
                 .setOnDismissListener(() -> {
                     if (currentNotice == dialog) currentNotice = null;
+                    if (onDismissed != null) onDismissed.run();
                 });
         dialog.show();
     }

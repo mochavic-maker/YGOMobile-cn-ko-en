@@ -33,6 +33,15 @@ abstract class GameRoomBase implements YGOProtocol {
     /** 观战人数上限（对齐 game.h DEFAULT_WATCHER，取一个保守值）。 */
     protected static final int MAX_OBSERVER = 50;
 
+    /**
+     * 对局中掉线席位的宽限期（本工程扩展，用户规格 60s）：期间不判负、不释放席位，等其他端
+     * 用 CTOS_RESUME_GAME 接回；到时仍未重连则按原有“对手离开”处理。
+     */
+    static final long RESUME_GRACE_MS = 60000L;
+
+    /** 每席位的掉线时刻（0 = 在线）：与 {@code ServerConnection#linkDetached} 配对，供宽限到期判定。 */
+    final long[] detachedAtMs = new long[4];
+
     /** 最大可用规则号（对齐 game.h CURRENT_RULE / MASTER_RULE）。 */
     static final int CURRENT_RULE = 5;
 
@@ -173,6 +182,15 @@ abstract class GameRoomBase implements YGOProtocol {
 
     /** 进行中的决斗引擎，TPResult 时创建，EndDuel 后置空。 */
     ServerDuel duel;
+
+    /**
+     * 本局是否已经开始且尚未收尾：猜拳、选先攻、决斗中与局间换 side。用于拒绝对局中占用
+     * 空闲决斗位（中途连入的一律落观战席），也用作定向补发局面快照的前置判定。
+     */
+    boolean duelInProgress() {
+        return duelStage == DUEL_STAGE_FINGER || duelStage == DUEL_STAGE_FIRSTGO
+                || duelStage == DUEL_STAGE_DUELING || duelStage == DUEL_STAGE_SIDING;
+    }
 
     /**
      * 最近一次「某席位正在行动」的落点与时刻（挂出询问或收到应答时刷新）。仅供人机聊天闸门使用：
@@ -317,6 +335,36 @@ abstract class GameRoomBase implements YGOProtocol {
      */
     void broadcastSystemChat(String text) {
         broadcastChat(chatPayload(CHAT_PLAYER_TYPE_SYSTEM, text));
+    }
+
+    /** 观战发言的 chat_player_type 起始编号与可用槽数（gframe/官方服务端约定 11..19）：
+     *  客户端对 11-19 不给昵称前缀、按编号取观战弹幕色，且不受「屏蔽观战」开关管辖——
+     *  这正是观战者发言在聊天里的专属编号。 */
+    static final int CHAT_PLAYER_TYPE_OBSERVER_BASE = 11;
+    static final int CHAT_PLAYER_TYPE_OBSERVER_SLOTS = 9;
+
+    /**
+     * 一条聊天消息应以哪个 chat_player_type 中继：决斗位/系统消息原样（0..3 / 8），
+     * 观战席位按 {@link #observers} 入场序映射到 11..19（超过 9 人循环复用）。
+     * <p>为什么不直接发观战座的 {@code dp.type=7}：客户端对齐 duelclient.cpp 会把 4-7 归一为 10
+     * 显示成「[********]」并受「屏蔽观战」开关屏蔽——观战者自己发的消息看上去就是「发了但看不到」；
+     * 11..19 是 gframe 客户端专为观战发言保留的编号（无前缀、专属配色），官方服务端同口径。
+     */
+    int chatPlayerType(ServerConnection dp) {
+        if (dp == null) {
+            return NETPLAYER_TYPE_OBSERVER;
+        }
+        if (dp.type != NETPLAYER_TYPE_OBSERVER) {
+            return dp.type;
+        }
+        int index = 0;
+        for (ServerConnection o : observers) {
+            if (o == dp) {
+                break;
+            }
+            index++;
+        }
+        return CHAT_PLAYER_TYPE_OBSERVER_BASE + (index % CHAT_PLAYER_TYPE_OBSERVER_SLOTS);
     }
 
     /**

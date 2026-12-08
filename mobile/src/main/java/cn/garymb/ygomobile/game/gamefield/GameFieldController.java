@@ -196,6 +196,10 @@ public class GameFieldController extends GameFieldControllerBase {
      * <p>之所以不在按下瞬间就取消：点卡片时 DOWN 会把选中态抹掉、抬手拾取又重新置起，手卡
      * 抬升补间（{@code FieldCardRenderer.updateHandLift}，约 83ms 走完）会先降后升形成抖动；
      * 而决斗场内的点击无论命中卡片还是空白，拾取已自行置位/清空选中态，外部再插手反而多余。
+     * <p>按住浏览例外（长按已把选中链接到手指按住的格上）：手指还按在决斗场上时本手势就归属
+     * 决斗场，其它窗口（可拖动弹窗包装层、命令菜单、位置选择窗）上的并发触摸落定也不得抹掉
+     * 这份选中——否则会出现「手指按着卡而外框/对象图标突然消失」且同卡不再重申的假象。
+     * 撤回等业务侧取消不走本判定（直接调 {@link #cancelCardClickSelection}），仍照常生效。
      */
     public static void onOutsideGestureUp(android.app.Activity act, int action) {
         if (action != android.view.MotionEvent.ACTION_UP
@@ -210,12 +214,27 @@ public class GameFieldController extends GameFieldControllerBase {
         // 经公开 getter 取控制器（fieldCtl 字段为包级私有，不在同包的本类无法直读）
         GameFieldController ctl = act instanceof YGOProActivity
                 ? ((YGOProActivity) act).getFieldCtl() : null;
-        if (ctl != null) ctl.cancelCardClickSelection();
+        if (ctl == null || ctl.isHeldBrowsingOnField()) return;
+        ctl.cancelCardClickSelection();
+    }
+
+    /**
+     * 决斗场是否正被手指按住浏览（长按已命中卡且尚未抬手/取消）：此期间选中链（金色呼吸外框、
+     * 手卡抬升、SetShowMark 对象图标、展示格 overlay）由按住格接管并归决斗场所有，
+     * 外部手势的取消判定据此让位（见 {@link #onOutsideGestureUp}）
+     */
+    public boolean isHeldBrowsingOnField() {
+        GameFieldView view = viewController != null ? viewController.getView() : null;
+        return view != null && view.isHeldBrowsing();
     }
 
     /**
      * 取消卡片被选中状态（用户规格）：金色呼吸外框、手卡抬升（降回与其他手卡同高的常规位置）、
      * 关联图标标记与卡片状态气泡一并收起。
+     * <p>长按按住浏览同样会置起这份选中（见 {@code FieldTouchPicker#applyCardSelection}），因此本方法
+     * 也是长按选中的取消入口：由外部手势落定触发时先经 {@link #isHeldBrowsingOnField()} 让位（手指
+     * 还按着就不取消），由撤回等业务路径直接调用时则连同按住登记一并作废（视图侧
+     * {@code clearClickSelection} 会复位），避免按住后续 MOVE 又把已过期的三元组重申回来。
      */
     public void cancelCardClickSelection() {
         GameFieldView view = viewController != null ? viewController.getView() : null;
@@ -397,6 +416,12 @@ public class GameFieldController extends GameFieldControllerBase {
         chat.appendChat(playerType, message);
     }
 
+    /** 本地引擎脚本日志上屏（errorlog，对齐 gframe Game::AddDebugMsg）：转发 FieldChatBoard 的
+     *  type 9 专用入口（不走「停用聊天/屏蔽观战」等通讯门控） */
+    public void appendScriptLog(String message) {
+        if (chat != null) chat.appendScriptLog(message);
+    }
+
     /** 切换视角（观战/录像 ReplaySwap）：左右对调双方聊天内容（与 gametopinfo 昵称同步对调） */
     public void swapChatSides() {
         if (chat != null) chat.swapChatSides();
@@ -420,6 +445,14 @@ public class GameFieldController extends GameFieldControllerBase {
     }
 
     /**
+     * 隐藏玩家昵称开关切换：重渲染全部聊天文本的玩家昵称（大厅列表 / 决斗内双方聊天行 /
+     * 消息记录·聊天tab，转发 FieldChatBoard）
+     */
+    public void refreshChatNicknames() {
+        if (chat != null) chat.refreshChatNicknameDisplay();
+    }
+
+    /**
      * 全局触摸转发给聊天协作类，用于决斗内「长按聊天行/弹幕复制、按住弹幕减速」的命中观察。
      * 聊天行/弹幕宿主为事件穿透的透明弹窗（setTouchable(false)），收不到触摸，故由 Activity
      * 的 dispatchTouchEvent 非消费式转发（不影响普通点按继续穿透到决斗场）。由 YGOProActivity 调用。
@@ -435,12 +468,20 @@ public class GameFieldController extends GameFieldControllerBase {
     }
 
     /**
-     * 应答离场即时收起指令按钮（对齐 duelclient.cpp DuelClient::SendResponse L4507-4520）：
-     * 战斗指令(10)应答收 M2/EP，主阶指令(11)应答再收 BP/EP/洗切；其余询问类型不触碰
+     * 应答离场即时收起指令按钮（对齐 duelclient.cpp DuelClient::SendResponse L4505-4520）：
+     * 战斗指令(10)应答收 M2/EP，主阶指令(11)应答再收 BP/EP/洗切；其余询问类型不触碰。
+     * <p>战斗指令应答同时按 C++ 同一分支的 {@code ClearCommandFlag()}（L4508）收掉全部卡的
+     * COMMAND_ATTACK：还没宣言攻击的怪兽的 attack.png 浮动箭头在宣言/结束战斗阶段的瞬间
+     * 立刻消失，不再拖到本回合结束（旧写法只在 MSG_ATTACK 时才清，BP 直接结束到 EP 时
+     * 不再有 IDLECMD 重新清标志，箭头会一直留到回合结束）。
      */
     public void onCommandResponded(int selectType) {
         if (selectType != 10 && selectType != 11) return;
         phaseBar.hideNextAndEpButtons();
+        if (selectType == 10 && engine != null) {
+            // 战斗指令（MSG_SELECT_BATTLECMD）应答：同 C++ SendResponse 的 ClearCommandFlag
+            engine.clearAttackCommands();
+        }
         if (selectType == 11) {
             // 洗切手卡与 btnBP/btnEP 同属 IDLECMD 应答收起集（gframe btnShuffle 同点隐藏）
             CardDetailPanel panel = activity.getCardDetailPanel();
@@ -569,7 +610,12 @@ public class GameFieldController extends GameFieldControllerBase {
         // 用户规格：按住卡片与点击卡片一样显示卡片详情——任何场合长按场上/手卡/堆叠区的卡
         // 都刷新详情面板（原先只在选卡会话内且限候选卡才响应，普通场景按住毫无反应）。
         // GestureDetector 已识别为长按的手势不会再派发 onSingleTapUp，故会话中长按候选卡
-        // 只查看卡片、不会切换选中或发出应答；长按也不弹命令菜单、不带状态气泡
+        // 只查看卡片、不会发出任何应答；长按也不弹命令菜单（状态气泡同样展示，见下方）。
+        // 选中链（金色呼吸外框、手卡抬升、SetShowMark 对象图标、展示格 selfield/连接箭头）
+        // 已由视图侧在命中时直接接管（FieldTouchPicker#applyCardSelection），本回调不需也不得
+        // 再重复置位；它不调 onCardClick，故与点按的唯二差别就是不发应答与不弹菜单。
+        // 按住浏览（同一手势内手指移到另一张卡）复用本入口：视图侧逐次拾取并只在命中卡
+        // 变化时下发（FieldTouchPicker#handleLongPressMove），语义与本处完全一致——详情与气泡同步切换
         if (engine == null) return;
         ClientCard card = engine.getField().getCard(player, location, sequence);
         if (card == null) return;
@@ -579,11 +625,21 @@ public class GameFieldController extends GameFieldControllerBase {
         } else {
             activity.showCardInfoPanel(card);
         }
+        // 状态气泡跟随（用户规格：按住浏览切卡详时一并切气泡）：走与点击同一个排期入口，代际
+        // 去重使快速滑过时只有最后一张上屏；气泡为在屏窗口时就地换文字重落位（FieldTip#show），
+        // 不逐张重建 PopupWindow。堆叠区（卡组/墓地/除外/额外）同点击口径不展示顶卡气泡
+        //（C++ 悬停 stTip 的 stat 段仅 location & 0xe 才拼接）并收起旧气泡
+        if (location == 0x01 || location == 0x40 || location == 0x10 || location == 0x20) {
+            hideFieldStatusTip();
+        } else {
+            scheduleFieldStatusTip(fieldView, card, player, location, sequence, x, y);
+        }
     }
 
     @Override
     public void onFieldLongPressEnd() {
-        // 状态标签改为点击后持续显示（直到点击卡片以外/另一张卡取代），抬手不再隐藏
+        // 状态标签改为点击后持续显示（直到点击卡片以外/另一张卡取代），抬手不再隐藏；
+        // 按住浏览同样如此：抬手后详情面板与气泡停留在最后查看的那张卡
     }
 
     /**

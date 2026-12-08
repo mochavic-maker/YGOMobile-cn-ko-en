@@ -363,10 +363,12 @@ public class GameFieldCards {
     }
 
     /**
-     * duelclient.cpp MSG_CARD_HINT L4097-4131：
+     * duelclient.cpp MSG_CARD_HINT L4094-4131 的卡片侧落地：
      * 以三参 GetCard 定位卡片（超量素材取不到 → 与 C++ 一致直接忽略本条提示）。
-     * CHINT_DESC_ADD/REMOVE 维护 descHints；其余 chtype（CHINT_TURN/CARD/RACE/ATTRIBUTE/NUMBER）
-     * 写入 cHint/chValue（CHINT_TURN 同步写入 turnCounter），返回命中的卡片供调用方触发动画。
+     * CHINT_DESC_ADD/REMOVE 维护 desc_hints；其余 chtype（CHINT_TURN/CARD/RACE/ATTRIBUTE/NUMBER）
+     * 同 C++ L4114-4115 写入 cHint/chValue（CHINT_TURN 同步写入 turnCounter），供居中数字动画与长按气泡读取。
+     *
+     * @return 命中的卡片（调用方据此判定是否要跑 CHINT_TURN 动画），未命中 null
      */
     public ClientCard applyCardHint(int localControler, int location, int sequence, int hintType, int value) {
         ClientCard pcard = field.getCard(localControler, location, sequence);
@@ -375,7 +377,7 @@ public class GameFieldCards {
             pcard.addDescHint(value);
         } else if (hintType == GameField.CHINT_DESC_REMOVE) {
             pcard.removeDescHint(value);
-        } else {
+        } else if (hintType >= GameField.CHINT_TURN && hintType <= GameField.CHINT_NUMBER) {
             pcard.cHint = hintType;
             pcard.chValue = value;
             if (hintType == GameField.CHINT_TURN) {
@@ -534,6 +536,8 @@ public class GameFieldCards {
         int tmpExtraP = field.extraPCount[0];
         field.extraPCount[0] = field.extraPCount[1];
         field.extraPCount[1] = tmpExtraP;
+        // 堆叠自愈留存同为本地视角索引，随两席列表一并换位，否则清场后按另一侧的张数建堆
+        field.swapStartPiles();
         for (ClientCard card : field.overlayCards) {
             if (card != null) card.controler = 1 - card.controler;
         }

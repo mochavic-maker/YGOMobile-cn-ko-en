@@ -307,9 +307,26 @@ abstract class CmdMenuDialogBase {
      * 堆叠区 / 超量怪兽入口的「位置命令」菜单。
      * 发动 / 特殊召唤 → 列出该位置对应可操作卡片，单击即向通讯发送对应响应进入下一步；
      * 「查看列表」统一排列在发动/特殊召唤下方，列出该位置全部卡片。
+     * <p>非堆叠区（场上持超量素材的怪兽）不走整堆聚合口径：那里每条命令都属于被点的同一张卡，
+     * 必须与无素材卡共用 {@link #buildCardCommandMenu}（发动 / 表示重置 / 攻击 / 召唤 / 特殊召唤 /
+     * <b>变更表示形式</b> / 盖放），之后追加「查看列表」入口。对齐 event_handler.cpp L1344-1348 的
+     * {@code command_flag = clicked_card->cmdFlag; if(clicked_card->overlayed.size())
+     * command_flag |= COMMAND_LIST;}——桌面版两者是并列的按钮槽，谁也不顶掉谁。
+     * 修复：持素材且本回合可变更表示形式的超量怪兽，点下去只有「查看列表」而不出
+     * 「攻击表示 / 守备表示 / 反转召唤」按钮（旧写法把带素材的卡整体改走本菜单，
+     * 而本菜单从未收集 {@code COMMAND_REPOS}，旧补丁只补了「攻击」，同样漏了表示形式）。
      */
     protected void buildPositionMenu(ClientCard card, GameEngine engine, int cmdContext,
                                    List<String> options, List<Runnable> actions) {
+        if (!isPileLocation(card.location)) {
+            buildCardCommandMenu(card, engine, cmdContext, options, actions);
+            if (!card.overlayed.isEmpty()) {
+                options.add(viewListText());
+                actions.add(() -> showViewList(card, engine));
+            }
+            return;
+        }
+
         final List<GameEngine.CmdCardInfo> actList = matchCmdCards(engine.activatableCards, card);
         if (!actList.isEmpty()) {
             if (isPileLocation(card.location)) {
@@ -346,25 +363,7 @@ abstract class CmdMenuDialogBase {
             actions.add(() -> showCmdList(card, engine, cmdContext, chosen, MODE_SPSUMMON));
         }
 
-        // 场上超量怪兽（带素材走本菜单而非 buildCardCommandMenu）在战斗阶段可攻击时，
-        // 须与单卡菜单一样列出「攻击」，编码同为 (attackableCards索引<<16)+1
-        // （对齐 event_handler.cpp COMMAND_ATTACK → myvideo 攻击应答）
-        if (card.location == LOC_MZONE && (card.cmdFlag & GameEngine.COMMAND_ATTACK) != 0) {
-            int idx = findCmdIndex(engine.attackableCards, card);
-            if (idx >= 0) {
-                options.add(sysString(SYS_ATTACK));
-                final int attackIdx = idx;
-                // 与 buildCardCommandMenu 中「攻击宣言」一致：应答瞬间先置位 selectAttacking，
-                // 让攻击者卡上的 attack.png 在选择攻击对象窗口期就已隐藏，MSG_ATTACK 到达后
-                // 由 arcAttacker 接续抑制。
-                final ClientCard atkCard = card;
-                actions.add(() -> {
-                    engine.field.selectAttacking = atkCard;
-                    activity.sendResponseInt((attackIdx << 16) + 1);
-                });
-            }
-        }
-
+        // 堆叠区的「查看列表」固定收尾于命令之后
         options.add(viewListText());
         actions.add(() -> showViewList(card, engine));
     }
@@ -415,7 +414,7 @@ abstract class CmdMenuDialogBase {
         final GameEngine eng = engine;
         final int obsCtrl = card.controler;
         final int obsLoc = card.location;
-        final boolean obsIsXyz = (card.location == LOC_MZONE);
+        final boolean obsIsXyz = (card.location == LOC_MZONE && !card.overlayed.isEmpty());
         final int obsHostSeq = obsIsXyz ? card.sequence : -1;
         if (obsIsXyz) {
             for (int i = 0; i < card.overlayed.size(); i++) {
@@ -451,7 +450,12 @@ abstract class CmdMenuDialogBase {
         }
         final GameField liveField = field;
         CardDisplayDialog.CardItemSupplier supplier = null;
-        if (liveField != null && (obsIsXyz || isPileLocation(obsLoc))) {
+        // 超量素材判定收紧为「在怪兽区且确实带着素材」：旧写法只要 location==MZONE 就走素材分支，
+        // 于无素材的普通怪兽会列出一张不存在的「超量素材」空表；现在这类卡落到下面的整区列表，
+        // 使「等待行动中」态点场上任意卡都能列得出它所在区域（见 CmdMenuDialog 的等待态收口）。
+        // 实时刷新供体对所有区域都给：两个分支（素材/整区）各自取数，旧写法只给堆叠四区与素材卡，
+        // 手卡/魔陷区列表不会随通讯刷新。
+        if (liveField != null) {
             supplier = () -> {
                 List<CardDisplayDialog.CardItem> fresh = new ArrayList<>();
                 if (obsIsXyz) {
@@ -780,6 +784,10 @@ abstract class CmdMenuDialogBase {
         CardDetailPanel panel = activity.getCardDetailPanel();
         final CardDisplayDialog dialog = new CardDisplayDialog(activity, loader);
         if (panel != null) panel.setCardDisplayDialog(dialog);
+        // C++ 的 BUTTON_CMD_SPSUMMON 列表（event_handler.cpp L628-665）只按区域顺序 push、没有再 sort，
+        // 与查看（L763）/发动（L583）列表不同：特殊召唤列表保持入参顺序
+        //（额外卡组即卡组内实际排列，如 link1/link2… 再到融合等其他类型）
+        if (mode == MODE_SPSUMMON) dialog.setUseClientCardSort(false);
         dialog.setTitle(title)
                 .setCards(items)
                 .setLocalPlayer(0)
@@ -843,13 +851,18 @@ abstract class CmdMenuDialogBase {
         return controler == 0 ? sysString(102, "我方") : sysString(103, "对方");
     }
 
-    /** 卡组/额外/墓地/除外区名称（走系统字符串 1000/1006/1004/1005，与 gframe STRING_LOCATION 一致） */
+    /** 区域名称（走系统字符串 1000~1006，与 gframe STRING_LOCATION 一致）：堆叠四区之外也补上手卡/
+     *  怪兽区/魔陷区，「等待行动中」态下点这些区的卡也只给「查看列表」（见 CmdMenuDialog），
+     *  标题不能退化成「我方卡片」 */
     protected static String pileName(int location) {
         switch (location) {
             case 0x01: return sysString(1000, "卡组");
-            case 0x40: return sysString(1006, "额外卡组");
+            case 0x02: return sysString(1001, "手卡");
+            case 0x04: return sysString(1002, "怪兽区");
+            case 0x08: return sysString(1003, "魔法陷阱区");
             case 0x10: return sysString(1004, "墓地");
-            case 0x20: return sysString(1005, "除外区");
+            case 0x20: return sysString(1005, "除外");
+            case 0x40: return sysString(1006, "额外卡组");
             default: return "卡片";
         }
     }

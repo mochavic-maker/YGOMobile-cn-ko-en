@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -73,6 +74,30 @@ public class DuelClient implements YGOProtocol {
          * 0 = 无可撤回动作（刚开局、或本段只有抽卡/连锁等被动应答），图标不亮。
          */
         default void onUndoState(int canUndo) {}
+        /**
+         * STOC_RESUME_ACK（本工程扩展）：本席位在掉线后被服务端接回原对局。seat 为服务端确认的席位号，
+         * turn/currentPlayer/phase 为服务端侧真值（随后一批 MSG_RELOAD_FIELD 不携这三项，由上层回填）。
+         */
+        default void onResumeAck(int seat, int turn, int currentPlayer, int phase) {}
+        /**
+         * STOC_PEER_LINK_STATE（本工程扩展）：某席位在对局中的链路状态，state 取
+         * {@code YGOProtocol.LINK_STATE_*}（0=掉线重连中、1=已重连、2=宽限耗尽已离开）。
+         */
+        default void onPeerLinkState(int seat, int state) {}
+        /**
+         * STOC_WAITING_PLAYER（本工程扩展）：服务端此刻正等该席位应答，其余端处于
+         * 「等待行动中」状态。seat 为大厅座位号 0..3，255 = 服务端未记下具体席位。
+         */
+        default void onWaitingPlayer(int seat) {}
+        /**
+         * STOC_FIELD_FINISH：服务端给本连接的定向局面快照批次已发完（紧接
+         * {@code STOC_DECK_COUNT + MSG_RELOAD_FIELD + 各区刷新} 之后）。中途才接入的观战手上没有
+         * 开局帧，据本包判定“局面已齐”，切进决斗界面并回填回合态。
+         * turn/currentPlayer（协议侧 0/1）/phase 为服务端真值，viewSwap 为本局是否换过边
+         *（相当于开局帧 playertype 高位的 0x11，观战据此把两侧定到与局内真值一致的边上）；
+         * 旧实现不带载荷时四项均为 -1。
+         */
+        default void onFieldFinish(int turn, int currentPlayer, int phase, int viewSwap) {}
         void onJoinGame(int lflist, int rule, int mode, int duelRule,
                         int noCheckDeck, int noShuffleDeck,
                         int startLp, int startHand, int drawCount, int timeLimit,
@@ -82,7 +107,9 @@ public class DuelClient implements YGOProtocol {
     private Socket socket;
     private InputStream input;
     private OutputStream output;
-    private Thread readThread;
+    /** 当前那条接收线程（每次 connect 换一条）：volatile 使旧线程退出时能看到新引用，
+     *  据此不再代新链路收尾（见 {@link #readLoop} 的 finally） */
+    private volatile Thread readThread;
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ClientListener listener;
@@ -97,6 +124,19 @@ public class DuelClient implements YGOProtocol {
 
     public int selfType = -1;
 
+    /**
+     * 本次断开是否由本机主动 {@link #disconnect()} 触发（对齐 C++ {@code close_reason}）：
+     * 读线程因异常收尾或写失败时保持 false，上层据此区分「用户退出」与「链路中断需重连」。
+     */
+    private volatile boolean userClosed;
+
+    /**
+     * 最后一次 {@link #connect} 失败是否卡在地址解析（主机名写错/内网 DNS 不可达）：
+     * 对齐 C++ {@code menu_handler.cpp BUTTON_JOIN_HOST} 先 {@code ResolveHostName} 失败弹 sys 1412、
+     * 而 {@code StartClient} 失败才弹 sys 1400 的两步区分。
+     */
+    private volatile boolean lastResolveFailed;
+
     public void setListener(ClientListener listener) {
         this.listener = listener;
     }
@@ -105,13 +145,38 @@ public class DuelClient implements YGOProtocol {
         return connected.get();
     }
 
+    /** 最后一次断开是否本机主动发起（false = 链路异常中断，可能需要重连） */
+    public boolean wasUserClosed() {
+        return userClosed;
+    }
+
+    /** 最后一次连接失败是否为地址解析失败（供上层在 sys 1412 与 1400 之间取舍） */
+    public boolean wasLastConnectResolveFailure() {
+        return lastResolveFailed;
+    }
+
     public boolean connect(String host, int port) {
+        userClosed = false;
+        lastResolveFailed = false;
         if (connected.get()) {
             disconnect();
+            userClosed = false;
         }
+        // 主机地址缺失时不能交给 InetSocketAddress：构造即抛 IllegalArgumentException
+        // （hostname can't be null），连接工作线程会当场崩溃。外部 intent/WebView 未带 host、
+        // 服务器列表项地址为空都会走到这里，按“地址解析失败”收口（上层据此弹 sys 1412）
+        if (host == null || host.trim().isEmpty()) {
+            lastResolveFailed = true;
+            Log.e(TAG, "Connect aborted: empty host");
+            mainHandler.post(() -> {
+                if (listener != null) listener.onError("无法解析主机地址: 主机地址为空");
+            });
+            return false;
+        }
+        final String targetHost = host.trim();
         try {
             socket = new Socket();
-            socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT);
+            socket.connect(new InetSocketAddress(targetHost, port), CONNECT_TIMEOUT);
             socket.setTcpNoDelay(true);
             socket.setKeepAlive(true);
             input = socket.getInputStream();
@@ -128,6 +193,28 @@ public class DuelClient implements YGOProtocol {
                 if (listener != null) listener.onConnected();
             });
             return true;
+        } catch (IllegalArgumentException e) {
+            // 端口越界（手填 70000 等）同样会让 InetSocketAddress 抛参：按解析失败收口，不让线程崩掉
+            lastResolveFailed = true;
+            Log.e(TAG, "Connect aborted: invalid host/port " + targetHost + ":" + port, e);
+            mainHandler.post(() -> {
+                if (listener != null) listener.onError("无法解析主机地址: " + e.getMessage());
+            });
+            return false;
+        } catch (UnknownHostException e) {
+            // 主机名解析不出地址：与 C++ ResolveHostName 失败同一处理（上层报 sys 1412）
+            lastResolveFailed = true;
+            Log.e(TAG, "Resolve/connect failed: " + host, e);
+            mainHandler.post(() -> {
+                if (listener != null) listener.onError("无法解析主机地址: " + e.getMessage());
+            });
+            return false;
+        } catch (SocketTimeoutException e) {
+            Log.e(TAG, "Connect timeout", e);
+            mainHandler.post(() -> {
+                if (listener != null) listener.onError("连接超时: " + e.getMessage());
+            });
+            return false;
         } catch (IOException e) {
             Log.e(TAG, "Connect failed", e);
             mainHandler.post(() -> {
@@ -138,6 +225,19 @@ public class DuelClient implements YGOProtocol {
     }
 
     public void disconnect() {
+        userClosed = true;
+        closeLink();
+    }
+
+    /**
+     * 链路因异常中断（读线程报错/写失败）：与主动断开走同一套收尾，但不置 {@code userClosed}，
+     * 使上层能把本次 {@code onDisconnected} 识别为「掉线」并进入重连而不是退界面。
+     */
+    private void closeLinkByError() {
+        closeLink();
+    }
+
+    private void closeLink() {
         if (!running.compareAndSet(true, false)) {
             return;
         }
@@ -189,8 +289,13 @@ public class DuelClient implements YGOProtocol {
                 Log.e(TAG, "Read loop error", e);
             }
         } finally {
-            if (running.get()) {
-                disconnect();
+            // 只有「仍是当前那条读线程」时才由本线程收尾链路：重连每拍 connect() 都会换掉
+            // readThread 并把 running 重新置真，旧线程因 socket 被关闭而退出时若照常 closeLink，
+            // 会把刚建好的新链路一并掐掉（running 置假 + 多一次 onDisconnected），两条线程还会
+            // 同读一条输入流把包体读错位（同一 ERRMSG_JOINERROR 被送达多次、拒绝弹窗按秒刷屏）。
+            // 旧线程到此直接退出即可，新链路的生死由它自己的读线程负责。
+            if (Thread.currentThread() == readThread && running.get()) {
+                closeLinkByError();
             }
         }
     }
@@ -288,9 +393,20 @@ public class DuelClient implements YGOProtocol {
                 case STOC_UNDO_STATE:
                     handleUndoState(buf);
                     break;
+                case STOC_RESUME_ACK:
+                    handleResumeAck(buf);
+                    break;
+                case STOC_PEER_LINK_STATE:
+                    handlePeerLinkState(buf);
+                    break;
+                case STOC_WAITING_PLAYER:
+                    handleWaitingPlayer(buf);
+                    break;
                 case STOC_TP_RESULT:
                 case STOC_LEAVE_GAME:
+                    break;
                 case STOC_FIELD_FINISH:
+                    handleFieldFinish(buf);
                     break;
                 default:
                     listener.onPacketReceived(proto, buf);
@@ -361,6 +477,25 @@ public class DuelClient implements YGOProtocol {
         }
     }
 
+    /** STOC_FIELD_FINISH 载荷：{@code [turn(1B)][currentPlayer(1B)][phase(u16 LE)][viewSwap(1B)]}，短载荷时缺位填 -1。 */
+    private void handleFieldFinish(ByteBuffer buf) {
+        int turn = -1;
+        int currentPlayer = -1;
+        int phase = -1;
+        int viewSwap = -1;
+        if (buf.remaining() >= 4) {
+            turn = buf.get() & 0xFF;
+            currentPlayer = buf.get() & 0xFF;
+            phase = buf.getShort() & 0xFFFF;
+        }
+        if (buf.remaining() >= 1) {
+            viewSwap = buf.get() & 0xFF;
+        }
+        if (listener != null) {
+            listener.onFieldFinish(turn, currentPlayer, phase, viewSwap);
+        }
+    }
+
     /** STOC_UNDO_ACK 载荷：{@code [result(1B)][turn(1B)][currentPlayer(1B)][phase(u16 LE)][chainEvents(i32 LE)][ackRound(i32 LE)]}；
      *  末尾两个可选字段为本工程逐版新增：旧服务端 5/9 字节短载荷时解析为 -1（账本回退/轮次校验均跳过）。 */
     private void handleUndoAck(ByteBuffer buf) {
@@ -382,6 +517,29 @@ public class DuelClient implements YGOProtocol {
         if (listener != null) {
             listener.onUndoState(canUndo);
         }
+    }
+
+    /** STOC_RESUME_ACK 载荷：{@code [seat][turn][currentPlayer][phase(u16 LE)]}（本工程扩展）。 */
+    private void handleResumeAck(ByteBuffer buf) {
+        if (buf.remaining() < 5 || listener == null) return;
+        int seat = buf.get() & 0xFF;
+        int turn = buf.get() & 0xFF;
+        int currentPlayer = buf.get() & 0xFF;
+        int phase = buf.getShort() & 0xFFFF;
+        listener.onResumeAck(seat, turn, currentPlayer, phase);
+    }
+
+    /** STOC_PEER_LINK_STATE 载荷：{@code [seat][state]}（本工程扩展）。 */
+    private void handlePeerLinkState(ByteBuffer buf) {
+        if (buf.remaining() < 2 || listener == null) return;
+        listener.onPeerLinkState(buf.get() & 0xFF, buf.get() & 0xFF);
+    }
+
+    /** STOC_WAITING_PLAYER 载荷：{@code [seat]}（本工程扩展）；空载荷按未知席位上报。 */
+    private void handleWaitingPlayer(ByteBuffer buf) {
+        if (listener == null) return;
+        int seat = buf.remaining() >= 1 ? (buf.get() & 0xFF) : 0xFF;
+        listener.onWaitingPlayer(seat);
     }
 
     private void handleChat(ByteBuffer buf) {
@@ -490,6 +648,21 @@ public class DuelClient implements YGOProtocol {
         sendRaw(BufferIO.finalizePacket(buf));
     }
 
+    /**
+     * CTOS_RESUME_GAME（本工程扩展）：对局中掉线后带原席位号与房间密码请求接回原对局。
+     * 载荷与 {@link #sendJoinGame} 同构，只把原本恒为 0 的 gameid 低 16 位填成请求席位号，
+     * 服务端据此把新连接替下已断的那条。
+     */
+    public void sendResumeGame(int seat, String pass) {
+        ByteBuffer buf = BufferIO.createPacket(CTOS_RESUME_GAME);
+        buf.putShort((short) Constants.PRO_VERSION);
+        buf.putShort((short) 0);
+        buf.putShort((short) seat);
+        buf.putShort((short) 0);
+        BufferIO.writeUTF16(buf, pass == null ? "" : pass, 20);
+        sendRaw(BufferIO.finalizePacket(buf));
+    }
+
     public void sendHandResult(int result) {
         ByteBuffer buf = BufferIO.createPacket(CTOS_HAND_RESULT);
         buf.put((byte) result);
@@ -529,6 +702,16 @@ public class DuelClient implements YGOProtocol {
      */
     public void sendUndo() {
         ByteBuffer buf = BufferIO.createPacket(CTOS_UNDO);
+        sendRaw(BufferIO.finalizePacket(buf));
+    }
+
+    /**
+     * CTOS_REQUEST_FIELD（gframe 保留包号，本工程启用）：观战席位在决斗中途入房时请服务端把
+     * 当前局面定向补发一份（张数 + reload + 各区遮蔽刷新，以 STOC_FIELD_FINISH 收尾）。
+     * 无载荷；不实现该包的服务端（如第三方 gframe 主机）会直接丢弃，无副作用。
+     */
+    public void sendRequestField() {
+        ByteBuffer buf = BufferIO.createPacket(CTOS_REQUEST_FIELD);
         sendRaw(BufferIO.finalizePacket(buf));
     }
 
@@ -610,7 +793,7 @@ public class DuelClient implements YGOProtocol {
                 }
             } catch (IOException e) {
                 Log.e(TAG, "Send failed", e);
-                disconnect();
+                closeLinkByError();
             }
         });
     }
@@ -650,6 +833,10 @@ public class DuelClient implements YGOProtocol {
             case STOC_TEAMMATE_SURRENDER: return "STOC_TEAMMATE_SURRENDER";
             case STOC_UNDO_ACK: return "STOC_UNDO_ACK";
             case STOC_UNDO_STATE: return "STOC_UNDO_STATE";
+            case STOC_RESUME_ACK: return "STOC_RESUME_ACK";
+            case STOC_PEER_LINK_STATE: return "STOC_PEER_LINK_STATE";
+            case STOC_WAITING_PLAYER: return "STOC_WAITING_PLAYER";
+            case STOC_FIELD_FINISH: return "STOC_FIELD_FINISH";
             default: return "UNKNOWN_STOC";
         }
     }
@@ -676,6 +863,7 @@ public class DuelClient implements YGOProtocol {
             case CTOS_HS_START: return "CTOS_HS_START";
             case CTOS_UNDO: return "CTOS_UNDO";
             case CTOS_ASK_RESEND: return "CTOS_ASK_RESEND";
+            case CTOS_REQUEST_FIELD: return "CTOS_REQUEST_FIELD";
             default: return "UNKNOWN_CTOS";
         }
     }

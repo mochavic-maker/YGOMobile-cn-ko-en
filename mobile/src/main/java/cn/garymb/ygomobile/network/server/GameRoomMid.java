@@ -57,7 +57,10 @@ abstract class GameRoomMid extends GameRoomBase {
         //（gframe 等第三方服务端该 3 字节为未定义填充，不会凑出这个魔术字节）。
         // TAG 同样开放撤回：整局重放重同步已按“多个重放席位”实现，与纯单人 TAG 体验一致。
         hostInfo.extMagic = HOST_EXT_MAGIC;
-        hostInfo.extCaps = HOST_CAP_UNDO | HOST_CAP_ASK_RESEND;
+        // bit3：观战中途入座时本服务端会主动补发当前局面快照（SpectatorSnapshot），
+        // 客户端据此不再多发一次 CTOS_REQUEST_FIELD
+        hostInfo.extCaps = HOST_CAP_UNDO | HOST_CAP_ASK_RESEND | HOST_CAP_RESUME
+                | HOST_CAP_FIELD_SNAPSHOT;
         roomName = BufferIO.readUTF16(body, 20);
         roomPass = BufferIO.readUTF16(body, 20);
         conn.host = true;
@@ -100,6 +103,13 @@ abstract class GameRoomMid extends GameRoomBase {
         int typeChange = (hostPlayer == dp) ? 0x10 : 0;
         int seats = seatCount();
         int pos = firstFreeSeat();
+        // 本局已经开始（猜拳/选先攻/决斗中/局间换 side）：不再放人占用空闲决斗位——开局时席位与
+        // 卡组已定档，中途插进来只会让引擎少一份卡组；新连入的一律落观战席。
+        // 旧实现靠开局时的 stopListen 把这一类连接堵在 TCP 外，现改为只停 UDP 发现（stopDiscovery），
+        // 否则观战中途接入与断线重连都无从发生。
+        if (duelInProgress()) {
+            pos = -1;
+        }
         if (pos >= 0) {
             // 通知已在房间的玩家与观战：新人进入
             byte[] enter = playerEnterPayload(dp.name, pos);
@@ -154,6 +164,29 @@ abstract class GameRoomMid extends GameRoomBase {
         }
         if (!observers.isEmpty()) {
             dp.send(STOC_HS_WATCH_CHANGE, watchChangePayload(observers.size()));
+        }
+        // 决斗中途才连入的观战：开局帧（MSG_START / STOC_DECK_COUNT）早已发完，它手上只有从今往后
+        // 的消息流，场上会一直是「没有卡组也没有额外」的空堆——在入位回执之后单独给它补一份
+        // 当前局面（引擎在跑时是张数 + reload + 各区遮蔽刷新 + FIELD_FINISH 的完整批次，换 side
+        // 等引擎未装载的窗口只补张数，见 SpectatorSnapshot）。
+        // 排在最后是为了让 JOIN_GAME/TYPE_CHANGE 先落地，客户端据 selftype 才认得出自己是观战。
+        if (dp.type == NETPLAYER_TYPE_OBSERVER && duelInProgress() && duel != null) {
+            duel.sendSpectatorSnapshot(dp);
+        }
+    }
+
+    /**
+     * 新一局开始前给观战席位发 STOC_DUEL_START（与 {@link #startDuel} 里的 observers 循环同形）：
+     * 客户端的 onDuelStart 是它丢弃上一局遗留消息、重开动画/持闸、重置 tag 行动位并按席位
+     * 重绑昵称的唯一硬复位点，观战若错过这一步，新一局的开局帧可能整批压在派发链上不落地
+     *（用户反馈：换 side 当口才接入的观战，从这一局起就拿不到双方卡组与额外）。
+     */
+    private void sendDuelStartToObservers() {
+        for (ServerConnection o : observers) {
+            // 对齐 C++ 的 (*oit)->state = CTOS_LEAVE_GAME：观战不承担对局应答，
+            // 之后它发来的操作类包一律被状态门丢弃
+            o.state = CTOS_LEAVE_GAME;
+            o.send(STOC_DUEL_START, null);
         }
     }
 
@@ -228,7 +261,147 @@ abstract class GameRoomMid extends GameRoomBase {
             // 从未入座，直接丢弃
             return;
         }
+        // 对局进行中的意外掉线不再立刻判负（用户规格）：先把席位留在宽限期内等同一玩家重连，
+        // 并向其它端下发「该席位正在重连」指示（头像转圈 + 半透黑底）；主动退出（CTOS_LEAVE_GAME）
+        // 不经本路，仍按原规则立即离开
+        if (holdDetachedSeat(conn)) {
+            return;
+        }
         leaveGame(conn);
+    }
+
+    /**
+     * 把刚掉线的决斗位按原席位号保留在宽限期内。
+     *
+     * <p>为什么保留连接对象而不是置空 {@code players[seat]}：引擎、区域刷新与询问挂回全部靠
+     * {@code room.duelPlayer(team)} 解席位，置空会让服务端认为“无人在答”而挂不住询问，回不来也重挂不了；
+     * 保留并用 {@code linkDetached} 屏蔽写入，则引擎对同一席位的一切下行都是空操作，局面自然停在
+     * 掉线那一刻（限时局仍按原有计时走到超时判负，与 C++ 一致）。
+     *
+     * <p>房主连接掉线不保留：房主就是建主端自己，它没了意味着本机正在退出/停服，重连无意义。
+     *
+     * @return true 表示本席位已进入重连宽限期（调用方不得再走离开流程）
+     */
+    private boolean holdDetachedSeat(ServerConnection dp) {
+        if (dp == hostPlayer || duel == null) {
+            return false;
+        }
+        final int seat = dp.type;
+        if (seat == NETPLAYER_TYPE_OBSERVER || seat >= seatCount()) {
+            return false;
+        }
+        if (duelStage != DUEL_STAGE_FINGER && duelStage != DUEL_STAGE_FIRSTGO
+                && duelStage != DUEL_STAGE_DUELING && duelStage != DUEL_STAGE_SIDING) {
+            return false;
+        }
+        dp.linkDetached = true;
+        detachedAtMs[seat] = System.currentTimeMillis();
+        Log.i(TAG, "席位 " + seat + "（" + displayName(dp) + "）掉线，保留 "
+                + (RESUME_GRACE_MS / 1000L) + "s 等待重连");
+        notifyPeerLinkState(seat, LINK_STATE_RECONNECTING);
+        broadcastSystemChat(displayName(dp) + " 连接中断，正在尝试重连…");
+        server.scheduleDetachedSeatExpiry(this, seat);
+        return true;
+    }
+
+    /** 向在场其它端广播某席位的链路状态（观战同步可见：他们不显示头像指示但聊天流里有通报）。 */
+    void notifyPeerLinkState(int seat, int state) {
+        byte[] payload = new byte[]{(byte) seat, (byte) state};
+        for (int i = 0; i < seatCount(); i++) {
+            ServerConnection c = players[i];
+            if (c != null && i != seat) {
+                c.send(STOC_PEER_LINK_STATE, payload);
+            }
+        }
+        for (ServerConnection o : observers) {
+            o.send(STOC_PEER_LINK_STATE, payload);
+        }
+    }
+
+    /**
+     * 宽限期耗尽仍未重连：按原有的“对手离开”收尾（席位置空、对局结束并结算），同时通知其它端
+     * 指示可以收回。由 {@link LanGameServer#scheduleDetachedSeatExpiry} 延时投递到房间执行器，
+     * 已重连（{@code detachedAtMs[seat]} 已清零）或席位已换人时空转。
+     */
+    void onDetachedSeatExpired(int seat) {
+        if (seat < 0 || seat >= detachedAtMs.length || detachedAtMs[seat] == 0L) {
+            return;
+        }
+        ServerConnection dp = players[seat];
+        detachedAtMs[seat] = 0L;
+        Log.i(TAG, "席位 " + seat + " 重连宽限期耗尽，按离开处理");
+        notifyPeerLinkState(seat, LINK_STATE_GONE);
+        if (dp == null) {
+            return;
+        }
+        dp.linkDetached = false;
+        broadcastSystemChat(displayName(dp) + " 重连超时，已离开房间");
+        if (duel != null) {
+            duel.onOpponentLeft(dp);
+        } else {
+            players[seat] = null;
+            ready[seat] = false;
+        }
+        dp.close();
+    }
+
+    /**
+     * CTOS_RESUME_GAME（本工程扩展）：掉线席位带原席位号与房间密码重新连入，把它接回进行中的对局。
+     * <p>身份核对只用房间密码（与加入同一凭证）：同一设备上重连的昵称可能与掉线前不同（玩家改过
+     * 名字），强行比对昵称会把正常重连拒之门外；席位号+密码已足以限定“只能接回自己原来那一席”。
+     * 昵称与掉线前不一致时只记日志不拒。
+     */
+    void resumeGame(ServerConnection conn, ByteBuffer body) {
+        if (body == null || body.remaining() < 48) {
+            conn.close();
+            return;
+        }
+        int version = body.getShort() & 0xFFFF;
+        body.getShort(); // padding u16
+        int seat = body.getShort() & 0xFFFF;
+        body.getShort(); // padding u16（CTOS_JoinGame 的 gameid 高 16 位）
+        String pass = BufferIO.readUTF16(body, 20);
+        if (version != Constants.PRO_VERSION || !pass.equals(roomPass)
+                || seat >= seatCount() || detachedAtMs[seat] == 0L) {
+            Log.w(TAG, "resume 被拒: seat=" + seat + " version=" + version
+                    + " detached=" + (seat < detachedAtMs.length ? detachedAtMs[seat] : -1));
+            sendError(conn, ERRMSG_JOINERROR, 2);
+            conn.close();
+            return;
+        }
+        ServerConnection dead = players[seat];
+        if (dead != null && !dead.name.equals(conn.name)) {
+            Log.i(TAG, "resume 昵称与掉线前不同（" + dead.name + " → " + conn.name + "），仍按席位接回");
+        }
+        if (conn.name == null || conn.name.isEmpty()) {
+            conn.name = dead != null ? dead.name : "";
+        }
+        detachedAtMs[seat] = 0L;
+        // 新连接替下已断的连接：席位表与开局前席位/TAG 行动席位一并换人，后续下行全部走新 socket
+        if (dead != null) {
+            dead.linkDetached = false;
+            for (int i = 0; i < pplayer.length; i++) {
+                if (pplayer[i] == dead) pplayer[i] = conn;
+            }
+            for (int i = 0; i < curPlayer.length; i++) {
+                if (curPlayer[i] == dead) curPlayer[i] = conn;
+            }
+        }
+        players[seat] = conn;
+        conn.type = seat;
+        conn.host = dead != null && dead.host;
+        conn.state = ServerConnection.STATE_FREE;
+        // 回执本人席位与服务端侧真值（回合/当前玩家/阶段），紧接的重同步批靠本包补齐；
+        // duel 为空（理论上进不到本分支，掉线保留只对存在的对局生效）时给零值而不是 null，
+        // 以免客户端因包长不足而丢弃回执、始终收不到接回确认只能始终转圈到重试超时
+        conn.send(STOC_RESUME_ACK, duel != null ? duel.resumeAckPayload(seat)
+                : new byte[]{(byte) seat, 0, 0, 0, 0});
+        conn.send(STOC_TYPE_CHANGE, new byte[]{(byte) ((conn.host ? 0x10 : 0) | seat)});
+        notifyPeerLinkState(seat, LINK_STATE_RESUMED);
+        broadcastSystemChat(displayName(conn) + " 已重新连接");
+        if (duel != null) {
+            duel.resyncResumedPeer(conn);
+        }
     }
 
     // ==================================================================
@@ -374,6 +547,8 @@ abstract class GameRoomMid extends GameRoomBase {
                     ready[0] = true;
                     ready[1] = true;
                     dp.send(STOC_DUEL_START, null);
+                    // 观战同样要收到新一局的开局硬复位（否则局间才接入的观战整段没有场面）
+                    sendDuelStartToObservers();
                     if (duel != null) {
                         duel.startNextDuelFromSide();
                     }
@@ -388,6 +563,8 @@ abstract class GameRoomMid extends GameRoomBase {
             ready[targetSlot] = true;
             dp.send(STOC_DUEL_START, null);
             if (allSeatsReady() && duel != null) {
+                // 先给观战补上开局硬复位，再进选先攻（紧接的 MSG_START 才能落在干净队列上）
+                sendDuelStartToObservers();
                 duel.startNextDuelFromSide();
             }
             return;
@@ -457,9 +634,11 @@ abstract class GameRoomMid extends GameRoomBase {
                 return;
             }
         }
-        // 对齐 single_duel.cpp / tag_duel.cpp StartDuel 的 NetServer::StopListen()：开局即停监听，
-        // 决斗进行中不接受任何新连接（观战也只在开局前入座，本局中途接入无通讯可补）。
-        server.stopListen();
+        // 开局只停 UDP 发现（局域网列表不再播报正在决斗的房间），保留 TCP 接入：决斗中途连入的
+        // 客户端一律落观战席并由服务端定向补发局面快照，同时让掉线席位的 CTOS_RESUME_GAME
+        // 真能连回来（对齐 C++ single_duel.cpp/tag_duel.cpp StartDuel 的 StopListen 差异属有意扩展，
+        // 决斗位仍被 joinGame 的 duelInProgress 闸门拒绝，不会中途插席位）
+        server.stopDiscovery();
         int seats = seatCount();
         ServerConnection seat0 = players[0];
         for (int i = 0; i < seats; i++) {
@@ -468,10 +647,7 @@ abstract class GameRoomMid extends GameRoomBase {
                 players[i].send(STOC_DUEL_START, null);
             }
         }
-        for (ServerConnection o : observers) {
-            o.state = CTOS_LEAVE_GAME;
-            o.send(STOC_DUEL_START, null);
-        }
+        sendDuelStartToObservers();
         if (tagMode) {
             // TAG：卡组堆叠按队下发（对齐 tag_duel.cpp L303-310）——本队主位 decks[0]/decks[2] 在前，
             // 同队两席位收到同一份，另一队两席位收到前后半交换的那一份。
@@ -593,7 +769,10 @@ abstract class GameRoomMid extends GameRoomBase {
         } else if (text.startsWith(AI_CHAT_COMMAND + " ")) {
             handleAiChatCommand(text.substring(AI_CHAT_COMMAND.length() + 1).trim());
         }
-        byte[] payload = chatPayload(dp.type, msg);
+        // 观战发言用 11-19 的观战编号中继（见 chatPlayerType）：直接发观战座的 type=7 会被客户端
+        // 归一成隐藏名、且受「屏蔽观战」开关屏蔽，观战者自己发的消息看上去就是“发了但看不到”
+        int chatType = chatPlayerType(dp);
+        byte[] payload = chatPayload(chatType, msg);
         // 仅人机房间里的 AI 决斗席位（非房主、非观战）才过闸门；观战/房主/局域网对局一律照常
         boolean aiSeat = peerNeedsReplayResync && dp != hostPlayer && duel != null
                 && dp.type >= 0 && dp.type < seatCount();
@@ -638,7 +817,7 @@ abstract class GameRoomMid extends GameRoomBase {
         // 中继统一走 broadcastChat：人机房间只发给房主与观战（AI 不收聊天，避免回话刷屏）；
         // solo 模式下 players[1] == players[0] 为同一连接，按连接身份去重，避免同一条聊天被双发
         broadcastChat(payload);
-        recordChatFrame(dp.type, text);
+        recordChatFrame(chatType, text);
     }
 
     /**

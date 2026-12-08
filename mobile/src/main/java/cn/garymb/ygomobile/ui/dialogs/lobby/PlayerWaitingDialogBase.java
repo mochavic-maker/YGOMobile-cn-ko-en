@@ -5,8 +5,10 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -16,6 +18,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -43,6 +46,7 @@ import cn.garymb.ygomobile.render.field.TextureLoader;
 import cn.garymb.ygomobile.ui.dialogs.duel.YesOrNoDialog;
 import cn.garymb.ygomobile.utils.DeckUtil;
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
+import cn.garymb.ygomobile.utils.SafeToast;
 import ocgcore.DataManager;
 import ocgcore.LimitManager;
 import ocgcore.StringManager;
@@ -89,10 +93,23 @@ abstract class PlayerWaitingDialogBase {
     protected final String[] soloSeatDeckNames = new String[]{"", "", "", ""};
 
     protected TextView etPwPlayer1Name, etPwPlayer2Name, etPwPlayer3Name, etPwPlayer4Name;
+    /**
+     * 四个席位的原始昵称：席位名框只放展示文本（开启「隐藏玩家昵称」时为 {@link #HIDDEN_SEAT_NAME}），
+     * 观战登记/踢人/席位占用判定一律读本数组，避免遮蔽后拿不到真名。
+     * 对齐 gframe duelclient.cpp STOC_HS_PLAYER_ENTER：setText 走遮蔽名、setToolTipText 保留真名。
+     */
+    protected final String[] seatRawNames = new String[4];
+    /** 隐藏玩家昵称时的席位展示名（对齐 gframe stHostPrepDuelist 的 [********]） */
+    protected static final String HIDDEN_SEAT_NAME = "[********]";
     /** 大厅席位表情气泡（用户规格：在 player waiting 发送表情，气泡跟随对应席位名右对齐显示） */
     protected final ImageView[] pwSeatEmoteBubbles = new ImageView[4];
     /** 气泡定时隐藏任务（按席位下标，重复发送时先撤销上一条再重新计时） */
     protected final Runnable[] pwSeatEmoteHiders = new Runnable[4];
+    /**
+     * 各席位气泡的到期时刻（uptimeMillis）：本玩家切席（→决斗者）时按剩余时长把气泡
+     * 搬到新席位继续计时，保证表情总显示时长不变（用户规格）。0 = 该席位无在显气泡。
+     */
+    protected final long[] pwSeatEmoteExpireAt = new long[4];
     protected final Handler pwEmoteHandler = new Handler(Looper.getMainLooper());
     /** 表情气泡显示时长（毫秒），与决斗态头像气泡一致 */
     protected static final long PW_EMOTE_DURATION_MS = 3000L;
@@ -101,6 +118,14 @@ abstract class PlayerWaitingDialogBase {
     /** “/ai”召唤人机入口，位于→决斗者按钮右侧 */
     protected Button btnAiSummon;
     protected Button btnPwStartGame;
+    /**
+     * 等待界面自带的聊天功能行（用户规格：等待界面显示期间接管聊天）：设置 / 音乐开关 /
+     * 表情 / 聊天开关 4 键 + 聊天输入框，功能与 layout_game_right 底部决斗行同源；
+     * 该行在 popup_window_player_waiting.xml 根布局底部居中。
+     */
+    protected ImageButton btnPwLobbySettings, btnPwLobbySound, btnPwLobbyEmote, btnPwLobbyChat;
+    /** 等待弹窗自带的聊天输入框（发送走大厅聊天，与决斗行输入框同语义） */
+    protected EditText etPwLobbyChatInput;
     protected ImageButton btnPwKickPlayer1, btnPwKickPlayer2, btnPwKickPlayer3, btnPwKickPlayer4;
     protected TextView tvRoomInfo;
     protected TextView tvWatchCount;
@@ -193,10 +218,12 @@ abstract class PlayerWaitingDialogBase {
         for (int i = 0; i < 4; i++) {
             final int pos = i;
             pwSeatEmoteBubbles[i] = root.findViewById(ids[i]);
+            pwSeatEmoteExpireAt[i] = 0L;
             if (pwSeatEmoteHiders[i] != null) pwEmoteHandler.removeCallbacks(pwSeatEmoteHiders[i]);
             pwSeatEmoteHiders[i] = () -> {
                 ImageView iv = pwSeatEmoteBubbles[pos];
                 if (iv != null) iv.setVisibility(View.GONE);
+                pwSeatEmoteExpireAt[pos] = 0L;
             };
         }
     }
@@ -213,9 +240,42 @@ abstract class PlayerWaitingDialogBase {
         if (bmp == null || bmp.isRecycled()) return;
         iv.setImageBitmap(bmp);
         iv.setVisibility(View.VISIBLE);
+        pwSeatEmoteExpireAt[pos] = SystemClock.uptimeMillis() + PW_EMOTE_DURATION_MS;
         if (pwSeatEmoteHiders[pos] != null) {
             pwEmoteHandler.removeCallbacks(pwSeatEmoteHiders[pos]);
             pwEmoteHandler.postDelayed(pwSeatEmoteHiders[pos], PW_EMOTE_DURATION_MS);
+        }
+    }
+
+    /**
+     * 把某席位正在显示的表情气泡搬到新席位继续显示（用户规格：TAG 切席时表情立刻跟随到
+     * 新席位，总显示时长保持 {@link #PW_EMOTE_DURATION_MS} 不变）：按到期时刻计算剩余时长
+     * 后在新席位上重新计时；已到期的气泡只做收起，不再跟随。目标席位若正显示自己的气泡，
+     * 由本次搬移接管其计时（以被搬走那条的剩余时长为准）。
+     */
+    protected void moveSeatEmote(int fromPos, int toPos) {
+        if (fromPos < 0 || fromPos >= 4 || toPos < 0 || toPos >= 4 || fromPos == toPos) return;
+        ImageView src = pwSeatEmoteBubbles[fromPos];
+        ImageView dst = pwSeatEmoteBubbles[toPos];
+        if (src == null || dst == null || src.getVisibility() != View.VISIBLE) return;
+        long now = SystemClock.uptimeMillis();
+        long remain = pwSeatEmoteExpireAt[fromPos] - now;
+        if (pwSeatEmoteHiders[fromPos] != null) {
+            pwEmoteHandler.removeCallbacks(pwSeatEmoteHiders[fromPos]);
+        }
+        pwSeatEmoteExpireAt[fromPos] = 0L;
+        Drawable frame = src.getDrawable();
+        src.setImageDrawable(null);
+        src.setVisibility(View.GONE);
+        if (frame == null || remain <= 0L) return;
+        if (pwSeatEmoteHiders[toPos] != null) {
+            pwEmoteHandler.removeCallbacks(pwSeatEmoteHiders[toPos]);
+        }
+        dst.setImageDrawable(frame);
+        dst.setVisibility(View.VISIBLE);
+        pwSeatEmoteExpireAt[toPos] = now + remain;
+        if (pwSeatEmoteHiders[toPos] != null) {
+            pwEmoteHandler.postDelayed(pwSeatEmoteHiders[toPos], remain);
         }
     }
 
@@ -224,6 +284,7 @@ abstract class PlayerWaitingDialogBase {
         for (int i = 0; i < 4; i++) {
             if (pwSeatEmoteHiders[i] != null) pwEmoteHandler.removeCallbacks(pwSeatEmoteHiders[i]);
             if (pwSeatEmoteBubbles[i] != null) pwSeatEmoteBubbles[i].setVisibility(View.GONE);
+            pwSeatEmoteExpireAt[i] = 0L;
         }
     }
 
@@ -236,7 +297,7 @@ abstract class PlayerWaitingDialogBase {
         }
         Toast toast = Toast.makeText(context, sb.toString(), Toast.LENGTH_SHORT);
         toast.setGravity(Gravity.END | Gravity.CENTER_VERTICAL, 0, 0);
-        toast.show();
+        SafeToast.show(toast);
     }
     public void setTagPlayersVisible(boolean visible) {
         if (layoutTagPlayers != null) {
@@ -288,10 +349,9 @@ abstract class PlayerWaitingDialogBase {
     public void resetPlayerWaitingState() {
         hideAllSeatEmotes();
         stopScriptLoadMonitor();
-        if (etPwPlayer1Name != null) etPwPlayer1Name.setText("");
-        if (etPwPlayer2Name != null) etPwPlayer2Name.setText("");
-        if (etPwPlayer3Name != null) etPwPlayer3Name.setText("");
-        if (etPwPlayer4Name != null) etPwPlayer4Name.setText("");
+        if (etPwLobbyChatInput != null) etPwLobbyChatInput.setText("");
+        for (int i = 0; i < seatRawNames.length; i++) seatRawNames[i] = "";
+        refreshSeatNames();
         if (chkPwPlayer1Ready != null) {
             chkPwPlayer1Ready.setChecked(false);
             chkPwPlayer1Ready.setOnCheckedChangeListener(null);
@@ -328,49 +388,68 @@ abstract class PlayerWaitingDialogBase {
             tvWatchCount.setText(mStringManager.getSystemString(1253, "当前观战人数: ") + 0);
 
         updateSelfCheckboxInteractivity();
+        updateDuelistModeButtonState();
+    }
+
+    /** 按席位下标取席位名框视图，未创建/越界返回 null */
+    protected TextView seatNameView(int pos) {
+        switch (pos) {
+            case 0:
+                return etPwPlayer1Name;
+            case 1:
+                return etPwPlayer2Name;
+            case 2:
+                return etPwPlayer3Name;
+            case 3:
+                return etPwPlayer4Name;
+            default:
+                return null;
+        }
+    }
+
+    /** 当前是否开启「隐藏玩家昵称」（设置页 chkHideNickName，对齐 gframe hide_player_name） */
+    protected static boolean isHideNickName() {
+        return AppsSettings.get().getIntSettings("chkHideNickName", 0) == 1;
+    }
+
+    /**
+     * 席位展示文本：空位为空串，开启隐藏昵称时以 [********] 代替真名。
+     * <p>纯单人（左右互搏）建主例外：该模式下房主一人代控全部席位，席位上展示的是房主
+     * 自己代选的卡组名而非他人昵称，遮蔽后会无法分辨哪席位挂了哪套卡组，故 solo 不遮蔽。
+     */
+    protected String seatDisplayName(int pos) {
+        String name = getPlayerName(pos);
+        if (name.isEmpty()) return "";
+        if (soloMode || !isHideNickName()) return name;
+        return HIDDEN_SEAT_NAME;
+    }
+
+    /**
+     * 隐藏玩家昵称开关切换后即时重渲染四个席位名（由 {@code GameSettingsApplier.apply} 调用）：
+     * 真名留在 {@link #seatRawNames}，此处只按新设置重写展示文本。
+     */
+    public void refreshSeatNames() {
+        for (int i = 0; i < seatRawNames.length; i++) {
+            TextView seat = seatNameView(i);
+            if (seat != null) seat.setText(seatDisplayName(i));
+        }
     }
 
     public void setPlayerName(int pos, String name) {
-        TextView seat = null;
-        switch (pos) {
-            case 0:
-                seat = etPwPlayer1Name;
-                break;
-            case 1:
-                seat = etPwPlayer2Name;
-                break;
-            case 2:
-                seat = etPwPlayer3Name;
-                break;
-            case 3:
-                seat = etPwPlayer4Name;
-                break;
-        }
+        if (pos < 0 || pos >= seatRawNames.length) return;
+        seatRawNames[pos] = name == null ? "" : name;
+        TextView seat = seatNameView(pos);
         if (seat == null) return;
-        seat.setText(name);
+        seat.setText(seatDisplayName(pos));
         // 玩家加入(名字非空)时叠加半透明色提醒该席位已被占据，离开/清空时恢复透明
-        seat.setBackground(TextUtils.isEmpty(name) ? context.getDrawable(R.drawable.ygopro_selected_background) : context.getDrawable(R.drawable.ygopro_base_background));
+        seat.setBackground(TextUtils.isEmpty(seatRawNames[pos]) ? context.getDrawable(R.drawable.ygopro_selected_background) : context.getDrawable(R.drawable.ygopro_base_background));
         // 席位占用/释放即时重估“/ai”按钮：玩家进入/离开/换席都会经过这里
         updateAiSummonButtonState();
     }
 
+    /** 席位原始昵称（非展示名）：遮蔽只作用于席位文本，观战登记与踢人判定需真名 */
     public String getPlayerName(int pos) {
-        TextView nameField = null;
-        switch (pos) {
-            case 0:
-                nameField = etPwPlayer1Name;
-                break;
-            case 1:
-                nameField = etPwPlayer2Name;
-                break;
-            case 2:
-                nameField = etPwPlayer3Name;
-                break;
-            case 3:
-                nameField = etPwPlayer4Name;
-                break;
-        }
-        return nameField != null ? nameField.getText().toString() : "";
+        return (pos >= 0 && pos < seatRawNames.length) ? seatRawNames[pos] : "";
     }
 
     public void setPlayerReady(int pos, boolean ready) {
@@ -386,6 +465,8 @@ abstract class PlayerWaitingDialogBase {
                     btnPwReady.setBackground(ready ? context.getDrawable(R.drawable.sbutton_p) : context.getDrawable(R.drawable.sbutton));
                 }
                 updateDeckSelectButtonState();
+                // 自身准备态变化：TAG 切席键可用性随之重估（已准备不可切席）
+                updateDuelistModeButtonState();
             }
             checkboxes[pos].setChecked(ready);
         }
@@ -398,23 +479,8 @@ abstract class PlayerWaitingDialogBase {
     }
 
     public void movePlayer(int fromPos, int toPos) {
-        String name;
-        switch (fromPos) {
-            case 0:
-                name = etPwPlayer1Name != null ? etPwPlayer1Name.getText().toString() : "";
-                break;
-            case 1:
-                name = etPwPlayer2Name != null ? etPwPlayer2Name.getText().toString() : "";
-                break;
-            case 2:
-                name = etPwPlayer3Name != null ? etPwPlayer3Name.getText().toString() : "";
-                break;
-            case 3:
-                name = etPwPlayer4Name != null ? etPwPlayer4Name.getText().toString() : "";
-                break;
-            default:
-                name = "";
-        }
+        // 取真名而非席位文本：开启隐藏昵称后席位框里是 [********]，直接读会把遮蔽名搬进目标席位
+        String name = getPlayerName(fromPos);
 
         boolean wasReady = false;
         CheckBox[] checkboxes = {chkPwPlayer1Ready, chkPwPlayer2Ready, chkPwPlayer3Ready, chkPwPlayer4Ready};
@@ -428,13 +494,7 @@ abstract class PlayerWaitingDialogBase {
     }
 
     public void refreshPlayerDisplay() {
-        for (int i = 0; i < 4; i++) {
-            String name = getPlayerName(i);
-            if (etPwPlayer1Name != null && i == 0) etPwPlayer1Name.setText(name);
-            if (etPwPlayer2Name != null && i == 1) etPwPlayer2Name.setText(name);
-            if (etPwPlayer3Name != null && i == 2) etPwPlayer3Name.setText(name);
-            if (etPwPlayer4Name != null && i == 3) etPwPlayer4Name.setText(name);
-        }
+        refreshSeatNames();
 
         if (selfPos < 4) {
             if (btnPwReady != null) {
@@ -462,6 +522,7 @@ abstract class PlayerWaitingDialogBase {
 
         updateSelfCheckboxInteractivity();
         updateStartButtonState();
+        updateDuelistModeButtonState();
     }
 
     protected int findNextEmptyPos(int currentPos) {
@@ -564,6 +625,19 @@ abstract class PlayerWaitingDialogBase {
             btnPwDeckSelect.setTextColor(isSelfReady ? Color.GRAY : Color.WHITE);
         }
     }
+
+    /**
+     * “→决斗者”按钮可用性（用户规格）：TAG 模式下未勾选准备才能切席（已准备时服务端
+     * TagDuel::ToDuelist 直接拒绝切席），取消准备后恢复可用；非 TAG 模式只有观战者可
+     * →决斗者入座（决斗者不允许再切席）。观战席位恒可入座。
+     */
+    protected void updateDuelistModeButtonState() {
+        if (btnPwDuelistMode == null) return;
+        boolean spectator = selfPos >= 4;
+        boolean enabled = spectator || (isTagMode && !isSelfReady);
+        btnPwDuelistMode.setEnabled(enabled);
+        btnPwDuelistMode.setTextColor(enabled ? Color.WHITE : Color.GRAY);
+    }
     /** 静默同步自身 ready checkbox 并重新评估开始按钮可用状态（不触发重发卡组的监听回调） */
     protected void syncSelfCheckboxAndStartState(CheckBox[] checkboxes) {
         if (selfPos < 0 || selfPos >= checkboxes.length) return;
@@ -599,7 +673,7 @@ abstract class PlayerWaitingDialogBase {
                     if (isChecked) {
                         // 房主随时准备都要立即上传卡组
                         if (!sendDeckIfLoaded()) {
-                            Toast.makeText(context, mStringManager.getSystemString(1406, "无效卡组。"), Toast.LENGTH_SHORT).show();
+                            SafeToast.show(context, mStringManager.getSystemString(1406, "无效卡组。"), Toast.LENGTH_SHORT);
                             buttonView.setChecked(false);
                             isSelfReady = false;
                             btnPwReady.setText(mStringManager.getSystemString(1218, "点击准备"));
@@ -625,6 +699,8 @@ abstract class PlayerWaitingDialogBase {
                     // 主机无 STOC_PLAYER_CHANGE 回环，必须在此重估开始按钮可用状态，
                     // 否则最后一名玩家（主机）经勾选框准备后开始按钮永远停留灰色
                     updateStartButtonState();
+                    // TAG 切席键随准备勾选即时点亮/置灰（已准备不可切席）
+                    updateDuelistModeButtonState();
                 });
             } else {
                 checkboxes[i].setEnabled(false);
@@ -645,7 +721,7 @@ abstract class PlayerWaitingDialogBase {
         if (soloMode) return true;
         List<List<Integer>> sec = parseDeckSections(currentDeckPath);
         if (sec == null) {
-            Toast.makeText(context, mStringManager.getSystemString(1406, "无效卡组"), Toast.LENGTH_SHORT).show();
+            SafeToast.show(context, mStringManager.getSystemString(1406, "无效卡组"), Toast.LENGTH_SHORT);
             return false;
         }
         if (listener != null) listener.onPlayerWaitingDeckUpdate(0, sec.get(0), sec.get(1), sec.get(2));

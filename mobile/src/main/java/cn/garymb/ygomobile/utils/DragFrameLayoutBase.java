@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -67,13 +68,25 @@ abstract class DragFrameLayoutBase extends FrameLayout {
         protected float dragTX, dragTY;
         protected float startDragTX, startDragTY;
         protected boolean dragging;
+        /** 拖拽起始阈值（px）覆写；&lt;=0 表示用全局默认 {@code DRAG_THRESHOLD}。
+         *  <p>默认值 8 是<b>像素</b>（高密度屏上丕至 3dp），手指按下时的 natural jitter 很容易越过；
+         *  一旦 dragging 置真就会给子视图补发 ACTION_CANCEL，本次按钮/列表点击就废掉。
+         *  同窗 overlay 子窗里点击（选分类/选卡组/确定）远比拖动频繁，因此由
+         *  {@link DraggablePopupHelper#createDraggableOverlay} 把它抬到可按 dp 计的幅度。 */
+        protected float dragThresholdPx = -1f;
         /** 本弹窗是否可拖动（默认 true；经 {@link #setDragEnabled(PopupWindow, boolean)} 按 dialog 禁用，
          *  用户规格：建主/局域网/单机/录像/玩家等待对齐 C++ 定位弹窗不可拖） */
         protected boolean dragEnabled = true;
+        /** 拖拽落点是否持久化到 prefs（默认 true）：右上角锚定类层（如决斗记录）不走
+         *  centerRegionId 登记（避免 onSizeChanged/IME 升降误走居中重锚），但全屏包装窗口
+         *  若被回放成 showAtLocation 绝对偏移会把整层推离屏幕，故只保留会话内平移 */
+        protected boolean dragPersistsPosition = true;
         protected boolean touchOnScrollable;
         protected boolean childConsumedDown;
-        /** 本层所属 PopupWindow：点击置顶时重排其窗口层级 */
-        protected PopupWindow hostPopup;
+        /** 本层所属窗口宿主（{@link android.widget.PopupWindow} 或 {@link DialogWindowHost} 的 Dialog）：
+         *  供区域重锚的在显/抬升守卫与点击置顶时重排其窗口层级；经 {@link PopupHost} 与具体窗口
+         *  类型解耦，使 Dialog 宿主也能拿到这三项能力 */
+        protected PopupHost hostPopup;
         /** 兜底转发目标（Activity decorView），null 表示不转发 */
         protected View passThroughTarget;
         /** 当前手势的转发目标：null 表示由本层自行处理 */
@@ -123,6 +136,12 @@ abstract class DragFrameLayoutBase extends FrameLayout {
         protected float preCollapseTY;
         /** 本次手势 DOWN 是否落在收缩横条/把手上：是则整体禁用拖拽逻辑 */
         protected boolean touchOnCollapseWidget;
+        /** 本次手势 DOWN 是否落在手势独占视图（卡片图等）上：是则整体禁用拖拽，手势归子视图
+         *  （按住卡片滑动可跳卡切换详情，不能被拖窗抢占，见 DraggablePopupHelper#registerGestureExclusiveView） */
+        protected boolean touchOnExclusiveChild;
+        /** 本次手势 DOWN 是否落在钉底子视图（等待弹窗的大厅聊天行）上：是则整体禁用拖拽，
+         *  输入框滑动选字/按钮点击不受拖窗影响，行始终贴住窗口底缘 */
+        protected boolean touchOnPinnedChild;
         /** 收缩横条的布局补偿监听目标（旋转重建后聊天输入框/区域尚未布局时挂一次性重锚，按实例去重） */
         protected final List<View> collapseAnchorWatches = new ArrayList<>();
 
@@ -133,8 +152,19 @@ abstract class DragFrameLayoutBase extends FrameLayout {
             setClipChildren(false);
         }
 
-        void setHostPopup(PopupWindow popup) {
-            this.hostPopup = popup;
+        void setHostPopup(PopupHost host) {
+            this.hostPopup = host;
+        }
+
+        /**
+         * 宿主窗口此刻是否处于 {@link ImePopupAdjuster} 的输入法抬升态：区域锚定据此让路
+         *（抬升期间内容按贴住抬高后的聊天输入框临时定位，锚定 margin 会把内容拉回去造成重叠）。
+         * Dialog 宿主的适配器恒返回 false（它的抬高由 宿主抬升 以 translationY 实现，
+         * 与 margin 正交，两者不互踩）。
+         */
+        boolean isHostImeAdjusted() {
+            PopupHost host = hostPopup;
+            return host != null && host.isImeAdjusted();
         }
 
         void setPassThroughTarget(View target) {
@@ -150,10 +180,64 @@ abstract class DragFrameLayoutBase extends FrameLayout {
             }
         }
 
+        /** 拖拽落点是否写入 prefs 持久化（见 {@link #dragPersistsPosition}） */
+        void setDragPersistPosition(boolean persist) {
+            this.dragPersistsPosition = persist;
+        }
+
+        /** 覆写拖拽起始阈值（px）：传 &lt;=0 回到全局默认 */
+        void setDragThresholdPx(float px) {
+            this.dragThresholdPx = px;
+        }
+
+        /**
+         * 标记本层为「父窗同窗 overlay」（{@link DraggablePopupHelper#createDraggableOverlay}）：
+         * 旋转重排后强制回真居中并清除拖拽记忆位（它没有自己的窗口锚点，旧方向绝对平移量
+         * 在新方向会把面板推出屏外，用户反馈的“旋转后不回居中”）。
+         */
+        void setOverlayLayer(boolean overlay) {
+            this.overlayLayer = overlay;
+        }
+
+        /** 见 {@link #setOverlayLayer(boolean)} */
+        protected boolean overlayLayer;
+
+        /**
+         * 本层是否正挂着同窗 overlay 子窗（选卡组窗、/ai 人机列表等）：挂着时本层暂停拖拽——
+         * 否则父窗包装层会先把手势判成拖窗并给子窗补发 ACTION_CANCEL，子窗拖不动、父窗反被拖走。
+         * 只停拖拽，不清已有平移量：父窗在此之前被拖到的位置保持不变。
+         */
+        protected boolean overlayChildShown;
+
+        /** 登记/解除「本层挂着同窗 overlay 子窗」（语义见 {@link #overlayChildShown}） */
+        void setOverlayChildShown(boolean shown) {
+            this.overlayChildShown = shown;
+            if (shown) {
+                // 挂上子窗时复位本层可能残留的未结束拖拽态，避免下一次手势沿用旧起点
+                dragging = false;
+                touchOnPinnedChild = false;
+            }
+        }
+
+        /**
+         * 钉在包装层底缘、不参与拖拽平移的子视图（等待弹窗的大厅聊天行）：
+         * 它必须始终贴住窗口底缘——键盘抬高窗口压缩时随底边上移、面板拖动时原地不动，
+         * 故 {@link #applyDragOffsetToChildren()} 跳过它，起拖判定也跳过其区域
+         * （见 DragFrameLayoutImpl#isTouchOnPinnedChild）。
+         */
+        protected View pinnedChild;
+
+        /** 登记钉底子视图（null 解除），语义见 {@link #pinnedChild} */
+        void setPinnedChild(View child) {
+            this.pinnedChild = child;
+        }
+
         /** 把拖拽平移量施加/清零到全部子视图（层自身保持铺满窗口，命中与转发不受拖拽影响） */
         protected void applyDragOffsetToChildren() {
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
+                // 钉底子视图（大厅聊天行）不随面板拖动：平移只作用于面板与收缩横条
+                if (child == pinnedChild) continue;
                 child.setTranslationX(dragTX);
                 child.setTranslationY(dragTY);
             }
@@ -219,12 +303,13 @@ abstract class DragFrameLayoutBase extends FrameLayout {
                     barMetrics(getContext())[2],
                     Gravity.TOP | Gravity.START);
             collapseBar.setVisibility(GONE);
-            // 点横条手动恢复：键盘抬起期间一律不响应（用户规格）——此刻展开会让铺满窗口
-            // 的弹窗重新盖住键盘区吞掉输入法触摸（真机结论），且键盘收起时还原序列本就会
-            // 自动展开输入法接管的收缩并复原窗口，抬起期间点击既失效又无必要；
-            // 输入法收起（ImePopupAdjuster.isImeUp()==false）后横条恢复可点
+            // 点横条手动恢复：键盘抬起期间直接展开会让铺满窗口的弹窗盖住键盘区、吞掉输入法
+            // 触摸（真机结论与用户规格），但询问类弹窗（是/否、连锁询问）被联动自动最小化成
+            // 横条后，这条「抬起期间一律不响应」会把玩家锁死：横条点不动、键盘又盖住时点与 6 按钮、
+            // 询问永远答不了，只能杀进程（用户反馈附帧：键盘弹起且询问窗只剩一条 ▼ 横条）。
+            // 故先收起输入法再展开：键盘已退场就不存在遮挡输入法的问题，死局同时解开。
             collapseBar.setOnClickListener(v -> {
-                if (ImePopupAdjuster.isImeUp()) return;
+                if (ImePopupAdjuster.isImeUp()) hideSoftInput();
                 setCollapsed(false);
             });
             addView(collapseBar, blp);
@@ -257,6 +342,17 @@ abstract class DragFrameLayoutBase extends FrameLayout {
 
         void setCollapseTitle(String title) {
             setBarTitle(collapseBar, title);
+        }
+
+        /** 收起当前输入法：横条在键盘抬起期间被点按时，先让键盘退场再展开弹窗 */
+        private void hideSoftInput() {
+            Activity act = resolveActivity(getContext());
+            if (act == null || act.getWindow() == null) return;
+            View decor = act.getWindow().getDecorView();
+            if (decor == null || decor.getWindowToken() == null) return;
+            InputMethodManager imm = (InputMethodManager)
+                    act.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(decor.getWindowToken(), 0);
         }
 
         protected void setCollapsed(boolean doCollapse) {
@@ -368,20 +464,21 @@ abstract class DragFrameLayoutBase extends FrameLayout {
                 }
             }
             // 水平：在区域内居中（旋转重建后按新坐标重解）；无宽度快照时取区域宽；
-            // 区域不可用才退回内容原左缘快照；两种情形都限幅到屏宽，杜绝转屏后横条整条偏出屏外
+            // 区域不可用才退回内容原左缘快照；两种情形都限幅到屏宽，杜绕转屏后横条整条偏出屏外。
+            // 区域与本身的屏幕位置一律用同一个 API（getLocationOnScreen）求解：旧写法把
+            // decor.getLocationOnScreen() 与 region.getLocationInWindow() 相加，而两者都已含
+            // 整窗平移（ViewRootImpl.mCurScrollY，输入法抬升时由框架下发），该平移被重复计入
+            // 一次，横条连同“本层吞掉哪些点”的命中区整体偏一个固定量（用户反馈的点击偏移）
             int barW = collapseBarWidth;
             int left;
             View region = resolveCollapseRegion();
             if (region != null) {
                 if (barW <= 0 || barW > region.getWidth()) barW = region.getWidth();
                 int[] regLoc = new int[2];
-                region.getLocationInWindow(regLoc);
-                View decor = resolveActivityDecorView(getContext());
-                int[] decorLoc = new int[2];
-                if (decor != null) decor.getLocationOnScreen(decorLoc);
+                region.getLocationOnScreen(regLoc);
                 int[] myLoc = new int[2];
                 getLocationOnScreen(myLoc);
-                left = decorLoc[0] + regLoc[0] + (region.getWidth() - barW) / 2 - myLoc[0];
+                left = regLoc[0] + (region.getWidth() - barW) / 2 - myLoc[0];
             } else {
                 left = Math.max(0, collapseBarLeft);
             }
@@ -516,15 +613,23 @@ abstract class DragFrameLayoutBase extends FrameLayout {
                 content.setLayoutParams(flp);
             }
             content.requestLayout();
-            if (centerRegionId != View.NO_ID && hostPopup != null) {
+            // 同窗 overlay 层：旋转后一律回真居中并清掉拖拽记忆位（用户规格）——它没有自己的
+            // 窗口锦点，旧方向的绝对平移量在新方向会把面板推到屏外，且叠加到新尺寸上就不居中
+            if (overlayLayer && (dragTX != 0f || dragTY != 0f)) {
+                clearDragOffset();
+                prefs.edit().remove(dialogId + PREF_X).remove(dialogId + PREF_Y).apply();
+            }
+            if (centerRegionId != View.NO_ID && hostPopup != null && hostPopup.isShowing()) {
                 View region = centerRegionRef != null ? centerRegionRef.get() : null;
                 if (region == null || !region.isAttachedToWindow()) {
                     Activity act = resolveActivity(getContext());
                     region = act != null ? act.findViewById(centerRegionId) : null;
                 }
                 if (region != null) {
-                    if (dockLeftInRegion) dockPopupInRegionLeft(hostPopup, region);
-                    else centerPopupInRegion(hostPopup, region);
+                    // 重锚走包装层版本（屏幕坐标解算）：Dialog 宿主下区域属 Activity 窗、本层属
+                    // Dialog 窗，不能再以 region.getRootView() 为窗口参照
+                    if (dockLeftInRegion) dockWrapperInRegionLeft(this, region);
+                    else centerWrapperInRegion(this, region);
                 }
             }
             if (collapsible) {
@@ -549,6 +654,19 @@ abstract class DragFrameLayoutBase extends FrameLayout {
         }
 
         /**
+         * 摘出静态归属列表：ACTIVE_LAYERS 是跨弹窗共享的静态表（决定「触点属于哪一层、哪一层置顶」），
+         * 早前只在 onAttachedToWindow 去重、没有退出路径，故每个显示过的弹窗包装层都永久驻留，
+         * 随对局数不断累积（既漏持有整棵视图树与 Context，也让逐层遍历越来越长）。
+         * 多层置顶与还原失败重建的 removeView+addView 只是一次原地重排，本回调随之重新登记到表尾，
+         * 仍保持「末尾 = 最上层」语义，不改变弹窗自身的显示状态。
+         */
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            ACTIVE_LAYERS.remove(this);
+        }
+
+        /**
          * 输入法弹出/收起使本全窗口包装层高度变化（PopupWindow ADJUST_RESIZE 下窗口被 IME 压缩/还原）：
          * 按当前几何重新解算区域定位——弹出时内容随可见区域上移、露出被键盘遮挡的输入框，收起时窗口
          * 还原并重新贴回区域中心，杜绝「输入法把 dialog 顶起后不回位」。区域锚定与贴左缘各自的重算与
@@ -564,7 +682,14 @@ abstract class DragFrameLayoutBase extends FrameLayout {
             }
         }
 
-        /** 按当前区域几何重新解算本弹窗内容定位（输入法升降、可见区域变化后回到应有位置） */
+        /**
+         * 按当前区域几何重新解算本弹窗内容定位（输入法升降、可见区域变化后回到应有位置）。
+         * <p>本层就是包装层，改走 {@link #centerWrapperInRegion} / {@link #dockWrapperInRegionLeft}
+         * 系列而非 PopupWindow 版，
+         * 是为了让 Dialog 宿主（{@link DialogWindowHost}）的 lobby 窗也拿到同样的 IME 升降后重锚：
+         * 旧写法只能重锚 PopupWindow，Dialog 路径下 {@code hostPopup} 从未被赋值，区域锚定与
+         * 升降重锚静默失效（ lobby 窗靠整屏居中暂未暴露）。
+         */
         protected void reanchorToRegion() {
             View region = centerRegionRef != null ? centerRegionRef.get() : null;
             if (region == null || !region.isAttachedToWindow()) {
@@ -572,8 +697,8 @@ abstract class DragFrameLayoutBase extends FrameLayout {
                 region = act != null ? act.findViewById(centerRegionId) : null;
             }
             if (region == null) return;
-            if (dockLeftInRegion) dockPopupInRegionLeft(hostPopup, region);
-            else centerPopupInRegion(hostPopup, region);
+            if (dockLeftInRegion) dockWrapperInRegionLeft(this, region);
+            else centerWrapperInRegion(this, region);
         }
 }
 

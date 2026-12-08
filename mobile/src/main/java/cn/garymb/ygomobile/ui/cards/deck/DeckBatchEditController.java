@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -15,6 +16,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import cn.garymb.ygomobile.Constants;
 
 /**
  * 卡组编辑页“批量勾选模式”的控制器（长按进入 / 点击勾选 / 按住整组拖动）。
@@ -102,6 +105,8 @@ public class DeckBatchEditController implements RecyclerView.OnItemTouchListener
     /** hitPoint 的复用容器，避免每次 MOVE 新建数组 */
     private final float[] hit = new float[2];
     private float downRawX, downRawY;
+    /** 本次按下的事件时间戳（长按门槛判定基准；0 = 手指已抬起或本监听没收到过 DOWN） */
+    private long downEventTime;
     private int anchorPos = RecyclerView.NO_POSITION;
     private boolean dragging;
     /**
@@ -222,6 +227,10 @@ public class DeckBatchEditController implements RecyclerView.OnItemTouchListener
         }
         //同一手势可能被两条长按链路先后回调，短窗口内只认第一次
         long now = android.os.SystemClock.uptimeMillis();
+        // 长按门槛闸门：GestureDetector 那条固定在系统 500ms 到点，不拦就会抢在门槛之前进多选，
+        // 把「按住—看清—再拖动」打断成整组搬运；未达门槛一律不认，到点由 ItemTouchHelperPlus
+        // 那条（按 Constants.LONG_PRESS_DRAG 计时）统一触发
+        if (downEventTime <= 0L || now - downEventTime < Constants.LONG_PRESS_DRAG) return false;
         if (now - lastLongPressHandledAt < LONG_PRESS_DEBOUNCE_MS) return false;
         if (!deckAdapater.isBatchMode()) {
             if (pos < 0 || deckAdapater.batchCardAt(pos) == null) return false;
@@ -284,6 +293,13 @@ public class DeckBatchEditController implements RecyclerView.OnItemTouchListener
             return true;
         }
         final int action = e.getActionMasked();
+        // 按住时长基准任何模式都要记：非批量模式下下面会提前 return，而 GestureDetector
+        // 那条固定 500ms 的长按链正是靠这里的时间戳被上面的门槛拦下
+        if (action == MotionEvent.ACTION_DOWN) {
+            downEventTime = e.getEventTime();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            downEventTime = 0L;
+        }
         // 抬手兜底：部分 RecyclerView 版本只把 UP/CANCEL 回灌给 onInterceptTouchEvent（见
         // ItemTouchHelperPlus 的同样写法），此处一并交给 onTouchEvent 收尾；
         // onTouchEvent 以 dragging 作门，重复调用不会二次落子
@@ -450,9 +466,14 @@ public class DeckBatchEditController implements RecyclerView.OnItemTouchListener
 
     private Bitmap snapshot(View view) {
         if (view == null || view.getWidth() <= 0 || view.getHeight() <= 0) return null;
-        Bitmap bmp = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-        view.draw(new Canvas(bmp));
-        return bmp;
+        try {
+            Bitmap bmp = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+            view.draw(new Canvas(bmp));
+            return bmp;
+        } catch (Throwable t) {
+            // 内存紧张时位图分配可能直接抛 OOM：该卡不出浮层即可，不能让整组拖动/删卡把进程拖崩
+            return null;
+        }
     }
 
     /** 整组平移：锚点浮层回到“手指减去抓取偏移”的屏幕位置，其余按各自记录的相对偏移跟随 */
@@ -468,22 +489,44 @@ public class DeckBatchEditController implements RecyclerView.OnItemTouchListener
         }
     }
 
-    /** 结束或取消拖动：移除全部浮层、复位删除区悬停态并回收位图。以 dragging 作门，方法幂等可重复调用 */
+    /**
+     * 结束或取消拖动：移除全部浮层、复位删除区悬停态并回收位图。以 dragging 作门，方法幂等可重复调用。
+     * <p>
+     * 位图回收是本流程唯一会主动释放仍在屏幕上的资源的步骤：必须先从浮层的
+     * <b>真实父级</b>（窗口重建/旋转后未必还是创建时的 decorView）摘除并断开
+     * ImageView 的 Drawable 引用，再回收位图；否则系统可能拿已回收的位图再画一帧，
+     * 直接以“trying to use a recycled bitmap”闪退（批量拖到删除区松手删卡时最容易撞上）。
+     */
     private void cancelDrag() {
         if (!dragging && layers.isEmpty()) return;
-        for (ImageView layer : layers) {
-            if (decorView != null) decorView.removeView(layer);
+        try {
+            for (ImageView layer : layers) {
+                ViewParent parent = layer.getParent();
+                if (parent instanceof ViewGroup) {
+                    ((ViewGroup) parent).removeView(layer);
+                }
+                // 先断位图引用：下面的 recycle 之后即便旧窗口还有一帧，也不再通过浮层碰这张位图
+                layer.setImageDrawable(null);
+            }
+            layers.clear();
+            offsets.clear();
+            for (Bitmap bmp : bitmaps) {
+                try {
+                    bmp.recycle();
+                } catch (Throwable ignore) {
+                    // 位图已被系统回收或仍被其它绘制引用：交给 GC，不因收尾再崩一次
+                }
+            }
+            bitmaps.clear();
+        } finally {
+            // 无论上一步是否抛异常，拖拽态必须复位，否则后续手势会卡在“拖拽中”永远收不了尾
+            decorView = null;
+            dragging = false;
+            anchorPos = RecyclerView.NO_POSITION;
+            anchorW = 0f;
+            anchorH = 0f;
+            cancelDeleteZoneHover();
         }
-        layers.clear();
-        offsets.clear();
-        for (Bitmap bmp : bitmaps) bmp.recycle();
-        bitmaps.clear();
-        decorView = null;
-        dragging = false;
-        anchorPos = RecyclerView.NO_POSITION;
-        anchorW = 0f;
-        anchorH = 0f;
-        cancelDeleteZoneHover();
     }
     //endregion
 }

@@ -203,6 +203,13 @@
     <string name="select_deck">Click here to select Deck</string>
     <string name="solo_mode">Solo Mode</string>
     <string name="bot_p2_deck_label">P2 Deck:</string>
+    <!-- 等待提示主语：gframe 系统串 1390~1392（等待行动中…）不带占位符，故本串只提供
+         「等待<某人>行动中」骨架，末尾省略号仍按系统串的轮换帧数拼在后面 -->
+    <string name="duel_waiting_player">Waiting for %1$s</string>
+    <!-- 点击双方血条的信息气泡（对齐 gframe event_handler.cpp 悬停玩家区的 stTip）：tag 模式列出
+         队友昵称，「行动中」标出该队此刻在场行动的选手；先攻/后攻直接用系统串 100/101 -->
+    <string name="lp_tip_teammate">Teammate: %1$s</string>
+    <string name="lp_tip_acting">(acting)</string>
     <string name="bot_tag_max_select">TAG mode allows up to 3 AI opponents. Tap a selected item to cancel it before swapping.</string>
     <string name="bot_favorite_added">Favorited %1$s, moved to the top of the list</string>
     <string name="bot_favorite_removed">Removed %1$s from favorites, returned to its original position</string>
@@ -302,11 +309,43 @@
     <string name="superpre_inc_network_failed">Network failure. The %1$s downloaded so far is kept; tap Download again when the network is back</string>
     <string name="superpre_inc_network_failed_nothing_kept">Network failure. Tap Download again when the network is back</string>
     <string name="superpre_inc_try_later">A new pre-release version is being published. Please try again in a few minutes</string>
+    <string name="superpre_inc_no_space">Not enough storage space. The %1$s downloaded so far is kept; free up space and tap Download again</string>
+    <string name="superpre_inc_no_space_nothing_kept">Not enough storage space. Free up space and tap Download again</string>
     <string name="superpre_inc_long_press_tip">Long-press the download button to choose a full download.</string>
     <string name="superpre_inc_choose_title">Choose how to download</string>
     <string name="superpre_inc_choose_message">Incremental: download the files that changed.\nFull download: the whole pre-release package again, the original way.</string>
     <string name="superpre_inc_choose_incremental">Incremental</string>
     <string name="superpre_inc_choose_full">Full download</string>
+    <string name="self_update_now">In-app update</string>
+    <string name="self_update_checking">Connecting...</string>
+    <string name="self_update_downloading">Downloading the new version %1$d%% (%2$s / %3$s)</string>
+    <string name="self_update_retrying">Network unstable, reconnecting...</string>
+    <string name="self_update_verifying">Verifying the package...</string>
+    <string name="self_update_background">Background</string>
+    <string name="self_update_background_tip">The download continues in the background and pauses during duels. When it is done, install it from the notification or Check update</string>
+    <string name="self_update_network_failed">Network failure. The %1$s downloaded so far is kept; tap Retry when the network is back</string>
+    <string name="self_update_network_failed_nothing_kept">Network failure. Tap Retry when the network is back</string>
+    <string name="self_update_retry">Retry</string>
+    <string name="self_update_failed">The in-app update did not succeed. You can use NetDisk Page instead</string>
+    <string name="self_update_no_space">Not enough storage: about %1$s more is needed</string>
+    <string name="self_update_cancelled">Cancelled. The downloaded part is kept</string>
+    <string name="self_update_install_failed">Installation did not complete. Tap In-app update to try again, or use NetDisk Page</string>
+    <string name="self_update_install_cancelled">Installation cancelled. Tap In-app update to install</string>
+    <string name="settings_self_update">Allow in-app updates</string>
+    <string name="settings_self_update_summary">Download and install new versions inside the app instead of the browser; needs \"Install unknown apps\"</string>
+    <string name="self_update_permission_message">In-app update needs permission to \"Install unknown apps\". It is only used to install new versions of this app, and the system still asks you to confirm every installation. Open settings now?</string>
+    <string name="self_update_permission_go">Open settings</string>
+    <string name="self_update_permission_denied">\"Install unknown apps\" was not allowed; in-app update stays off</string>
+    <string name="self_update_paused_duel">Paused during the duel; continues after you leave it</string>
+    <string name="self_update_ready">The new version has been downloaded</string>
+    <string name="self_update_ready_notify">The new version has been downloaded. Tap to install</string>
+    <string name="self_update_ready_after_duel">The new version has been downloaded. You can install it after the duel</string>
+    <string name="self_update_metered_paused">Switched to mobile data, so the download is paused. Open the app to continue</string>
+    <string name="self_update_disabled_revoke">In-app update is off. This app is still allowed to \"Install unknown apps\"; you can turn that off in system settings</string>
+    <string name="self_update_install">Install</string>
+    <string name="self_update_later">Later</string>
+    <string name="self_update_metered">You are on mobile data. %1$s still needs to be downloaded. Continue?</string>
+    <string name="self_update_metered_continue">Continue</string>
     <string name="DuelAssistant">DuelAssiatant is On</string>
     <string name="masterrule">Master Rule</string>
     <string name="tutorial">Soft Tutorial</string>
@@ -396,6 +435,8 @@
     <string name="title_delete_ex">delete expansions</string>
     <string name="about_delete_ex">if you need to delete all expansion cards</string>
     <string name="file_installed">file loaded</string>
+    <string name="replay_blocked_in_duel">A duel is in progress. Leave it first, then you can watch the replay.</string>
+    <string name="single_blocked_in_duel">A duel is in progress. Leave it first, then you can start a Single Duel.</string>
     <string name="ask_delete_ex">Click OK to confirm the deletion</string>
     <string name="label_ot_TCG">TCG</string>
     <string name="label_ot_OCG">OCG</string>

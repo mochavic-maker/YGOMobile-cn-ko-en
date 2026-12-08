@@ -2,6 +2,7 @@ package cn.garymb.ygomobile.game.engine;
 
 import android.util.Log;
 
+import cn.garymb.ygomobile.network.YGOProtocol;
 import cn.garymb.ygomobile.render.card.CardDetailPanel;
 
 /** 对局视角管理（自 GameEngine 拆出）：本地视角显示名/座位昵称绑定、观战判定与切视角；状态（playerInfos/seatNames/tagPlayer/duelIsFirst/pendingSpectatorSwap）仍留在引擎，构造注入引擎引用。 */
@@ -150,6 +151,59 @@ public class DuelViewpointManager {
         String tmpNameTag = a.nameTag;
         a.nameTag = b.nameTag;
         b.nameTag = tmpNameTag;
+        // 同上：观战手动切视角也是左右换位，tag_player（本地视角左右侧索引）随名字一并对调
+        boolean tmpTagPlayer = engine.tagPlayer[0];
+        engine.tagPlayer[0] = engine.tagPlayer[1];
+        engine.tagPlayer[1] = tmpTagPlayer;
+    }
+
+    /**
+     * 观战中途接入后的对局语境引导：服务端已把当前局面定向补发给本端（reload + 各区刷新，由
+     * {@code STOC_FIELD_FINISH} 或落地的 {@code MSG_RELOAD_FIELD} 触发本方法），而本端从未收过
+     * {@code STOC_DUEL_START}：{@code duelStarted}/{@code inDuel} 仍为假、决斗界面也没显示，
+     * 补发的场面只能积在数据层。本方法补齐语境并切进决斗界面。
+     * <p>观战身份按房间模式与 selfType 直接判定，不走 {@link #isSpectator()}：后者读
+     * {@code field.isTag}，而该赋值在从未收过的 STOC_DUEL_START 里，中途接入时还是上一场的残留值。
+     * <p>已在对局语境（{@code duelStarted}）时整体空转：快照对老席位只是场面重建，不该再把
+     * tag 行动位与昵称绑定回退到开局态。
+     *
+     * @return true 表示本次完成了首次进入（调用方才需按快照的换边位定档视角）
+     */
+    public boolean enterSpectatorDuelFromSnapshot() {
+        int st = engine.client.selfType;
+        if (engine.duelStarted || engine.replayMode || engine.isSingleMode
+                || st <= (engine.gameMode == 2 ? 3 : 1)) {
+            return false;
+        }
+        engine.duelStarted = true;
+        // 没有开局帧可置 inDuel，只能在此补：堆叠自愈（restoreStartPilesIfPending）与观战
+        // 切视角的前置判据都看它，不补则中途接入的观战一切界面就丢回空堆
+        engine.inDuel = true;
+        engine.siding = false;
+        engine.duelStage = YGOProtocol.DUEL_STAGE_DUELING;
+        engine.field.isTag = engine.gameMode == 2;
+        engine.tagPlayer[0] = false;
+        engine.tagPlayer[1] = false;
+        // 未收 STOC_DUEL_START 就没有昵称绑定点，按大厅座位补一次（reload 落地的 LP/张数
+        // 已按本地视角写入，两边不会错位）
+        engine.bindViewNames();
+        engine.applySpectatorViewNames();
+        engine.setEngineState(GameEngine.GameState.DUELING);
+        return true;
+    }
+
+    /**
+     * 快照落地的观战按服务端换边真值定档视角（仅首次进入时调）：中途接入的观战没收到开局帧，
+     * 快照整批只能按默认的 {@code duelIsFirst=true} 映射；本局若换过边，这里走与观战“切换视角”
+     * 完全同一条整场翻转（场地两席 + 昵称 + LP + 回合方 + 堆叠留存），等价于开局帧 0x11 的效果，
+     * 否则两侧名字会与各自的 LP/卡组错位。
+     */
+    public void applySnapshotViewSwap(boolean swapped) {
+        engine.tpSwapped = swapped;
+        if (engine.duelIsFirst == !swapped) {
+            return;
+        }
+        performSpectatorSwap();
     }
 
     /** 观战视角交换（client_field.cpp ReplaySwap 实况版，与 ReplayPlayer.performSwapField 同构）：duelIsFirst 翻转 + field.swapField() + 昵称/LP 对调；仅在主线程派发链内调用 */
@@ -165,10 +219,14 @@ public class DuelViewpointManager {
         String tmpName = a.name;
         a.name = b.name;
         b.name = tmpName;
-        // tag 队友名随视角一并左右对调（对齐 C++ ReplaySwap 的 hostname_tag↔clientname_tag swap）
         String tmpNameTag = a.nameTag;
         a.nameTag = b.nameTag;
         b.nameTag = tmpNameTag;
+        // tag_player 同为本地视角左右侧索引（displayName 按 localIdx 取），两支队左右换位后
+        // 「哪一侧此刻由队友在场」必须随 names 一同对调，否则切视角后两侧名字错一位
+        boolean tmpTagPlayer = engine.tagPlayer[0];
+        engine.tagPlayer[0] = engine.tagPlayer[1];
+        engine.tagPlayer[1] = tmpTagPlayer;
         int tmpLp = a.lp;
         a.lp = b.lp;
         b.lp = tmpLp;

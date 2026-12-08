@@ -381,14 +381,16 @@ class SpecEffectView extends View {
         canvas.drawBitmap(card, null, cardRect(), bmpPaint);
         RectF dst = shrinkRect();
         Bitmap num = skin("number.png");
-        if (num != null && num.getWidth() >= 5) {
-            int cw = num.getWidth() / 5;
-            int rows = Math.max(1, Math.round((float) num.getHeight() / cw));
-            int ch = num.getHeight() / rows;
-            int maxCells = 5 * rows;
-            if (param >= 0 && param < maxCells) {
-                int col = param % 5, row = param / 5;
-                Rect src = new Rect(col * cw, row * ch, (col + 1) * cw, (row + 1) * ch);
+        if (num != null) {
+            // 图集按 64×64 定格切分（drawing.cpp L1399 硬编码 (showcardp%5)*64,(showcardp/5)*64）：
+            // 本工程 number.png 为 320×256，即 5 列 4 行、格内依次是数字 1~20，
+            // param = 回合数-1。旧写法取 height/5（=51）作行高，四行的图集会被逐行切歪。
+            final int cell = 64;
+            int cols = Math.max(1, num.getWidth() / cell);
+            int rows = Math.max(1, num.getHeight() / cell);
+            if (param >= 0 && param < cols * rows) {
+                Rect src = new Rect((param % cols) * cell, (param / cols) * cell,
+                        (param % cols + 1) * cell, (param / cols + 1) * cell);
                 canvas.drawBitmap(num, src, dst, bmpPaint);
                 return;
             }

@@ -37,6 +37,7 @@ import cn.garymb.ygomobile.render.field.TextureLoader;
 import cn.garymb.ygomobile.ui.dialogs.duel.CardSelectDialog;
 import cn.garymb.ygomobile.ui.dialogs.duel.CmdMenuDialog;
 import cn.garymb.ygomobile.utils.ImePopupAdjuster;
+import cn.garymb.ygomobile.utils.SafeToast;
 import ocgcore.enums.DuelPhase;
 
 
@@ -276,6 +277,9 @@ abstract class GameFieldControllerBase implements GameFieldView.OnCardClickListe
     }
 
     public void show() {
+        // 回到决斗场先补回被离场清掉的卡组/额外堆叠：hideGameUI→hide() 会 clear() 场面
+        //（决斗中打开卡组编辑即此路），而消息流不会重发开局帧，不在此自愈就是永久空堆
+        if (engine != null) engine.restoreStartPilesIfPending();
         if (viewController != null) viewController.show();
         if (topInfoManager != null) topInfoManager.show();
         // 离场 hide() 把聊天/提示容器置 GONE，进入决斗必须恢复：提示栏 tv_hint_message
@@ -311,9 +315,8 @@ abstract class GameFieldControllerBase implements GameFieldView.OnCardClickListe
     public void showHint(String msg, int durationMs) {
         View gameRight = activity.findViewById(R.id.layout_game_right);
         if (gameRight == null || !gameRight.isShown()) {
-            android.widget.Toast.makeText(activity, msg,
-                    durationMs > 2000 ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT)
-                    .show();
+            SafeToast.show(activity, msg, durationMs > 2000
+                    ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT);
             return;
         }
         if (hideHintRunnable == null) {
@@ -375,7 +378,8 @@ abstract class GameFieldControllerBase implements GameFieldView.OnCardClickListe
 
     /**
      * 提示带在窗口坐标的矩形 int[]{left, top(=底边), width}：取 layout_top_info（与内层决斗场 FrameLayout
-     * 同宽，横屏不跨左侧六按钮列）的左/底边/宽，使覆盖层提示与原布局 tv_hint_message 逐像素对齐
+     * 同宽，横屏六按钮已移入底部功能行、不再单独占左侧一列）的左/底边/宽，使覆盖层提示与原布局
+     * tv_hint_message 逐像素对齐
      * （居中基准=场地区而非全屏）；未布局时回退双方血条矩形并集。
      */
     protected int[] hintBandRectInWindow() {

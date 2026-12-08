@@ -65,6 +65,9 @@ import ocgcore.enums.LimitType;
 abstract class DeckEditorManagerMid extends DeckEditorManagerBase {
 
     public void terminate() {
+        // 卡组选择窗是独立 PopupWindow，不随编辑器退出自动收起：先关闭它，
+        // 再走放弃确认（确认框也不被子窗遮挡）
+        if (deckSelectorDialog != null) deckSelectorDialog.dismiss();
         if (isModified && !isReadonly) {
             // “退出编辑”与“选择卡组”是用户直接操作的入口，也是两侧唯一的放弃确认点：
             // 对端（卡组编辑页）现在静默跟随本侧切换，不再重复弹同一句（gframe 系统字符串 1356）
@@ -441,20 +444,33 @@ abstract class DeckEditorManagerMid extends DeckEditorManagerBase {
         loadLastDeck();
     }
 
-    /** 换侧重置：恢复到本次换 side 的起点（当前对局卡组），而不是磁盘上的原始 ydk
-     * （第 2/3 局之间磁盘版本已不是当前对局使用的卡组） */
+    /**
+     * 换侧重置：对齐 deck_con.cpp BUTTON_SIDE_RELOAD（`load_current_deck` 按当前选中的分类/卡组
+     * 重新读盘），重置回到该卡组最初保存的配置；第 2/3 局之间不能停在本次换 side 的内存起点上，
+     * 那份起点是上一局换侧的结果，玩家按“重置”要拿回的是盘上那份原始卡组。
+     * 卡组已从盘上消失/路径为空（快照卡组、卡包引用不可读）时才退回本次换 side 起点快照，
+     * 保证网格不会被重置成空的。各区张数不因此改变（换侧提交本就要求三区张数与起点一致），
+     * 完成按钮的张数闸门仍按 enterSideMode 的 pre*Count 判定。
+     */
     public void sideReset() {
+        if (isSiding && currentDeckFilePath != null && !currentDeckFilePath.isEmpty()
+                && DeckUtil.ydkExists(currentDeckFilePath)) {
+            //经换侧载入入口重读：同步路径/分类/卡组名元信息，并把这段载入排除在共享卡组历史之外
+            loadDeckForSideSwap(currentDeckFilePath);
+            //换侧必须可编辑：目录只读属性（人机卡组/卡包）不得把网格置回只读，与 enterSideMode 同口径
+            //先按 isReadonly=false 刷按钮态，再重建一次网格——读盘那轮的触摸监听是按只读态挂的
+            isReadonly = false;
+            refreshReadonly();
+            notifyDeckChanged();
+            return;
+        }
         if (isSiding && !sidingBaseMain.isEmpty()) {
             DeckInfo base = buildDeckInfoFromCodes(sidingBaseMain, sidingBaseExtra, sidingBaseSide);
             if (base != null) {
                 currentDeck.update(base);
                 isModified = false;
                 notifyDeckChanged();
-                return;
             }
-        }
-        if (currentDeckFilePath != null && !currentDeckFilePath.isEmpty()) {
-            loadDeckFromPath(currentDeckFilePath);
         }
     }
 
@@ -477,8 +493,8 @@ abstract class DeckEditorManagerMid extends DeckEditorManagerBase {
         preMainCount = currentDeck.mainCards.size();
         preExtraCount = currentDeck.extraCards.size();
         preSideCount = currentDeck.sideCards.size();
-        // 换侧起点快照：“重置”键恢复到这份内容（第 2/3 局之间即上一局换侧结果），
-        // 不从磁盘重读（磁盘上那份 ydk 只在第 1 局等于当前对局卡组）
+        // 换侧起点快照：提交张数闸门与“重置”键在盘上卡组不可读时的兜底（重置主路径按 C++
+        // BUTTON_SIDE_RELOAD 重新读盘，见 sideReset），本局各区张数即取自这份内容
         sidingBaseMain.clear();
         sidingBaseExtra.clear();
         sidingBaseSide.clear();
@@ -509,6 +525,9 @@ abstract class DeckEditorManagerMid extends DeckEditorManagerBase {
         if (layoutDeckRightPanel != null)
             layoutDeckRightPanel.setVisibility(isPortrait() ? View.GONE : View.INVISIBLE);
         if (cardDetailPanel != null) cardDetailPanel.hideDeckControl();
+        // 换侧把右侧搜索结果面板收起/隐藏改变了网格几何：按新实测重算卡面尺寸，
+        // 否则沿用换侧前窄网格算出的小尺寸（竖屏表现为卡组区整片偏小）
+        if (gridLayout != null) gridLayout.requestUpdate();
     }
 
     /** 当前是否竖屏显示（供换侧态右侧搜索结果面板按方向决定 GONE / INVISIBLE） */
@@ -525,6 +544,11 @@ abstract class DeckEditorManagerMid extends DeckEditorManagerBase {
         // 幂等：除了换侧提交完成，编辑器关闭（DeckEditorViewHost.hide）也会调本方法收口换侧会话，
         // 未处于换侧态时（普通卡组编辑退出）无事可做，不得去改动布局显隐
         if (!isSiding) return;
+        // 换侧结果只提交给本局、不是对 ydk 卡组的修改：复位 isSiding 前先封口——exitSideMode 里的
+        // requestUpdate 与 hide 后的全局布局回调会延迟触发 notifyDeckChanged，而那时 isSiding
+        // 已经复位，换侧内容就会被当成未保存修改写进共享历史，同步到卡组编辑页与决斗内常规
+        // 编辑态（玩家决斗完还得手动把卡组调回去）。封口同时把编辑器内存退回共享历史里那份
+        if (historyPanel != null) historyPanel.settleSidingSession();
         isSiding = false;
         sideSubmitting = false;
         // 换侧会话结束：会话期间被压住的 undo/redo 两键按现态重新点亮（编辑器仍可见时生效）
@@ -534,5 +558,7 @@ abstract class DeckEditorManagerMid extends DeckEditorManagerBase {
         if (llSideController != null) llSideController.setVisibility(View.GONE);
         if (layoutDeckRightPanel != null) layoutDeckRightPanel.setVisibility(View.VISIBLE);
         if (cardDetailPanel != null) cardDetailPanel.showDeckControl();
+        // 与进入换侧同一口径：右侧搜索结果面板恢复后网格宽度变小，按新实测重算卡面尺寸
+        if (gridLayout != null) gridLayout.requestUpdate();
     }
 }

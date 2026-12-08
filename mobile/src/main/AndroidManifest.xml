@@ -43,13 +43,17 @@
 
         </activity>
 
+        <!-- screenLayout 必须声明：决斗界面（YGOProActivity screenOrientation=user）横屏结束后返回
+             本页，task 的有效方向由横转竖，Configuration.screenLayout 的 long/orientation 位随之翻转；
+             本位不在 configChanges 里时系统会销毁重建本页——于是每次退出决斗界面都重走一遍
+             onCreate 的资源复制检查（顶部进度浮窗）并落回默认首页（用户反馈） -->
         <activity
             android:name="cn.garymb.ygomobile.ui.home.MainActivity"
-            android:configChanges="orientation|keyboardHidden|navigation|screenSize"
+            android:configChanges="orientation|keyboardHidden|navigation|screenSize|screenLayout"
             android:exported="true"
             android:screenOrientation="portrait"
             android:launchMode="singleTop"
-            android:theme="@style/AppTheme"
+            android:theme="@style/AppTheme.Home"
             android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="ygomobile.intent.action.DECK" />
@@ -222,6 +226,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- 应用内更新：接收安装会话的结果 -->
+        <receiver
+            android:name="cn.garymb.ygomobile.ui.home.AppSelfUpdateReceiver"
+            android:exported="false" />
+        <!-- 应用内更新：用户在更新对话框里点"应用内更新"后才启动的下载服务，通知栏显示进度，下完即停 -->
+        <service
+            android:name="cn.garymb.ygomobile.ui.home.AppSelfUpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -231,6 +244,10 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" /><!--导入文件必需权限-->
+    <!-- 应用内更新：只用来安装本应用的新版本（会话限定了包名），系统每次都会让用户确认 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 应用内更新的下载服务（只在用户点"应用内更新"后运行） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <uses-sdk tools:overrideLibrary="com.toptoche.searchablespinnerlibrary" />
 </manifest>

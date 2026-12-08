@@ -33,11 +33,13 @@ import cn.garymb.ygomobile.game.gamefield.GameField;
 import cn.garymb.ygomobile.game.gamefield.ClientCard;
 import cn.garymb.ygomobile.lite.R;
 import cn.garymb.ygomobile.loader.ImageLoader;
+import cn.garymb.ygomobile.render.card.CardChainBadgeHelper;
 import cn.garymb.ygomobile.render.card.CardStatusTipHelper;
 
 import cn.garymb.ygomobile.utils.DraggablePopupHelper;
 import cn.garymb.ygomobile.utils.DialogScale;
 import cn.garymb.ygomobile.utils.ImePopupAdjuster;
+import cn.garymb.ygomobile.utils.SafeToast;
 import cn.garymb.ygomobile.utils.YGOUtil;
 import ocgcore.DataManager;
 import ocgcore.StringManager;
@@ -57,6 +59,11 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
 
     protected void build() {
         View root = LayoutInflater.from(context).inflate(R.layout.dialog_card_select, null);
+        // 重建时先释放旧登记：连锁事件只会回调最新实例，旧实例残留会把角标绑到已弃用的视图树
+        if (badgeHelper != null) {
+            badgeHelper.release();
+            badgeHelper = null;
+        }
         tvTitle = root.findViewById(R.id.tv_card_select_title);
         sbPage = root.findViewById(R.id.sb_card_page);
         btnOk = root.findViewById(R.id.btn_card_select_ok);
@@ -98,6 +105,8 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
                 ((YGOProActivity) context).notifyGameDialogHidden(this);
             }
             if (dismissListener != null) dismissListener.onDismiss();
+            // 角标随弹窗销毁收口：停自旋动画并摘除刷新登记（否则连锁事件会打到离窗视图上）
+            if (badgeHelper != null) badgeHelper.release();
         });
 
         draggableHelper = new DraggablePopupHelper(context, "card_select");
@@ -116,9 +125,14 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
         tipHelper.setOnCardPressedListener(this::showDetailAtSlot);
         tipHelper.setOnSlotClickListener(this::onSlotClicked);
         tipHelper.setTipProvider(this::statusTextAtSlot);
+        // 连锁/对象角标：把卡图包进 FrameLayout 叠角标，并按住弹窗整列刷新钩子（连锁事件驱动）
+        badgeHelper = new CardChainBadgeHelper(context, imageLoader);
+        badgeHelper.setAllRefresher(this::refreshChainBadges);
         for (int i = 0; i < SLOT_COUNT; i++) {
-            // 触摸面与按下动画均落在卡片图上（"按下卡片图"直接命中）
-            tipHelper.attach(i, ivCards[i], ivCards[i]);
+            // 触摸面仍在卡片图上（"按下卡片图"直接命中），按下动画锚改传包装层，
+            // 角标随卡图一起下沉/缩放/变暗
+            View anchor = badgeHelper.attachSlot(i, ivCards[i]);
+            tipHelper.attach(i, ivCards[i], anchor);
         }
         sbPage.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -378,7 +392,7 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
     }
 
     /**
-     * 标题为单段文本「hint(进度)」：括号内进度随每次选择刷新，不再在标题后单独拼接「已选: x/y」后缀
+     * 标题为单段文本「hint(数量)」：括号内内容随模式而定，不再在标题后单独拼接「已选: x/y」后缀
      *（对齐 gframe 把数量并入标题文本本身的做法：duelclient.cpp L1968 选卡 hint(min-max)、
      * client_field.cpp L1109 合计 hint(cur/target) 均整段 setText）。
      */
@@ -390,12 +404,12 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
         DraggablePopupHelper.setCollapseBarTitle(popupWindow, text);
     }
 
-    /** 完整标题文本：基础提示语 + 括号内实时进度 */
+    /** 完整标题文本：基础提示语 + 括号内数量（可选范围或实时进度） */
     protected String buildTitleText() {
         return title + "(" + titleProgress() + ")";
     }
 
-    /** 括号内进度：选卡/反选=已选/上限，排序=点击序/总数，合计=当前值/目标值 */
+    /** 括号内数量：选卡/反选按 gframe L1968/L2059/L2334 取可选范围(min-max)，排序=点击序/总数，合计=当前值/目标值 */
     protected String titleProgress() {
         switch (mode) {
             case MODE_SORT:
@@ -403,7 +417,7 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
             case MODE_SUM:
                 return sumProgress();
             default:
-                return getSelectedCount() + "/" + maxSelect;
+                return minSelect + "-" + maxSelect;
         }
     }
 
@@ -447,7 +461,7 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
             }
             case MODE_SUM: {
                 if (index < mustCards.size()) {
-                    Toast.makeText(context, "必选卡不可取消选择", Toast.LENGTH_SHORT).show();
+                    SafeToast.show(context, "必选卡不可取消选择", Toast.LENGTH_SHORT);
                     return;
                 }
                 int realIdx = index - mustCards.size();
@@ -522,6 +536,7 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
                 updateSlotView(i, index);
             } else {
                 slotViews[i].setVisibility(View.GONE);
+                if (badgeHelper != null) badgeHelper.clearSlot(i);
             }
         }
     }
@@ -562,6 +577,10 @@ abstract class CardSelectDialogMid extends CardSelectDialogBase {
             } else {
                 ivCards[slot].setImageResource(R.drawable.unknown);
             }
+        }
+        // 连锁/对象角标：槽位换卡即重绑（数据与 cardtip 同源的 field.chains 实时比对）
+        if (badgeHelper != null) {
+            badgeHelper.bindSlot(slot, fieldForBadges(), liveCardAtSlot(slot));
         }
     }
 }

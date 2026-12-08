@@ -129,6 +129,9 @@ public class ReloadFieldBuilder {
         }
         // C++ L4378：RefreshAllCards 重算全场落点（场上/手卡/墓地/除外/额外摆放位置即此恢复）
         field.refreshAllCards();
+        // 堆叠已按快照张数全量重建：刷新自愈留存，否则上面 clear() 登记的待自愈标记
+        // 会在下一次场景变更时把刚重建好的卡组/额外再按重载前的旧张数抹平重建一次
+        field.syncStartPiles();
         // 链信息：cnt(1) + cnt×[code(4) pcc pcl pcs subs cc cl cs(各1) desc(4)]
         int chainCnt = 0;
         if (data.remaining() >= 1) {
@@ -184,6 +187,10 @@ public class ReloadFieldBuilder {
                 field.restoreDisabledMarks(prevMarks, kept);
             }
         }
+        // 为本端补发全场快照的客户端如果不是对局参与者（决斗中途才接入的观战），它从未收过
+        // STOC_DUEL_START/MSG_START，不在此补齐语境就会一直停在等待界面（方法内部按席位与
+        // duelStarted 自行闸门，正常对局的 reload 走到这里是空操作）。
+        engine.enterSpectatorDuelFromSnapshot();
         engine.mainHandler.post(() -> {
             if (engine.listener != null) {
                 engine.listener.onFieldChanged();
