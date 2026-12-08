@@ -169,11 +169,152 @@ public final class RpgReplayLogFormatter {
     public static CardNameResolver catalogResolver(final RpgCatalog catalog) {
         return code -> {
             if (catalog != null && code > 0) {
-                RpgCard c = catalog.findCard(code);
+                RpgCard c = catalog.findCardOrCanon(code);
                 if (c != null) return c.getDisplayName();
             }
             return "#" + code;
         };
+    }
+
+    /**
+     * Returns true if {@code msgType} is consumed by {@link #appendActionLogFromFrames}.
+     * Used by headless batch runners to capture only action-log-relevant frames in memory.
+     */
+    public static boolean isActionLogMessage(int msgType) {
+        switch (msgType) {
+            case MSG_START:
+            case MSG_WIN:
+            case MSG_UPDATE_DATA:
+            case MSG_NEW_TURN:
+            case MSG_NEW_PHASE:
+            case MSG_MOVE:
+            case MSG_POS_CHANGE:
+            case MSG_SET:
+            case MSG_SWAP:
+            case MSG_SUMMONING:
+            case MSG_SPSUMMONING:
+            case MSG_FLIPSUMMONING:
+            case MSG_CHAINING:
+            case MSG_CHAIN_END:
+            case MSG_CHAIN_NEGATED:
+            case MSG_CHAIN_DISABLED:
+            case MSG_DRAW:
+            case MSG_DAMAGE:
+            case MSG_RECOVER:
+            case MSG_EQUIP:
+            case MSG_LPUPDATE:
+            case MSG_PAY_LPCOST:
+            case MSG_ATTACK:
+            case MSG_ATTACK_DISABLED:
+            case MSG_TOSS_COIN:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Formats only the turn-by-turn engine action log section from a single duel's raw ocgcore frames.
+     */
+    public static String formatActionLogFromFrames(String[] names,
+                                                   int startLp,
+                                                   List<byte[]> msgFrames,
+                                                   CardNameResolver resolver) {
+        CardNameResolver nameFn = resolver != null ? resolver : code -> "#" + code;
+        String p0 = (names != null && names.length > 0 && names[0] != null && !names[0].isEmpty())
+                ? names[0] : "先攻玩家";
+        String p1 = (names != null && names.length > 1 && names[1] != null && !names[1].isEmpty())
+                ? names[1] : "后攻玩家";
+        StringBuilder sb = new StringBuilder(2048);
+        if (msgFrames == null || msgFrames.isEmpty()) {
+            sb.append("（无操作日志）\n");
+        } else {
+            appendActionLogFromFrames(sb, new String[]{p0, p1}, startLp > 0 ? startLp : 8000, msgFrames, nameFn);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Formats a complete multi-game AI Showdown batch (e.g. 20 or 100 games) into a single
+     * structured text log: summary + both decklists printed once + all N games' full action logs.
+     */
+    public static String formatBatchShowdownLog(RpgAiAutoDuelModels.BatchResult batch,
+                                                List<Integer> mainA, List<Integer> extraA,
+                                                List<Integer> mainB, List<Integer> extraB,
+                                                CardNameResolver resolver) {
+        if (batch == null) return "";
+        CardNameResolver nameFn = resolver != null ? resolver : code -> "#" + code;
+        int startLp = (batch.appliedRule != null && batch.appliedRule.startLp > 0) ? batch.appliedRule.startLp : 8000;
+        int startHand = (batch.appliedRule != null && batch.appliedRule.startHand > 0) ? batch.appliedRule.startHand : 5;
+        int recordedCount = batch.allGameLogs != null ? batch.allGameLogs.size() : 0;
+        String nameA = batch.sideAName != null ? batch.sideAName : "A方";
+        String nameB = batch.sideBName != null ? batch.sideBName : "B方";
+
+        StringBuilder sb = new StringBuilder(Math.max(8192, recordedCount * 3072));
+        sb.append("========== YGOMobile AI 批量快战完整日志（共 ").append(batch.totalGames).append(" 局）==========\n");
+        sb.append("导出时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .format(new Date())).append("\n");
+        if (batch.timelineDate != null && !batch.timelineDate.isEmpty()) {
+            sb.append("环境时间：").append(batch.timelineDate);
+            if (batch.appliedRule != null && batch.appliedRule.name != null && !batch.appliedRule.name.isEmpty()) {
+                sb.append(" · ").append(batch.appliedRule.name);
+            }
+            sb.append("\n");
+        }
+        sb.append("规则参数：起始LP ").append(startLp)
+                .append(" | 起始手牌 ").append(startHand)
+                .append(" | 每回合抽卡 1\n");
+        sb.append("A 方：").append(nameA).append(" — ").append(formatAiStrategyLabel(batch.sideAStyle)).append("\n");
+        sb.append("B 方：").append(nameB).append(" — ").append(formatAiStrategyLabel(batch.sideBStyle)).append("\n");
+        sb.append(String.format(Locale.US,
+                "战绩汇总：A 胜 %d (%.1f%%) · B 胜 %d (%.1f%%) · 平局 %d | 平均回合 %.1f | 耗时 %d ms\n",
+                batch.sideAWins, batch.getSideAWinRate(),
+                batch.sideBWins, batch.getSideBWinRate(),
+                batch.draws, batch.avgTurns, batch.elapsedMs));
+        sb.append(String.format(Locale.US,
+                "先后攻拆分（50/50 交替）：A 先攻胜率 %.1f%% (%d/%d) · A 后攻胜率 %.1f%% (%d/%d)\n",
+                batch.getSideAFirstWinRate(), batch.sideAFirstWins, batch.sideAFirstGames,
+                batch.getSideASecondWinRate(), batch.sideASecondWins, batch.sideASecondGames));
+
+        List<Integer> effMainA = (mainA != null && !mainA.isEmpty()) ? mainA : batch.mainA;
+        List<Integer> effExtraA = (extraA != null && !extraA.isEmpty()) ? extraA : batch.extraA;
+        List<Integer> effMainB = (mainB != null && !mainB.isEmpty()) ? mainB : batch.mainB;
+        List<Integer> effExtraB = (extraB != null && !extraB.isEmpty()) ? extraB : batch.extraB;
+
+        sb.append("\n【双方卡组】\n");
+        appendDeckBlock(sb, "A方 " + nameA, effMainA, effExtraA, nameFn);
+        appendDeckBlock(sb, "B方 " + nameB, effMainB, effExtraB, nameFn);
+
+        sb.append("\n【逐局对战操作日志（共 ").append(recordedCount).append(" / ").append(batch.totalGames).append(" 局）】\n");
+        if (batch.allGameLogs == null || batch.allGameLogs.isEmpty()) {
+            sb.append("（未记录逐局操作日志）\n");
+        } else {
+            for (RpgAiAutoDuelModels.BatchGameLog g : batch.allGameLogs) {
+                if (g == null) continue;
+                String p0Name = g.sideAFirst ? nameA : nameB;
+                String p1Name = g.sideAFirst ? nameB : nameA;
+                String p0Tag = g.sideAFirst ? "A方" : "B方";
+                String p1Tag = g.sideAFirst ? "B方" : "A方";
+                int lp0 = g.sideAFirst ? g.sideALp : g.sideBLp;
+                int lp1 = g.sideAFirst ? g.sideBLp : g.sideALp;
+                String outcome = g.isDraw ? "平局"
+                        : (g.sideAWon ? ("A方 " + nameA + " 胜") : ("B方 " + nameB + " 胜"));
+                sb.append("\n---------- 第 ").append(g.gameIndex).append(" / ").append(batch.totalGames).append(" 局 ----------\n");
+                sb.append("先攻(P0)：").append(p0Name).append("（").append(p0Tag)
+                        .append("） | 后攻(P1)：").append(p1Name).append("（").append(p1Tag).append("）\n");
+                sb.append("结果：").append(outcome)
+                        .append("（共 ").append(g.turns).append(" 回合 · 终局LP P0=")
+                        .append(lp0).append(" / P1=").append(lp1).append("）\n");
+                if (g.actionLog != null && !g.actionLog.isEmpty()) {
+                    sb.append(g.actionLog);
+                    if (!g.actionLog.endsWith("\n")) sb.append("\n");
+                } else {
+                    sb.append("（本局无详细操作日志）\n");
+                }
+            }
+        }
+        sb.append("============================================");
+        return sb.toString();
     }
 
     /**

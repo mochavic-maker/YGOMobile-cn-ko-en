@@ -113,6 +113,7 @@ public final class RpgOcgHeadlessDuelRunner {
         int aSecondGames = 0, aSecondWins = 0;
         long turnSum = 0;
         RpgAiAutoDuelModels.DuelResult lastResult = null;
+        List<RpgAiAutoDuelModels.BatchGameLog> allGameLogs = new ArrayList<>(total);
 
         for (int i = 0; i < total; i++) {
             boolean aFirst = (i % 2 == 0);
@@ -121,7 +122,7 @@ public final class RpgOcgHeadlessDuelRunner {
                     catalog,
                     sideAName, mainA, extraA, effStyleA,
                     sideBName, mainB, extraB, effStyleB,
-                    ruleSet, currentDate, aFirst, recordReplay, random);
+                    ruleSet, currentDate, aFirst, recordReplay, true, random);
             turnSum += res.turns;
             if (aFirst) aFirstGames++;
             else aSecondGames++;
@@ -134,6 +135,9 @@ public final class RpgOcgHeadlessDuelRunner {
             } else {
                 winsB++;
             }
+            allGameLogs.add(new RpgAiAutoDuelModels.BatchGameLog(
+                    i + 1, aFirst, res.sideAWon, res.isDraw,
+                    res.sideALp, res.sideBLp, res.turns, res.detailedActionLog));
             if (recordReplay) lastResult = res;
             if (progressListener != null) {
                 progressListener.onProgress(i + 1, total, winsA, winsB, draws);
@@ -146,7 +150,8 @@ public final class RpgOcgHeadlessDuelRunner {
                 currentDate, ruleSet,
                 total, winsA, winsB, draws,
                 aFirstGames, aFirstWins, aSecondGames, aSecondWins,
-                avgTurns, elapsed, lastResult);
+                avgTurns, elapsed, lastResult,
+                allGameLogs, mainA, extraA, mainB, extraB);
     }
 
     public static RpgAiAutoDuelModels.DuelResult runSingleDuel(
@@ -158,6 +163,21 @@ public final class RpgOcgHeadlessDuelRunner {
             boolean sideAFirst,
             boolean recordReplay,
             Random rng) {
+        return runSingleDuel(catalog, sideAName, mainA, extraA, styleA,
+                sideBName, mainB, extraB, styleB, ruleSet, currentDate,
+                sideAFirst, recordReplay, false, rng);
+    }
+
+    public static RpgAiAutoDuelModels.DuelResult runSingleDuel(
+            RpgCatalog catalog,
+            String sideAName, List<Integer> mainA, List<Integer> extraA, String styleA,
+            String sideBName, List<Integer> mainB, List<Integer> extraB, String styleB,
+            OcgRuleSet ruleSet,
+            String currentDate,
+            boolean sideAFirst,
+            boolean recordReplay,
+            boolean captureDetailedLog,
+            Random rng) {
         Random random = rng != null ? rng : new Random();
         String effStyleA = (styleA != null && !styleA.isEmpty())
                 ? styleA : RpgAiStrategy.inferStyleFromDeck(mainA, extraA, ruleSet);
@@ -166,6 +186,7 @@ public final class RpgOcgHeadlessDuelRunner {
 
         List<String> logs = new ArrayList<>();
         List<RpgAiAutoDuelModels.ReplayFrame> frames = recordReplay ? new ArrayList<>() : null;
+        List<byte[]> logFrames = captureDetailedLog ? new ArrayList<byte[]>(128) : null;
 
         synchronized (ENGINE_LOCK) {
             if (!OcgDuelEngine.isAvailable() || !NativeScriptBootstrap.ensureEngineReady()) {
@@ -305,9 +326,14 @@ public final class RpgOcgHeadlessDuelRunner {
                                 if (msgType == MSG_WIN) {
                                     winnerProto = body.length >= 1 ? (body[0] & 0xFF) : 2;
                                     winReason = body.length >= 2 ? (body[1] & 0xFF) : 0;
-                                    if (yrp != null) {
+                                    if (yrp != null || logFrames != null) {
                                         byte[] winFrame = buildFullFrame(msgType, body);
-                                        yrp.writeMessage(winFrame, winFrame.length);
+                                        if (yrp != null) {
+                                            yrp.writeMessage(winFrame, winFrame.length);
+                                        }
+                                        if (logFrames != null) {
+                                            logFrames.add(winFrame);
+                                        }
                                         recordedWinFrame = true;
                                     }
                                     if (recordReplay) {
@@ -353,27 +379,33 @@ public final class RpgOcgHeadlessDuelRunner {
                                     }
                                 }
 
-                                // Record authoritative game frame to V2 .yrp MSG stream for real 3D replay
-                                if (yrp != null && !ReplayMessageSlicer.isNoFeed(msgType) && msgType != MSG_RETRY) {
+                                // Record authoritative game frame to V2 .yrp MSG stream and/or lightweight batch action log
+                                if ((yrp != null || logFrames != null) && !ReplayMessageSlicer.isNoFeed(msgType) && msgType != MSG_RETRY) {
                                     byte[] fullFrame = buildFullFrame(msgType, body);
-                                    if (msgType == MSG_MOVE && fullFrame.length >= 13) {
-                                        int cl = fullFrame[1 + 9] & 0xFF;
-                                        if ((cl & EngineMessage.LOCATION_ONFIELD) != 0) {
-                                            EngineMessage.stripRevealFlag(fullFrame, 1 + 8);
-                                        }
+                                    if (logFrames != null
+                                            && cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.isActionLogMessage(msgType)) {
+                                        logFrames.add(fullFrame);
                                     }
-                                    yrp.writeMessage(fullFrame, fullFrame.length);
-                                    if (msgType == MSG_NEW_PHASE
-                                            || msgType == MSG_CHAIN_END
-                                            || msgType == EngineMessage.MSG_SUMMONED
-                                            || msgType == EngineMessage.MSG_SPSUMMONED
-                                            || msgType == EngineMessage.MSG_FLIPSUMMONED
-                                            || msgType == EngineMessage.MSG_EQUIP) {
-                                        recordAllZonesToYrp(pduel, yrp);
-                                    } else if (msgType == MSG_SHUFFLE_HAND && body.length >= 1) {
-                                        recordZoneToYrp(pduel, yrp, body[0] & 1, OcgDuelEngine.LOCATION_HAND, 0x181fff);
-                                    } else if (msgType == EngineMessage.MSG_SWAP_GRAVE_DECK && body.length >= 1) {
-                                        recordZoneToYrp(pduel, yrp, body[0] & 1, OcgDuelEngine.LOCATION_GRAVE, 0x81fff);
+                                    if (yrp != null) {
+                                        if (msgType == MSG_MOVE && fullFrame.length >= 13) {
+                                            int cl = fullFrame[1 + 9] & 0xFF;
+                                            if ((cl & EngineMessage.LOCATION_ONFIELD) != 0) {
+                                                EngineMessage.stripRevealFlag(fullFrame, 1 + 8);
+                                            }
+                                        }
+                                        yrp.writeMessage(fullFrame, fullFrame.length);
+                                        if (msgType == MSG_NEW_PHASE
+                                                || msgType == MSG_CHAIN_END
+                                                || msgType == EngineMessage.MSG_SUMMONED
+                                                || msgType == EngineMessage.MSG_SPSUMMONED
+                                                || msgType == EngineMessage.MSG_FLIPSUMMONED
+                                                || msgType == EngineMessage.MSG_EQUIP) {
+                                            recordAllZonesToYrp(pduel, yrp);
+                                        } else if (msgType == MSG_SHUFFLE_HAND && body.length >= 1) {
+                                            recordZoneToYrp(pduel, yrp, body[0] & 1, OcgDuelEngine.LOCATION_HAND, 0x181fff);
+                                        } else if (msgType == EngineMessage.MSG_SWAP_GRAVE_DECK && body.length >= 1) {
+                                            recordZoneToYrp(pduel, yrp, body[0] & 1, OcgDuelEngine.LOCATION_GRAVE, 0x81fff);
+                                        }
                                     }
                                 }
 
@@ -445,13 +477,19 @@ public final class RpgOcgHeadlessDuelRunner {
                     sideAWon = lpA > lpB;
                 }
 
-                String savedReplayPath = null;
-                if (yrp != null) {
-                    if (!recordedWinFrame) {
-                        int finalWinProto = isDraw ? 2 : (sideAWon ? pSideA : pSideB);
-                        byte[] synthWin = new byte[]{(byte) MSG_WIN, (byte) finalWinProto, (byte) winReason};
+                if (!recordedWinFrame && (yrp != null || logFrames != null)) {
+                    int finalWinProto = isDraw ? 2 : (sideAWon ? pSideA : pSideB);
+                    byte[] synthWin = new byte[]{(byte) MSG_WIN, (byte) finalWinProto, (byte) winReason};
+                    if (yrp != null) {
                         yrp.writeMessage(synthWin, synthWin.length);
                     }
+                    if (logFrames != null) {
+                        logFrames.add(synthWin);
+                    }
+                }
+
+                String savedReplayPath = null;
+                if (yrp != null) {
                     cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.ReplayMeta meta =
                             new cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.ReplayMeta();
                     meta.source = "RPG_HEADLESS";
@@ -464,6 +502,13 @@ public final class RpgOcgHeadlessDuelRunner {
                     savedReplayPath = saveYrpReplayFile(yrp, meta);
                 }
 
+                String detailedActionLog = null;
+                if (logFrames != null) {
+                    detailedActionLog = cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.formatActionLogFromFrames(
+                            names, startLp, logFrames, buildCardNameResolver(catalog));
+                    logFrames.clear();
+                }
+
                 if (recordReplay) {
                     captureFrame(frames, logs, lastLogCursor,
                             Math.max(1, turnCount), "结束", names[curTurnProto & 1],
@@ -471,17 +516,36 @@ public final class RpgOcgHeadlessDuelRunner {
                 }
                 return new RpgAiAutoDuelModels.DuelResult(
                         sideAWon, isDraw, lpA, lpB, Math.max(1, turnCount),
-                        ruleSet, logs, sideAName, sideBName, effStyleA, effStyleB, frames, savedReplayPath, sideAFirst);
+                        ruleSet, logs, sideAName, sideBName, effStyleA, effStyleB,
+                        frames, savedReplayPath, sideAFirst, detailedActionLog);
             } catch (Throwable t) {
                 Log.e(TAG, "Headless ocgcore duel error", t);
                 logs.add("引擎异常：" + t.getMessage());
                 return new RpgAiAutoDuelModels.DuelResult(
                         false, true, startLp, startLp, 0, ruleSet, logs,
-                        sideAName, sideBName, effStyleA, effStyleB, frames, null, sideAFirst);
+                        sideAName, sideBName, effStyleA, effStyleB, frames, null, sideAFirst, null);
             } finally {
                 OcgDuelEngine.endDuel(pduel);
             }
         }
+    }
+
+    private static cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.CardNameResolver buildCardNameResolver(
+            final RpgCatalog catalog) {
+        return code -> {
+            if (catalog != null && code > 0) {
+                RpgCard rc = catalog.findCardOrCanon(code);
+                if (rc != null) return rc.getDisplayName();
+            }
+            try {
+                ocgcore.data.Card c = ocgcore.DataManager.get().getCardManager().getCard(code);
+                if (c != null && c.Name != null && !c.Name.isEmpty()) {
+                    return c.Name;
+                }
+            } catch (Throwable ignored) {
+            }
+            return "#" + code;
+        };
     }
 
     private static final AtomicInteger sReplaySeq = new AtomicInteger(0);

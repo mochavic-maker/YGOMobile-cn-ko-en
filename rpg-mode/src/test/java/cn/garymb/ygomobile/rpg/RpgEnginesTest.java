@@ -13,9 +13,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
+import cn.garymb.ygomobile.rpg.ai.RpgAiDuelState;
 import cn.garymb.ygomobile.rpg.data.RpgCatalogLoader;
 import cn.garymb.ygomobile.rpg.data.RpgRepository;
 import cn.garymb.ygomobile.rpg.engine.AiDeckGenerator;
@@ -2389,5 +2391,82 @@ public class RpgEnginesTest {
                 catalog, prev20001101, bl20001101, bl20001101.semiLimited);
         assertTrue(semiLine1101.contains("王宫的敕命(↑)"));
         assertTrue(!semiLine1101.contains("天使的施舍("));
+    }
+
+    @Test
+    public void batchShowdownAllGamesLogFormatTest() {
+        // 1) Verify formatActionLogFromFrames decodes raw ocgcore binary frames for a single game
+        List<byte[]> sampleFrames = new ArrayList<>();
+        // MSG_DRAW (p=0, count=1, card=89631139 Blue-Eyes)
+        sampleFrames.add(java.nio.ByteBuffer.allocate(7).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put((byte) cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.MSG_DRAW)
+                .put((byte) 0).put((byte) 1).putInt(89631139).array());
+        // MSG_NEW_TURN (tp=0)
+        sampleFrames.add(new byte[]{(byte) cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.MSG_NEW_TURN, 0});
+        // MSG_NEW_PHASE (MAIN1 = 0x04)
+        sampleFrames.add(java.nio.ByteBuffer.allocate(3).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put((byte) cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.MSG_NEW_PHASE)
+                .putShort((short) RpgAiDuelState.PHASE_MAIN1).array());
+        // MSG_SUMMONING (code=89631139, p=0, loc=4, seq=2, pos=1)
+        sampleFrames.add(java.nio.ByteBuffer.allocate(9).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put((byte) cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.MSG_SUMMONING)
+                .putInt(89631139).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE)
+                .put((byte) 2).put((byte) RpgAiDuelState.POS_FACEUP_ATTACK).array());
+        // MSG_DAMAGE (p=1, amt=3000)
+        sampleFrames.add(java.nio.ByteBuffer.allocate(6).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put((byte) cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.MSG_DAMAGE)
+                .put((byte) 1).putInt(3000).array());
+        // MSG_WIN (winner=0, reason=1)
+        sampleFrames.add(new byte[]{(byte) cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.MSG_WIN, 0, 1});
+
+        String singleLog = cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.formatActionLogFromFrames(
+                new String[]{"卡组A", "卡组B"}, 8000, sampleFrames,
+                cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.catalogResolver(catalog));
+        assertTrue(singleLog.contains("[开局手牌] 卡组A：青眼白龙"));
+        assertTrue(singleLog.contains("通常召唤「青眼白龙」"));
+        assertTrue(singleLog.contains("卡组B 受到 3000 伤害 (LP 8000:5000)"));
+        assertTrue(singleLog.contains("终局：卡组A 获胜"));
+
+        // 2) Verify formatBatchShowdownLog records ALL 20 games (not just game 20)
+        List<cn.garymb.ygomobile.rpg.ai.RpgAiAutoDuelModels.BatchGameLog> allLogs = new ArrayList<>();
+        for (int i = 1; i <= 20; i++) {
+            boolean aFirst = (i % 2 == 1);
+            boolean aWon = (i <= 12);
+            allLogs.add(new cn.garymb.ygomobile.rpg.ai.RpgAiAutoDuelModels.BatchGameLog(
+                    i, aFirst, aWon, false, aWon ? 4500 : 0, aWon ? 0 : 3200, 6 + (i % 4),
+                    "━━ T1 · " + (aFirst ? "卡组A" : "卡组B") + " (LP 8000:8000) ━━\n"
+                            + "T1[M1] 第" + i + "局测试动作\n"));
+        }
+        OcgRuleSet rule = TimelineEngine.getActiveRuleSet(catalog, "2000-05-15");
+        List<Integer> deckA = java.util.Arrays.asList(89631139, 53129443);
+        List<Integer> deckB = java.util.Arrays.asList(70781052, 12580477);
+        cn.garymb.ygomobile.rpg.ai.RpgAiAutoDuelModels.BatchResult batch =
+                new cn.garymb.ygomobile.rpg.ai.RpgAiAutoDuelModels.BatchResult(
+                        "卡组A", "卡组B", "GOOD_STUFF", "DARK_VIRUS",
+                        "2000-05-15", rule,
+                        20, 12, 8, 0,
+                        10, 7, 10, 5,
+                        7.5, 420L, null,
+                        allLogs, deckA, Collections.emptyList(), deckB, Collections.emptyList());
+
+        String fullText = cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.formatBatchShowdownLog(
+                batch, batch.mainA, batch.extraA, batch.mainB, batch.extraB,
+                cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.catalogResolver(catalog));
+
+        assertTrue(fullText.contains("AI 批量快战完整日志（共 20 局）"));
+        assertTrue(fullText.contains("【逐局对战操作日志（共 20 / 20 局）】"));
+        assertTrue(fullText.contains("[A方 卡组A]"));
+        assertTrue(fullText.contains("[B方 卡组B]"));
+        assertTrue(fullText.contains("青眼白龙"));
+        assertTrue(fullText.contains("恶魔召唤"));
+        for (int i = 1; i <= 20; i++) {
+            assertTrue("Missing section header for game " + i,
+                    fullText.contains("---------- 第 " + i + " / 20 局 ----------"));
+            assertTrue("Missing action body for game " + i,
+                    fullText.contains("第" + i + "局测试动作"));
+        }
+        // Check alternating first-player header: game 1 = A first, game 2 = B first
+        assertTrue(fullText.contains("先攻(P0)：卡组A（A方） | 后攻(P1)：卡组B（B方）"));
+        assertTrue(fullText.contains("先攻(P0)：卡组B（B方） | 后攻(P1)：卡组A（A方）"));
     }
 }
