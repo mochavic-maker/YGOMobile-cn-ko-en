@@ -3120,6 +3120,7 @@ public class RpgAiStrategy {
             return true;
         }
         if (trapCode == RpgAiCardKnowledge.CRUSH_CARD_VIRUS
+                && state.myCrushCardVirusOppTurnsLeft == 0
                 && state.hasDarkVirusTributeOnMyField()
                 && (!state.getMonsters(1).isEmpty() || state.hand[1].size() >= 3)) {
             return true;
@@ -3173,6 +3174,7 @@ public class RpgAiStrategy {
             return false;
         }
         boolean nonStackable = code == RpgAiCardKnowledge.MIRROR_FORCE
+                || code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS
                 || code == RpgAiCardKnowledge.WABOKU
                 || code == RpgAiCardKnowledge.MIRROR_WALL
                 || code == RpgAiCardKnowledge.GRAVITY_BIND
@@ -3248,6 +3250,9 @@ public class RpgAiStrategy {
     }
 
     private boolean hasCrushCardVirusReady() {
+        if (state.myCrushCardVirusOppTurnsLeft > 0) {
+            return false;
+        }
         for (RpgAiDuelState.CardSlot s : state.getSpellTraps(0)) {
             if (s != null && s.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
                 return true;
@@ -3982,11 +3987,30 @@ public class RpgAiStrategy {
         boolean oppTopChain = top != null && top.controller == 1;
 
         switch (code) {
-            case RpgAiCardKnowledge.CRUSH_CARD_VIRUS:
+            case RpgAiCardKnowledge.CRUSH_CARD_VIRUS: {
                 // Never double-chain two Crush Card Viruses on the same chain
                 if (hasActiveUnnegatedMyChain(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)) return 0;
-                // Always fire Crush Card Virus! Especially devastating in 1999!
+                boolean oppHasFaceUp1500 = false;
+                for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+                    if (m.isFaceUp() && m.atk >= 1500) {
+                        oppHasFaceUp1500 = true;
+                        break;
+                    }
+                }
+                // Pre-2015 OCG Crush Card Virus stays active for 3 opponent turns (destroys ALL >=1500 ATK draws).
+                // Never fire a redundant 2nd CCV while Virus #1 is still active unless opponent currently controls
+                // a face-up >=1500 ATK monster on board (e.g. revived from GY / Special Summoned from Extra Deck).
+                if (state.myCrushCardVirusOppTurnsLeft > 0) {
+                    return oppHasFaceUp1500 ? 900 : 0;
+                }
+                // Even when no virus is active, on our own turn if opponent has no >=1500 face-up monster
+                // and 0 cards in hand, wait for opponent's Draw Phase so we catch their draw too.
+                if (state.isMyTurn() && !oppHasFaceUp1500 && state.hand[1].isEmpty()) {
+                    return 0;
+                }
+                // Always fire Crush Card Virus! Especially devastating in 1999-2000 OCG!
                 return 1000;
+            }
 
             case RpgAiCardKnowledge.MIRROR_FORCE:
                 // Never stack Mirror Force with another Mirror Force, Mirror Wall, Negate Attack, or Waboku
@@ -6260,8 +6284,28 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH) return 5500;
         }
         if (isDarkVirusStyle()) {
-            if (code == RpgAiCardKnowledge.MASK_OF_DARKNESS) return 75000;
-            if (code == RpgAiCardKnowledge.SANGAN) return 70000;
+            boolean virusActive = state.myCrushCardVirusOppTurnsLeft > 0
+                    || hasActiveUnnegatedMyChain(RpgAiCardKnowledge.CRUSH_CARD_VIRUS);
+            boolean hasCcvReady = hasCardInMySzone(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)
+                    || state.hasCardInHand(RpgAiCardKnowledge.CRUSH_CARD_VIRUS);
+            boolean hasCcvInGrave = false;
+            for (RpgAiDuelState.CardSlot g : state.grave[0]) {
+                if (g != null && g.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                    hasCcvInGrave = true;
+                    break;
+                }
+            }
+            if (code == RpgAiCardKnowledge.MASK_OF_DARKNESS
+                    && !virusActive && !hasCcvReady && hasCcvInGrave
+                    && !state.hasCardInHand(RpgAiCardKnowledge.MASK_OF_DARKNESS)) {
+                return 75000;
+            }
+            if (code == RpgAiCardKnowledge.SANGAN
+                    && !virusActive && hasCcvReady
+                    && !state.hasDarkVirusTributeOnMyField()
+                    && !state.hasCardInHand(RpgAiCardKnowledge.SANGAN)) {
+                return 70000;
+            }
             if (code == RpgAiCardKnowledge.JINZO) return 68000;
             if (code == RpgAiCardKnowledge.SUMMONED_SKULL) return 65000;
         }

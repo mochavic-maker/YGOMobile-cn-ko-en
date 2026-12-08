@@ -256,6 +256,7 @@ public class RpgAiDuelState {
         public final int location;
         public final int sequence;
         public final int desc;
+        public boolean negated;
 
         public ChainLink(int code, int controller, int location, int sequence, int desc) {
             this.code = code;
@@ -311,6 +312,8 @@ public class RpgAiDuelState {
     public boolean changeOfHeartUsedThisTurn = false;
     public boolean wabokuActivatedThisTurn = false;
     public boolean oppWabokuActivatedThisTurn = false;
+    /** Remaining opponent End Phases for our resolved pre-errata Crush Card Virus (3 -> 2 -> 1 -> 0). */
+    public int myCrushCardVirusOppTurnsLeft = 0;
     public int lastSummonedCodeThisTurn = 0;
     public int lastOppSummonedCode = 0;
     public int lastOppSummonedAtk = 0;
@@ -439,6 +442,7 @@ public class RpgAiDuelState {
         lastEventHint = 0;
         lastCardHintCode = 0;
         lastActivatingCode = 0;
+        myCrushCardVirusOppTurnsLeft = 0;
         clearTurnFlags();
     }
 
@@ -879,6 +883,9 @@ public class RpgAiDuelState {
         if (buf.remaining() < 2) return;
         phase = buf.getShort() & 0xFFFF;
         currentChain.clear();
+        if (phase == PHASE_END && turnPlayer == 1 && myCrushCardVirusOppTurnsLeft > 0) {
+            myCrushCardVirusOppTurnsLeft--;
+        }
     }
 
     public void onDamage(ByteBuffer buf) {
@@ -1145,7 +1152,21 @@ public class RpgAiDuelState {
         }
     }
 
+    public void onChainNegatedOrDisabled(ByteBuffer buf) {
+        if (buf.remaining() < 1) return;
+        int chainIdx = (buf.get() & 0xFF) - 1; // 1-based in ocgcore
+        if (chainIdx >= 0 && chainIdx < currentChain.size()) {
+            currentChain.get(chainIdx).negated = true;
+        }
+    }
+
     public void onChainEnd() {
+        for (ChainLink link : currentChain) {
+            if (link != null && !link.negated && link.controller == 0
+                    && link.code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS) {
+                myCrushCardVirusOppTurnsLeft = 3;
+            }
+        }
         currentChain.clear();
         lastConfirmedOppDeckOrder.clear();
     }

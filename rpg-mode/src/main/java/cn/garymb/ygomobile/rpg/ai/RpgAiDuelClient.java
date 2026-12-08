@@ -84,6 +84,8 @@ public class RpgAiDuelClient {
     private static final int MSG_FLIPSUMMONING       = 64;
     private static final int MSG_CHAINING            = 70;
     private static final int MSG_CHAIN_END           = 74;
+    private static final int MSG_CHAIN_NEGATED       = 75;
+    private static final int MSG_CHAIN_DISABLED      = 76;
     private static final int MSG_DRAW                = 90;
     private static final int MSG_DAMAGE              = 91;
     private static final int MSG_RECOVER             = 92;
@@ -462,6 +464,10 @@ public class RpgAiDuelClient {
                 break;
             case MSG_CHAINING:
                 state.onChaining(buf);
+                break;
+            case MSG_CHAIN_NEGATED:
+            case MSG_CHAIN_DISABLED:
+                state.onChainNegatedOrDisabled(buf);
                 break;
             case MSG_CHAIN_END:
                 state.onChainEnd();

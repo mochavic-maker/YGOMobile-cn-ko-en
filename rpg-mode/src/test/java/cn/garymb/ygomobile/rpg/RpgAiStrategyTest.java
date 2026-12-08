@@ -3869,6 +3869,128 @@ public class RpgAiStrategyTest {
         assertEquals("At safe 3300 LP vs 1900, Confiscation SHOULD activate (opcode 5)!", 5, t9Cmd & 0xFFFF);
     }
 
+    @Test
+    public void crushCardVirusNoBackToBackAndDuplicateSetTest() {
+        final int DD_WARRIOR = 37043180;
+        final int SUMMONED_SKULL = 70781052;
+
+        // 1) T2[M1] replay: Do NOT Set a 2nd duplicate Crush Card Virus face-down when 1 CCV is already Set!
+        RpgAiDuelState t2 = new RpgAiDuelState(catalog, tributeRule, "2000-04-25");
+        t2.myProtocolPlayer = 1;
+        t2.turnPlayer = 0; // AI turn
+        t2.turnCount = 2;
+        t2.phase = RpgAiDuelState.PHASE_MAIN1;
+        t2.szone[0][2] = new RpgAiDuelState.CardSlot();
+        t2.szone[0][2].code = RpgAiCardKnowledge.CRUSH_CARD_VIRUS;
+        t2.szone[0][2].location = RpgAiDuelState.LOC_SZONE;
+        t2.szone[0][2].position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        addHandCard(t2, RpgAiCardKnowledge.CRUSH_CARD_VIRUS);
+        RpgAiStrategy t2Strat = new RpgAiStrategy(t2, null, "DARK_VIRUS");
+        RpgAiStrategy.IdleCmdPrompt t2Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t2Prompt.ssetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CRUSH_CARD_VIRUS, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t2Prompt.canEnd = true;
+        int t2Cmd = t2Strat.chooseIdleCmd(t2Prompt);
+        assertEquals("MUST NOT Set a 2nd duplicate Crush Card Virus into Feather Duster / Heavy Storm!",
+                7, t2Cmd & 0xFFFF);
+
+        // 2) T3[DP] -> T4[M1] replay: Resolving unnegated CCV #1 sets myCrushCardVirusOppTurnsLeft=3;
+        //    opponent End Phase decrements 3 -> 2; on T4[M1] against only D.D. Warrior (1200 ATK),
+        //    AI MUST decline (-1) firing a redundant 2nd CCV!
+        RpgAiDuelState s = new RpgAiDuelState(catalog, tributeRule, "2000-04-25");
+        s.myProtocolPlayer = 1; // AI=proto 1 (local 0), opp=proto 0 (local 1)
+        s.turnPlayer = 1;       // T3 opponent's turn
+        s.turnCount = 3;
+        s.phase = RpgAiDuelState.PHASE_DRAW;
+        s.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.CRUSH_CARD_VIRUS, 0, RpgAiDuelState.LOC_SZONE, 2, 0));
+        s.onChainEnd();
+        assertEquals("Unnegated CCV resolution must start 3 opponent-turn virus countdown",
+                3, s.myCrushCardVirusOppTurnsLeft);
+
+        // T3 opponent End Phase -> countdown 3 -> 2
+        ByteBuffer epBuf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        epBuf.putShort((short) RpgAiDuelState.PHASE_END).flip();
+        s.onNewPhase(epBuf);
+        assertEquals("Opponent End Phase 1 must decrement CCV countdown to 2",
+                2, s.myCrushCardVirusOppTurnsLeft);
+
+        // T4[M1] AI's turn: opponent only controls D.D. Warrior (1200 ATK) + 2 cards in hand
+        s.turnPlayer = 0;
+        s.turnCount = 4;
+        s.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(s, 1, 2, DD_WARRIOR, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        s.hand[1].add(new RpgAiDuelState.CardSlot());
+        s.hand[1].add(new RpgAiDuelState.CardSlot());
+        RpgAiStrategy sStrat = new RpgAiStrategy(s, null, "DARK_VIRUS");
+        assertEquals("While CCV #1 is still active (2 opp turns left) and opp has no face-up >=1500 ATK, MUST decline CCV #2!",
+                -1, sStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)));
+
+        // 3) Active CCV exception: If opponent revives/Special Summons face-up Summoned Skull (2500 ATK),
+        //    CCV #2 SHOULD fire (0) to destroy the >=1500 ATK board threat!
+        placeMonster(s, 1, 1, SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        assertEquals("When opponent controls a face-up >=1500 ATK threat even under active CCV, CCV #2 SHOULD fire!",
+                0, sStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)));
+        s.mzone[1][1] = null; // remove Summoned Skull
+
+        // 4) After 2 more opponent End Phases (T5 EP -> 1, T7 EP -> 0), CCV #1 expires and CCV #2 fires normally!
+        s.turnPlayer = 1;
+        epBuf.clear();
+        epBuf.putShort((short) RpgAiDuelState.PHASE_END).flip();
+        s.onNewPhase(epBuf); // 2 -> 1
+        assertEquals(1, s.myCrushCardVirusOppTurnsLeft);
+        epBuf.clear();
+        epBuf.putShort((short) RpgAiDuelState.PHASE_END).flip();
+        s.onNewPhase(epBuf); // 1 -> 0
+        assertEquals(0, s.myCrushCardVirusOppTurnsLeft);
+        s.phase = RpgAiDuelState.PHASE_DRAW;
+        assertEquals("Once CCV #1 has expired after 3 opponent turns, CCV #2 SHOULD fire!",
+                0, sStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)));
+
+        // 5) Negated CCV #1 (MSG_CHAIN_NEGATED / MSG_CHAIN_DISABLED): countdown MUST stay 0 so backup CCV can fire!
+        s.currentChain.clear();
+        s.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.CRUSH_CARD_VIRUS, 0, RpgAiDuelState.LOC_SZONE, 2, 0));
+        ByteBuffer negBuf = ByteBuffer.allocate(1).put((byte) 1); // 1-based chain index 1
+        negBuf.flip();
+        s.onChainNegatedOrDisabled(negBuf);
+        s.onChainEnd();
+        assertEquals("Negated CCV must NOT start the 3-turn virus countdown!",
+                0, s.myCrushCardVirusOppTurnsLeft);
+        assertEquals("After CCV #1 was negated, backup CCV #2 SHOULD still fire!",
+                0, sStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)));
+
+        // 6) T3[DP] replay: DARK_VIRUS Sangan search while CCV #1 is active, CCV #2 is already Set,
+        //    and Delinquent Duo is in GY -> MUST search Magician of Faith (idx 1), NOT redundant Mask of Darkness (idx 0)!
+        RpgAiDuelState searchState = new RpgAiDuelState(catalog, tributeRule, "2000-04-25");
+        searchState.myProtocolPlayer = 1;
+        searchState.turnPlayer = 1;
+        searchState.turnCount = 3;
+        searchState.phase = RpgAiDuelState.PHASE_DRAW;
+        searchState.myCrushCardVirusOppTurnsLeft = 3;
+        searchState.szone[0][1] = new RpgAiDuelState.CardSlot();
+        searchState.szone[0][1].code = RpgAiCardKnowledge.CRUSH_CARD_VIRUS;
+        searchState.szone[0][1].location = RpgAiDuelState.LOC_SZONE;
+        searchState.szone[0][1].position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        addGraveCard(searchState, 0, RpgAiCardKnowledge.DELINQUENT_DUO);
+        addGraveCard(searchState, 0, RpgAiCardKnowledge.CRUSH_CARD_VIRUS);
+        RpgAiStrategy searchStrat = new RpgAiStrategy(searchState, null, "DARK_VIRUS");
+        int[] deckOpts = {
+                RpgAiCardKnowledge.MASK_OF_DARKNESS,
+                RpgAiCardKnowledge.MAGICIAN_OF_FAITH,
+                RpgAiCardKnowledge.WALL_OF_ILLUSION
+        };
+        ByteBuffer deckSel = ByteBuffer.allocate(5 + deckOpts.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+        deckSel.put((byte) 1).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) deckOpts.length);
+        for (int i = 0; i < deckOpts.length; i++) {
+            deckSel.putInt(deckOpts[i]).put((byte) 1).put((byte) RpgAiDuelState.LOC_DECK).put((byte) i).put((byte) 0);
+        }
+        deckSel.flip();
+        byte[] deckResp = searchStrat.chooseSelectCard(deckSel);
+        assertEquals("While CCV is active and 2nd CCV is already Set, DARK_VIRUS Sangan MUST search Magician of Faith (idx 1) to recover Delinquent Duo, NOT redundant Mask of Darkness!",
+                1, deckResp[1]);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
