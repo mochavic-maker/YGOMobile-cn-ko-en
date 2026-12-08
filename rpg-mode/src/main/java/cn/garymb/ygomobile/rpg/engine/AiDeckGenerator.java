@@ -1347,13 +1347,16 @@ public final class AiDeckGenerator {
             int pen = (rule != null && rule.tributeSummonEnabled) ? (c.level >= 7 ? 700 : (c.level >= 5 ? 250 : 0)) : 0;
             return base + bonus - pen + characterAndSynergyBonus;
         }
+        int defensiveTributePen = (rule != null && rule.tributeSummonEnabled && c.isMonster())
+                ? (c.level >= 7 ? 1600 : (c.level >= 5 ? (c.def >= 2800 ? 400 : 1000) : 0))
+                : 0;
         if ("BURN_WALL".equals(style)) {
             int bonus = c.isMonster() ? (c.def >= 1500 ? 600 : -200) : 500;
-            return base + bonus + characterAndSynergyBonus;
+            return base + bonus - defensiveTributePen + characterAndSynergyBonus;
         }
         if ("FLIP_CONTROL".equals(style)) {
             int bonus = (c.descCn != null && c.descCn.contains("反转")) ? 900 : (c.def >= 1800 ? 400 : 0);
-            return base + bonus + characterAndSynergyBonus;
+            return base + bonus - defensiveTributePen + characterAndSynergyBonus;
         }
         if ("MILL_MORPHING".equals(style)) {
             if (c.id == 81843628 || c.id == 33508719 || c.id == 72892473 || c.id == 79106360) {
@@ -1361,11 +1364,11 @@ public final class AiDeckGenerator {
             }
             int bonus = (c.descCn != null && c.descCn.contains("反转")) ? 800
                     : (c.isMonster() ? (c.def >= 1800 ? 600 : -200) : 450);
-            return base + bonus + characterAndSynergyBonus;
+            return base + bonus - defensiveTributePen + characterAndSynergyBonus;
         }
         if ("EXODIA_DRAW".equals(style)) {
             int bonus = c.isMonster() ? (c.def >= 1500 ? 500 : -300) : 600;
-            return base + bonus + characterAndSynergyBonus;
+            return base + bonus - defensiveTributePen + characterAndSynergyBonus;
         }
         if ("KEITH_MACHINE_COIN".equals(style)) {
             int bonus = ("Machine".equalsIgnoreCase(c.race)) ? 750 : 0;

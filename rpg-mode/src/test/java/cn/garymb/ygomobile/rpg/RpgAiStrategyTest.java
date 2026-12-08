@@ -3484,6 +3484,108 @@ public class RpgAiStrategyTest {
                 1, mrResp[1] & 0xFF);
     }
 
+    @Test
+    public void millDeckAndSolemnSelfLethalGuardFixes() {
+        final int GEMINI_ELF = 69140098;
+        final int TRI_HORNED_DRAGON = 39111158;
+
+        // 1) Exact T11 replay: AI LP=2100 with 1 Set Magician of Faith + Set Solemn Judgment;
+        //    opponent has face-up ATK Gemini Elf (1900) + Witch (1100) -> 1900 unblocked direct damage (survivable at 2100!).
+        //    Paying 1050 LP on Graceful Charity drops LP to 1050 <= 1900 (self-lethal!) -> MUST decline (-1)!
+        RpgAiDuelState t11State = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t11State.myProtocolPlayer = 0;
+        t11State.turnPlayer = 1;
+        t11State.turnCount = 11;
+        t11State.lp[0] = 2100;
+        t11State.lp[1] = 6000;
+        t11State.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t11State, 0, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        placeMonster(t11State, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(t11State, 1, 3, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        t11State.hand[1].add(new RpgAiDuelState.CardSlot());
+        t11State.hand[1].add(new RpgAiDuelState.CardSlot());
+        t11State.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.GRACEFUL_CHARITY, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+
+        RpgAiStrategy t11Strat = new RpgAiStrategy(t11State, null, "MILL_MORPHING");
+        ByteBuffer solemnBuf = ByteBuffer.allocate(11 + 14).order(ByteOrder.LITTLE_ENDIAN);
+        solemnBuf.put((byte) 0).put((byte) 1).put((byte) 0).putInt(0).putInt(0);
+        solemnBuf.put((byte) 0).put((byte) 0)
+                .putInt(RpgAiCardKnowledge.SOLEMN_JUDGMENT)
+                .put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0)
+                .putInt(0);
+        solemnBuf.flip();
+        assertEquals("At 2100 LP vs 1900+1100 & 1 blocker, MUST NOT pay 1050 Solemn on Graceful Charity (self-lethal)!",
+                -1, t11Strat.chooseChain(solemnBuf));
+
+        // On Raigeki in the exact same state (destroys our only blocker -> 3000 >= 2100 lethal), MUST negate (0)!
+        t11State.currentChain.clear();
+        t11State.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.RAIGEKI, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+        solemnBuf.rewind();
+        assertEquals("Against lethal Raigeki removing our last blocker, MUST activate Solemn Judgment (0)!",
+                0, t11Strat.chooseChain(solemnBuf));
+
+        // 2) Exact T6 replay: MILL_MORPHING at 8000 LP (heavyCost=4000 LP!) with SINGLE Tri-Horned Dragon + 2x Monster Reborn
+        //    vs Mirror Force on non-lethal attack into DEF Witch -> MUST NOT pay 4000 LP (-1)!
+        RpgAiDuelState t6State = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t6State.myProtocolPlayer = 0;
+        t6State.turnPlayer = 0;
+        t6State.turnCount = 6;
+        t6State.lp[0] = 8000;
+        t6State.lp[1] = 7000;
+        t6State.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(t6State, 0, 2, TRI_HORNED_DRAGON, RpgAiDuelState.POS_FACEUP_ATTACK, 2850, 2350);
+        placeMonster(t6State, 1, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_DEFENSE, 1100, 1200);
+        addHandCard(t6State, RpgAiCardKnowledge.MONSTER_REBORN);
+        t6State.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.MIRROR_FORCE, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+        RpgAiStrategy t6Strat = new RpgAiStrategy(t6State, null, "MILL_MORPHING");
+        solemnBuf.rewind();
+        assertEquals("MILL_MORPHING at 8000 LP holding Monster Reborn MUST NOT pay 4000 LP Solemn for a single boss!",
+                -1, t6Strat.chooseChain(solemnBuf));
+
+        // 3) Exact T6 tribute protection: MILL_MORPHING with unflipped face-down Magician of Faith + Needle Worm
+        //    MUST NOT tribute summon Tri-Horned Dragon!
+        RpgAiDuelState tribState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        tribState.myProtocolPlayer = 0;
+        tribState.turnPlayer = 0;
+        tribState.turnCount = 6;
+        tribState.lp[0] = 8000;
+        tribState.lp[1] = 7000;
+        tribState.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(tribState, 0, 1, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        placeMonster(tribState, 0, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 600);
+        addHandCard(tribState, TRI_HORNED_DRAGON);
+        RpgAiStrategy tribStrat = new RpgAiStrategy(tribState, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt tribPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        tribPrompt.summonable.add(new RpgAiStrategy.CmdEntry(TRI_HORNED_DRAGON, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        tribPrompt.canBattle = true;
+        tribPrompt.canEnd = true;
+        int tribCmd = tribStrat.chooseIdleCmd(tribPrompt);
+        assertTrue("MILL_MORPHING MUST NOT sacrifice unflipped Magician of Faith + Needle Worm for Tri-Horned Dragon!",
+                (tribCmd & 0xFFFF) != 0);
+
+        // 4) AiDeckGenerator MILL_MORPHING at 2000-04-20 must NOT pad banlist slots with 2-tribute Lv7+ vanillas!
+        cn.garymb.ygomobile.rpg.model.AiOpponent millOpp = null;
+        for (cn.garymb.ygomobile.rpg.model.AiOpponent o : cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.getDemoOpponents()) {
+            if ("ai_mill_morphing".equals(o.id)) {
+                millOpp = o;
+                break;
+            }
+        }
+        assertNotNull("ai_mill_morphing opponent must exist", millOpp);
+        cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.GeneratedAiDeck millDeck =
+                cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.generateDeck(catalog, millOpp, "2000-04-20", new java.util.Random(42));
+        for (int cid : millDeck.main) {
+            cn.garymb.ygomobile.rpg.model.RpgCard card = catalog.findCard(cid);
+            if (card != null && card.isMonster()) {
+                assertTrue("MILL_MORPHING 2000-04-20 deck must NOT contain 2-tribute Lv7+ brick: " + card.nameCn,
+                        card.level < 7);
+            }
+        }
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

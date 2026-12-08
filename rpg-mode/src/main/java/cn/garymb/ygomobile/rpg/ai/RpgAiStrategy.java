@@ -4800,6 +4800,18 @@ public class RpgAiStrategy {
             return myRealCount >= 2 || myHasRealThreat || myHasUnflippedHighValueFlip;
         }
 
+        // Compute whether paying half LP right now drops us from SURVIVABLE into IMMEDIATE LETHAL
+        // from opponent's EXISTING face-up Attack-Position monsters after accounting for our blockers!
+        int lpAfterSolemn = myLp - lpCost;
+        int oppUnblockedDmg = estimateOppBoardUnblockedDamage(oppMons, myMons);
+        boolean solemnSelfLethal = !state.isMyTurn()
+                && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                && !hasSetTrapInSzone(RpgAiCardKnowledge.WABOKU)
+                && !hasSetTrapInSzone(RpgAiCardKnowledge.MIRROR_FORCE)
+                && oppUnblockedDmg > 0
+                && myLp > oppUnblockedDmg
+                && lpAfterSolemn <= oppUnblockedDmg;
+
         // 3. +0 Hand Filtering (Graceful Charity / Card Destruction)
         if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY || code == RpgAiCardKnowledge.CARD_DESTRUCTION) {
             // Card Destruction threatening Exodia pieces in our hand is always worth stopping
@@ -4810,12 +4822,19 @@ public class RpgAiStrategy {
                     }
                 }
             }
+            // NEVER put ourselves into immediate board lethal just to negate a +0 hand filter!
+            if (solemnSelfLethal) {
+                return false;
+            }
             // Otherwise NEVER pay 3000-4000 LP for a +0 hand filter; only negate when LP cost is cheap!
             return !moderateCost && state.hand[1].size() >= 2;
         }
 
         // 4. +1 Draw / Tutor (Pot of Greed / Painful Choice)
         if (code == RpgAiCardKnowledge.POT_OF_GREED || code == RpgAiCardKnowledge.PAINFUL_CHOICE) {
+            if (solemnSelfLethal) {
+                return false; // Save Solemn for actual lethal / removal instead of suiciding into on-board lethal!
+            }
             if (heavyCost) {
                 // At 6000+ LP, only trade 3000-4000 LP to deny opponent an out when we dominate the board
                 return myBestAtk >= state.eraHighThreatAtk && oppMons.isEmpty() && !survivalStyle;
@@ -4825,12 +4844,12 @@ public class RpgAiStrategy {
 
         // 5. Hand-Rip Spells (Delinquent Duo / Confiscation / Forceful Sentry)
         if (code == RpgAiCardKnowledge.DELINQUENT_DUO) {
-            if (state.hand[0].size() < 2) return false;
+            if (solemnSelfLethal || state.hand[0].size() < 2) return false;
             return !heavyCost || (state.hand[0].size() >= 3 && lpCost <= 3000);
         }
         if (code == RpgAiCardKnowledge.CONFISCATION || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) {
-            // 1-for-1 hand rip: only worth negating at cheap LP cost (< 1500 LP)
-            return !moderateCost && state.hand[0].size() >= 2;
+            // 1-for-1 hand rip: only worth negating at cheap LP cost (< 1500 LP) and never if self-lethal
+            return !solemnSelfLethal && !moderateCost && state.hand[0].size() >= 2;
         }
 
         // 6. Control Steal (Change of Heart / Brain Control / Snatch Steal)
@@ -4888,7 +4907,21 @@ public class RpgAiStrategy {
 
         // 10. Battle Blowout Traps (Mirror Force / Mirror Wall)
         if (code == RpgAiCardKnowledge.MIRROR_FORCE || code == RpgAiCardKnowledge.MIRROR_WALL) {
-            if (myAttackPosCount >= 2 || myHasBoss || (state.isMyTurn() && myTotalFaceUpAtk >= state.lp[1])) {
+            boolean pushingOpenLethal = state.isMyTurn() && oppMons.isEmpty() && myTotalFaceUpAtk >= state.lp[1];
+            if (pushingOpenLethal) {
+                return true;
+            }
+            if (myAttackPosCount >= 2 && (myHasRealThreat || !heavyCost)) {
+                return true;
+            }
+            if (myHasBoss) {
+                // At 6000+ LP (paying 3000-4000 LP!), don't burn half our LP to protect a SINGLE boss
+                // in survival/mill decks OR when we already hold Monster Reborn / Premature Burial in hand!
+                boolean hasRevivalInHand = state.hasCardInHand(RpgAiCardKnowledge.MONSTER_REBORN)
+                        || state.hasCardInHand(RpgAiCardKnowledge.PREMATURE_BURIAL);
+                if (heavyCost && myAttackPosCount <= 1 && (survivalStyle || hasRevivalInHand)) {
+                    return false;
+                }
                 return true;
             }
             return !heavyCost && myAttackPosCount >= 1 && myHasRealThreat;
@@ -4912,6 +4945,106 @@ public class RpgAiStrategy {
             return !heavyCost || oppMons.size() >= 1 || state.hand[1].size() >= 3;
         }
         return true;
+    }
+
+    /**
+     * Estimates guaranteed direct battle damage from opponent's EXISTING face-up Attack-Position
+     * monsters after accounting for our monsters blocking the smallest attackers first.
+     * Example: opponent controls Gemini Elf (1900) + Witch (1100), we control 1 Set Magician of Faith ->
+     * Witch clears our Set blocker and Gemini Elf hits directly for 1900!
+     */
+    private int estimateOppBoardUnblockedDamage(List<RpgAiDuelState.CardSlot> oppMons,
+                                                List<RpgAiDuelState.CardSlot> myMons) {
+        List<Integer> oppAtks = new ArrayList<>();
+        for (RpgAiDuelState.CardSlot m : oppMons) {
+            if (m == null || !m.isFaceUp() || !m.isAttackPos()) continue;
+            int atk = Math.max(0, m.atk > 0 ? m.atk : state.getCardBaseAtk(m.code));
+            if (atk > 0) oppAtks.add(atk);
+        }
+        if (oppAtks.isEmpty()) return 0;
+        Collections.sort(oppAtks); // ascending: use smallest attacker that can clear each blocker
+
+        List<Integer> myDefBlockers = new ArrayList<>();
+        List<Integer> myAtkBlockers = new ArrayList<>();
+        if (myMons != null) {
+            for (RpgAiDuelState.CardSlot m : myMons) {
+                if (m == null) continue;
+                if (m.isAttackPos()) {
+                    int mAtk = (m.atk > 0 || m.statsQueried) ? m.atk : state.getCardBaseAtk(m.code);
+                    myAtkBlockers.add(Math.max(0, mAtk));
+                } else {
+                    int mDef = (m.def > 0 || m.statsQueried) ? m.def : state.getCardBaseDef(m.code);
+                    myDefBlockers.add(Math.max(0, mDef));
+                }
+            }
+        }
+        Collections.sort(myDefBlockers, Collections.reverseOrder());
+        Collections.sort(myAtkBlockers, Collections.reverseOrder());
+
+        boolean[] used = new boolean[oppAtks.size()];
+        boolean boardCleared = true;
+        int totalDamage = 0;
+
+        for (int def : myDefBlockers) {
+            int chosen = -1;
+            for (int i = 0; i < oppAtks.size(); i++) {
+                if (!used[i] && oppAtks.get(i) > def) {
+                    chosen = i;
+                    break;
+                }
+            }
+            if (chosen >= 0) {
+                used[chosen] = true;
+            } else {
+                boardCleared = false;
+                break;
+            }
+        }
+
+        if (boardCleared) {
+            for (int atk : myAtkBlockers) {
+                int chosen = -1;
+                for (int i = 0; i < oppAtks.size(); i++) {
+                    if (!used[i] && oppAtks.get(i) >= atk) {
+                        chosen = i;
+                        break;
+                    }
+                }
+                if (chosen >= 0) {
+                    used[chosen] = true;
+                    totalDamage += Math.max(0, oppAtks.get(chosen) - atk);
+                } else {
+                    boardCleared = false;
+                    break;
+                }
+            }
+        }
+
+        if (boardCleared) {
+            for (int i = 0; i < oppAtks.size(); i++) {
+                if (!used[i]) totalDamage += oppAtks.get(i);
+            }
+            return totalDamage;
+        }
+
+        // Opponent cannot clear our monster zone for direct attacks, but can still attack exposed ATK monsters.
+        int exposedDamage = 0;
+        if (!myAtkBlockers.isEmpty()) {
+            List<Integer> myAtkAsc = new ArrayList<>(myAtkBlockers);
+            Collections.sort(myAtkAsc);
+            int oppIdx = oppAtks.size() - 1;
+            for (int myAtk : myAtkAsc) {
+                if (oppIdx < 0) break;
+                int diff = oppAtks.get(oppIdx) - myAtk;
+                if (diff > 0) {
+                    exposedDamage += diff;
+                    oppIdx--;
+                } else {
+                    break;
+                }
+            }
+        }
+        return exposedDamage;
     }
 
     /** Evaluates whether paying HALF our LP to negate an opponent's Normal/Flip/Special Summon is worth it. */
@@ -6750,11 +6883,21 @@ public class RpgAiStrategy {
 
     private int estimateTributeFodderValue(int tributesNeeded) {
         List<Integer> vals = new ArrayList<>();
+        boolean engineDeck = isMillStyle() || isExodiaStyle() || isFlipStyle();
         for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
             if (m.isStolenFromOpponent()) {
                 vals.add(0); // temporarily stolen monster (Change of Heart / Brain Control) is free fodder!
             } else if (RpgAiCardKnowledge.isSearcherMonster(m.code)) {
                 vals.add(200); // tributing Sangan/Witch triggers search!
+            } else if (m.isFaceDown() && (m.code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH
+                    || m.code == RpgAiCardKnowledge.MORPHING_JAR
+                    || m.code == RpgAiCardKnowledge.CYBER_JAR
+                    || m.code == RpgAiCardKnowledge.NEEDLE_WORM
+                    || m.code == RpgAiCardKnowledge.MASK_OF_DARKNESS
+                    || m.code == RpgAiCardKnowledge.MAN_EATER_BUG
+                    || m.code == RpgAiCardKnowledge.PENGUIN_SOLDIER)) {
+                // Unflipped high-value Flip engines are NOT disposable 600-ATK vanilla fodder!
+                vals.add(engineDeck ? 2500 : 1800);
             } else {
                 int mAtk = (m.atk > 0 || m.statsQueried) ? m.atk : state.getCardBaseAtk(m.code);
                 int mDef = (m.def > 0 || m.statsQueried) ? m.def : state.getCardBaseDef(m.code);
