@@ -3346,6 +3346,144 @@ public class RpgAiStrategyTest {
                 (1 << 16) + 1, wallStrat.chooseBattleCmd(wallBp));
     }
 
+    @Test
+    public void thunderDragonOneForTwoAndOpenBoardLowLpLethalFixes() {
+        final int GEMINI_ELF = 69140098;
+        final int DARK_ELF = RpgAiCardKnowledge.DARK_ELF;
+
+        // 1) Thunder Dragon deck search (min=1, max=2, HINTMSG_ATOHAND=506): MUST grab BOTH copies (1-for-2)!
+        RpgAiDuelState tdState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        tdState.myProtocolPlayer = 0;
+        tdState.lastActivatingCode = RpgAiCardKnowledge.THUNDER_DRAGON;
+        tdState.lastSelectHint = 506; // HINTMSG_ATOHAND
+        RpgAiStrategy tdStrat = new RpgAiStrategy(tdState, null, "FUSION_COMBO");
+        ByteBuffer tdBuf = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        tdBuf.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 2).put((byte) 2); // min=1, max=2, count=2
+        tdBuf.putInt(RpgAiCardKnowledge.THUNDER_DRAGON).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 0).put((byte) 0);
+        tdBuf.putInt(RpgAiCardKnowledge.THUNDER_DRAGON).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 1).put((byte) 0);
+        tdBuf.flip();
+        byte[] tdResp = tdStrat.chooseSelectCard(tdBuf);
+        assertEquals("Thunder Dragon MUST search BOTH copies (2) from deck, not 1-for-1!", 2, tdResp[0] & 0xFF);
+
+        // 2) Exact T17 replay: Opponent has EMPTY board and 300 LP; AI holds Sangan (1000 ATK) -> MUST Normal Summon (0), NOT Set (3)!
+        RpgAiDuelState t17State = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t17State.myProtocolPlayer = 0;
+        t17State.turnPlayer = 0;
+        t17State.turnCount = 17;
+        t17State.lp[0] = 1800;
+        t17State.lp[1] = 300;
+        t17State.phase = RpgAiDuelState.PHASE_MAIN1;
+        addHandCard(t17State, RpgAiCardKnowledge.SANGAN);
+        RpgAiStrategy t17Strat = new RpgAiStrategy(t17State, null, "FUSION_COMBO");
+        RpgAiStrategy.IdleCmdPrompt t17Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t17Prompt.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t17Prompt.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t17Prompt.canBattle = true;
+        t17Prompt.canEnd = true;
+        assertEquals("Against empty board & 300 LP, MUST Normal Summon Sangan in ATK (0) for lethal, NOT Set (3)!",
+                0, t17Strat.chooseIdleCmd(t17Prompt));
+
+        // 2b) Exact T17 replay (Flip Summon): AI has face-down Cyber-Stein (700 ATK) vs empty board & 300 LP -> MUST Flip Summon (2)!
+        RpgAiDuelState t17FlipState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t17FlipState.myProtocolPlayer = 0;
+        t17FlipState.turnPlayer = 0;
+        t17FlipState.turnCount = 17;
+        t17FlipState.lp[0] = 1800;
+        t17FlipState.lp[1] = 300;
+        t17FlipState.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t17FlipState, 0, 2, RpgAiCardKnowledge.CYBER_STEIN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 700, 500);
+        RpgAiStrategy t17FlipStrat = new RpgAiStrategy(t17FlipState, null, "FUSION_COMBO");
+        RpgAiStrategy.IdleCmdPrompt t17FlipPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        t17FlipPrompt.reposable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.CYBER_STEIN, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        t17FlipPrompt.canBattle = true;
+        t17FlipPrompt.canEnd = true;
+        assertEquals("Face-down Cyber-Stein (700 ATK) vs empty board & 300 LP MUST Flip Summon (2) for lethal!",
+                2, t17FlipStrat.chooseIdleCmd(t17FlipPrompt));
+
+        // 3) Exact T15 overkill lethal: Opp LP=1100 with ATK D.D. Warrior (1200); AI has Gemini Elf (1900) + face-down Cyber-Stein (700)
+        //    (1900-1200) + 700 = 1400 >= 1100 -> MUST Flip Summon Cyber-Stein (2) for lethal!
+        RpgAiDuelState t15State = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t15State.myProtocolPlayer = 0;
+        t15State.turnPlayer = 0;
+        t15State.turnCount = 15;
+        t15State.lp[0] = 2800;
+        t15State.lp[1] = 1100;
+        t15State.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t15State, 0, 1, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(t15State, 0, 2, RpgAiCardKnowledge.CYBER_STEIN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 700, 500);
+        placeMonster(t15State, 1, 2, RpgAiCardKnowledge.DD_WARRIOR, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        RpgAiStrategy t15Strat = new RpgAiStrategy(t15State, null, "FUSION_COMBO");
+        RpgAiStrategy.IdleCmdPrompt t15Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t15Prompt.reposable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.CYBER_STEIN, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        t15Prompt.canBattle = true;
+        t15Prompt.canEnd = true;
+        assertEquals("Overkill + direct attack lethal (700 + 700 >= 1100) MUST Flip Summon Cyber-Stein (2)!",
+                2, t15Strat.chooseIdleCmd(t15Prompt));
+
+        // 4) Open-board low-LP closeout (non-lethal): Opp LP=1500 empty board, AI holds Sangan (1000 ATK) -> Normal Summon (0)!
+        t17State.lp[1] = 1500;
+        assertEquals("Against empty board & low LP (1500), Sangan (1000 ATK) SHOULD Normal Summon (0) to push damage!",
+                0, t17Strat.chooseIdleCmd(t17Prompt));
+
+        // 5) Exact T9 replay: Magician of Faith in FUSION_COMBO with 0 fusion materials MUST recover Pot of Greed (index 1), NOT dead Polymerization (index 0)!
+        RpgAiDuelState t9State = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t9State.myProtocolPlayer = 0;
+        t9State.lastActivatingCode = RpgAiCardKnowledge.MAGICIAN_OF_FAITH;
+        RpgAiStrategy t9Strat = new RpgAiStrategy(t9State, null, "FUSION_COMBO");
+        ByteBuffer mofBuf = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        mofBuf.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        mofBuf.putInt(RpgAiCardKnowledge.POLYMERIZATION).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 0).put((byte) 0);
+        mofBuf.putInt(RpgAiCardKnowledge.POT_OF_GREED).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 1).put((byte) 0);
+        mofBuf.putInt(RpgAiCardKnowledge.RAIGEKI).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 2).put((byte) 0);
+        mofBuf.flip();
+        byte[] mofResp = t9Strat.chooseSelectCard(mofBuf);
+        assertEquals("Magician of Faith MUST recover Pot of Greed (index 1) over dead Polymerization (index 0)!",
+                1, mofResp[1] & 0xFF);
+
+        // 6) Exact T1 Graceful Charity discard: Hand has Gemini Elf (1900), 2x MST, Heavy Storm, dead Poly, Witch -> NEVER discard Gemini Elf!
+        RpgAiDuelState gcState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        gcState.myProtocolPlayer = 0;
+        gcState.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        addHandCard(gcState, GEMINI_ELF);
+        addHandCard(gcState, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON);
+        addHandCard(gcState, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON);
+        addHandCard(gcState, RpgAiCardKnowledge.HEAVY_STORM);
+        addHandCard(gcState, RpgAiCardKnowledge.POLYMERIZATION);
+        addHandCard(gcState, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+        RpgAiStrategy gcStrat = new RpgAiStrategy(gcState, null, "FUSION_COMBO");
+        ByteBuffer gcBuf = ByteBuffer.allocate(5 + 6 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        gcBuf.put((byte) 0).put((byte) 0).put((byte) 2).put((byte) 2).put((byte) 6);
+        int[] handCodes = { GEMINI_ELF, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON,
+                RpgAiCardKnowledge.HEAVY_STORM, RpgAiCardKnowledge.POLYMERIZATION, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST };
+        for (int i = 0; i < handCodes.length; i++) {
+            gcBuf.putInt(handCodes[i]).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) i).put((byte) 0);
+        }
+        gcBuf.flip();
+        byte[] gcResp = gcStrat.chooseSelectCard(gcBuf);
+        int gd1 = gcResp[1] & 0xFF;
+        int gd2 = gcResp[2] & 0xFF;
+        assertTrue("Graceful Charity MUST NOT discard unique 1900 ATK Gemini Elf (index 0) when holding dead Poly + duplicate MST!",
+                gd1 != 0 && gd2 != 0);
+
+        // 7) Low-LP Monster Reborn: AI LP=2800 vs ATK 1200 D.D. Warrior, GY has opp Dark Elf (2000, costs 1000 LP) + own Gemini Elf (1900, free)
+        //    -> MUST revive free Gemini Elf (index 1) instead of paying 1000 LP for Dark Elf!
+        RpgAiDuelState mrState = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        mrState.myProtocolPlayer = 0;
+        mrState.lp[0] = 2800;
+        mrState.lp[1] = 1100;
+        mrState.lastActivatingCode = RpgAiCardKnowledge.MONSTER_REBORN;
+        placeMonster(mrState, 1, 2, RpgAiCardKnowledge.DD_WARRIOR, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        RpgAiStrategy mrStrat = new RpgAiStrategy(mrState, null, "FUSION_COMBO");
+        ByteBuffer mrBuf = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        mrBuf.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        mrBuf.putInt(DARK_ELF).put((byte) 1).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 0).put((byte) 0);
+        mrBuf.putInt(GEMINI_ELF).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 1).put((byte) 0);
+        mrBuf.flip();
+        byte[] mrResp = mrStrat.chooseSelectCard(mrBuf);
+        assertEquals("At low LP (2800), Monster Reborn should revive free 1900 Gemini Elf (index 1) over 1000-LP-cost Dark Elf!",
+                1, mrResp[1] & 0xFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

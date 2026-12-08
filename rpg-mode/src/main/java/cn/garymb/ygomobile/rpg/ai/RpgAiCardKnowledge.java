@@ -239,6 +239,7 @@ public final class RpgAiCardKnowledge {
     public static final int INSECT_QUEEN = 91512835;           // 昆虫女王 (DM3)
     public static final int PARASITE_PARACIDE = 27911549;      // 寄生虫 帕拉赛德 (CA)
     public static final int WHITE_MAGICAL_HAT = 15150365;      // 白魔导士 绒儿 (PS)
+    public static final int DARK_ELF = 21417692;               // 暗精灵 (Vol.6, 2000/800, 攻击需付1000LP)
 
     public static final int BLUE_EYES_ULTIMATE = 23995346;     // 青眼究极龙
     public static final int METEOR_BLACK_DRAGON = 90660762;    // 陨石黑龙
@@ -406,8 +407,9 @@ public final class RpgAiCardKnowledge {
             if (code == SWORDS_OF_REVEALING_LIGHT) return 115;
             if (code == FINAL_FLAME) return 105;
         } else if ("FUSION_COMBO".equals(style)) {
-            if (code == LAST_WILL) return 135;
-            if (code == POLYMERIZATION) return 115;
+            if (code == POT_OF_GREED) return 130;
+            if (code == LAST_WILL) return 125;
+            if (code == POLYMERIZATION) return 85;
         } else if ("MILL_MORPHING".equals(style)) {
             if (code == SWORDS_OF_REVEALING_LIGHT) return 145;
             if (code == DIAN_KETO || code == SOUL_OF_THE_PURE) return 130;
