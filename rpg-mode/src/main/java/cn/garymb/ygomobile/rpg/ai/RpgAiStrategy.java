@@ -619,14 +619,17 @@ public class RpgAiStrategy {
             if (sentry != null) return activateIdle(sentry);
 
             boolean lp1000SelfLethal = isLpCostSelfLethalInMain(p, 1000);
+            boolean disablesDarkElf = state.lp[0] > 1000 && (state.lp[0] - 1000) <= 1000
+                    && state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.DARK_ELF)
+                    && !hasUsableFreeAttackerOnMyField();
             CmdEntry duo = findActivatable(p, RpgAiCardKnowledge.DELINQUENT_DUO);
-            if (duo != null && state.lp[0] > 1500 && !lp1000SelfLethal
+            if (duo != null && state.lp[0] > 1500 && !lp1000SelfLethal && !disablesDarkElf
                     && (oppHandSize >= 2 || isHandControlStyle())) {
                 return activateIdle(duo);
             }
 
             CmdEntry confisc = findActivatable(p, RpgAiCardKnowledge.CONFISCATION);
-            if (confisc != null && state.lp[0] > 1500 && !lp1000SelfLethal) {
+            if (confisc != null && state.lp[0] > 1500 && !lp1000SelfLethal && !disablesDarkElf) {
                 return activateIdle(confisc);
             }
         }
@@ -1584,6 +1587,24 @@ public class RpgAiStrategy {
             if (canAttackNow && oppMons == 0 && !isExodiaStyle() && !isMillStyle()
                     && atk >= 700 && (state.lp[1] <= 1500 || atk * 2 >= state.lp[1])) {
                 return reposIdle(e);
+            }
+            // Flip-summon Sangan (1000) / Witch of the Black Forest (1100) to push free direct damage
+            // when dominating a board with 0 face-up enemy threats and 0 enemy backrow!
+            if (canAttackNow && !isExodiaStyle() && !isMillStyle() && !isBurnStyle()
+                    && state.lp[0] >= 3500
+                    && (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST)
+                    && (oppBackrow == 0 || state.lp[1] <= 3000)) {
+                boolean oppHasFaceUp = false;
+                for (RpgAiDuelState.CardSlot om : state.getMonsters(1)) {
+                    if (om != null && om.isFaceUp()) {
+                        oppHasFaceUp = true;
+                        break;
+                    }
+                }
+                if (!oppHasFaceUp && (oppMons == 0
+                        || (oppMons == 1 && state.getStrongestAtk(0) >= state.eraTypicalLowerAtk))) {
+                    return reposIdle(e);
+                }
             }
             int minAtk = isStolen ? 1 : state.eraTypicalLowerAtk;
             if (canAttackInBattlePhase(p) && atk >= minAtk
@@ -6230,9 +6251,23 @@ public class RpgAiStrategy {
         if (code == RpgAiCardKnowledge.MONSTER_REBORN || code == RpgAiCardKnowledge.PREMATURE_BURIAL) return -7500;
         if (code == RpgAiCardKnowledge.CHANGE_OF_HEART || code == RpgAiCardKnowledge.SNATCH_STEAL) return -7000;
         if (code == RpgAiCardKnowledge.DELINQUENT_DUO || code == RpgAiCardKnowledge.CONFISCATION
-                || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) return -7200;
+                || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) {
+            if ((code == RpgAiCardKnowledge.DELINQUENT_DUO || code == RpgAiCardKnowledge.CONFISCATION)
+                    && state.lp[0] <= 1500) {
+                return 600; // unplayable at low LP
+            }
+            if (state.hand[1].isEmpty()) {
+                return -3200; // currently dead vs empty opponent hand; keep Feather Duster / live MoF ahead of it!
+            }
+            if (remainingCopiesInHand >= 2 && state.hand[1].size() <= 1) {
+                return -2500;
+            }
+            return -7200;
+        }
         if (code == RpgAiCardKnowledge.PAINFUL_CHOICE) return -7000;
-        if (code == RpgAiCardKnowledge.DARK_HOLE) return -6500;
+        if (code == RpgAiCardKnowledge.DARK_HOLE) {
+            return state.getMonsters(1).isEmpty() ? -3400 : -6500;
+        }
         if (code == RpgAiCardKnowledge.MIRROR_FORCE || code == RpgAiCardKnowledge.IMPERIAL_ORDER
                 || code == RpgAiCardKnowledge.RING_OF_DESTRUCTION) return -6500;
         if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER) return -6000;
@@ -6243,6 +6278,10 @@ public class RpgAiStrategy {
         if (code == RpgAiCardKnowledge.TRAP_HOLE || code == RpgAiCardKnowledge.WIDESPREAD_RUIN) return -4500;
         if (code == RpgAiCardKnowledge.MIRROR_WALL) return -4500;
         if (code == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED) return -4500;
+        if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH && remainingCopiesInHand == 1) {
+            if (getBestSpellRecoveryScoreInMyGrave() >= 80) return -4200;
+            if (state.hasGoodSpellInMyGrave()) return -2800;
+        }
         if (code == RpgAiCardKnowledge.FISSURE || code == RpgAiCardKnowledge.NOBLEMAN_OF_CROSSOUT) return -4000;
         if (code == RpgAiCardKnowledge.HEAVY_STORM || code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON) {
             // Redundant duplicate backrow removal (e.g. 2x MST + Heavy Storm in hand) should be discarded
@@ -6266,16 +6305,32 @@ public class RpgAiStrategy {
             return 1800 - state.getCardBaseAtk(code) / 10;
         }
 
-        // Protect top-tier Level 4 beaters (e.g. Gemini Elf 1900, Mechanicalchaser 1850, Vorse Raider 1900)
-        // from being discarded ahead of dead Spells or redundant duplicate backrow removal!
+        // Protect Level 4 beaters (e.g. Gemini Elf 1900, Mechanicalchaser 1850, La Jinn 1800) from being
+        // discarded ahead of dead Spells or empty-board Dark Hole when we have no free attacker on board!
         int atk = state.getCardBaseAtk(code);
-        if (tributes == 0 && atk >= state.eraTopLowerAtk) {
-            return remainingCopiesInHand >= 2 ? -800 : -2200;
+        if (tributes == 0 && atk >= state.eraTypicalLowerAtk) {
+            if (!hasUsableFreeAttackerOnMyField() && remainingCopiesInHand == 1) {
+                return -3800;
+            }
+            if (atk >= state.eraTopLowerAtk) {
+                return remainingCopiesInHand >= 2 ? -800 : -2200;
+            }
+            return remainingCopiesInHand >= 2 ? -400 : -1800;
         }
 
         // Duplicate cards are easier to discard
         int dupBonus = remainingCopiesInHand >= 2 ? 400 : 0;
         return 1000 + dupBonus - atk / 2;
+    }
+
+    private boolean hasUsableFreeAttackerOnMyField() {
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m != null && m.isFaceUp() && m.code != RpgAiCardKnowledge.DARK_ELF
+                    && m.atk >= state.eraTypicalLowerAtk) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int countBackrowRemovalInHand() {

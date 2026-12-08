@@ -4133,6 +4133,115 @@ public class RpgAiStrategyTest {
                 7, sjStrat.chooseIdleCmd(sjPrompt) & 0xFFFF);
     }
 
+    @Test
+    public void charityDiscardContextFlipSearcherPressureAndDarkElfLpLockTest() {
+        final int GEMINI_ELF = 69140098;
+        final int LA_JINN = 97590747;
+
+        // 1) Exact Log 3 G15 T7 replay: Opponent has 0 cards in hand; Graceful Charity hand has
+        //    {Snatch Steal, Harpie's Feather Duster, Delinquent Duo, Magician of Faith} + Monster Reborn in GY.
+        //    AI MUST keep Feather Duster & Snatch Steal (or live MoF) and discard dead Delinquent Duo!
+        RpgAiDuelState gc1 = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        gc1.myProtocolPlayer = 0;
+        gc1.turnPlayer = 0;
+        gc1.turnCount = 7;
+        gc1.phase = RpgAiDuelState.PHASE_MAIN1;
+        gc1.lp[0] = 6000;
+        gc1.lp[1] = 8000;
+        gc1.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        // opp hand is EMPTY (0 cards!)
+        addGraveCard(gc1, 0, RpgAiCardKnowledge.MONSTER_REBORN);
+        int[] hand1 = {
+                RpgAiCardKnowledge.SNATCH_STEAL,
+                RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER,
+                RpgAiCardKnowledge.DELINQUENT_DUO,
+                RpgAiCardKnowledge.MAGICIAN_OF_FAITH
+        };
+        for (int c : hand1) addHandCard(gc1, c);
+        ByteBuffer gc1Sel = ByteBuffer.allocate(5 + hand1.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+        gc1Sel.put((byte) 0).put((byte) 0).put((byte) 2).put((byte) 2).put((byte) hand1.length);
+        for (int i = 0; i < hand1.length; i++) {
+            gc1Sel.putInt(hand1[i]).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) i).put((byte) 0);
+        }
+        gc1Sel.flip();
+        RpgAiStrategy gc1Strat = new RpgAiStrategy(gc1, null, "HAND_CONTROL_GOODSTUFF");
+        byte[] gc1Resp = gc1Strat.chooseSelectCard(gc1Sel);
+        int d1 = gc1Resp[1] & 0xFF, d2 = gc1Resp[2] & 0xFF;
+        assertTrue("Against 0-card opp hand, MUST discard dead Delinquent Duo (idx 2), NOT Feather Duster (idx 1)!",
+                (d1 == 2 || d2 == 2) && d1 != 1 && d2 != 1);
+
+        // 2) Exact Log 4 G11 T8 replay: Opponent board is EMPTY, AI has no usable free attacker on board,
+        //    Charity hand is {La Jinn (1800), Witch of the Black Forest, Dark Hole} -> MUST keep La Jinn (idx 0)!
+        RpgAiDuelState gc2 = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        gc2.myProtocolPlayer = 1;
+        gc2.turnPlayer = 0;
+        gc2.turnCount = 8;
+        gc2.phase = RpgAiDuelState.PHASE_MAIN1;
+        gc2.lp[0] = 2000;
+        gc2.lp[1] = 5900;
+        gc2.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        placeMonster(gc2, 0, 2, RpgAiCardKnowledge.DARK_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 800);
+        int[] hand2 = {
+                LA_JINN,
+                RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST,
+                RpgAiCardKnowledge.DARK_HOLE
+        };
+        for (int c : hand2) addHandCard(gc2, c);
+        ByteBuffer gc2Sel = ByteBuffer.allocate(5 + hand2.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+        gc2Sel.put((byte) 1).put((byte) 0).put((byte) 2).put((byte) 2).put((byte) hand2.length);
+        for (int i = 0; i < hand2.length; i++) {
+            gc2Sel.putInt(hand2[i]).put((byte) 1).put((byte) RpgAiDuelState.LOC_HAND).put((byte) i).put((byte) 0);
+        }
+        gc2Sel.flip();
+        RpgAiStrategy gc2Strat = new RpgAiStrategy(gc2, null, "PEGASUS_TOON_ILLUSION");
+        byte[] gc2Resp = gc2Strat.chooseSelectCard(gc2Sel);
+        int b1 = gc2Resp[1] & 0xFF, b2 = gc2Resp[2] & 0xFF;
+        assertTrue("With no free attacker on board vs empty opp board, MUST keep La Jinn (idx 0), NOT discard both monsters for Dark Hole!",
+                b1 != 0 && b2 != 0);
+
+        // 3) Exact Log 2 G5 T3 replay: AI controls Gemini Elf (1900) + face-down Witch (1100) at 6000 LP,
+        //    opponent has only 1 face-down monster and 0 backrow -> MUST flip-summon Witch (opcode 2) for +1100 direct pressure!
+        RpgAiDuelState fl = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        fl.myProtocolPlayer = 0;
+        fl.turnPlayer = 0;
+        fl.turnCount = 3;
+        fl.phase = RpgAiDuelState.PHASE_MAIN1;
+        fl.lp[0] = 6000;
+        fl.lp[1] = 8000;
+        placeMonster(fl, 0, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(fl, 0, 1, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1100, 1200);
+        placeMonster(fl, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        RpgAiStrategy flStrat = new RpgAiStrategy(fl, null, "HAND_CONTROL_GOODSTUFF");
+        RpgAiStrategy.IdleCmdPrompt flPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        flPrompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, 0, 0, RpgAiDuelState.LOC_MZONE, 1, 0, 0, 0));
+        flPrompt.canBattle = true;
+        flPrompt.canEnd = true;
+        assertEquals("Dominating board with Gemini Elf vs 1 face-down & 0 backrow, MUST flip Witch (opcode 2) to push +1100!",
+                2, flStrat.chooseIdleCmd(flPrompt) & 0xFFFF);
+
+        // 4) Exact Log 2 G1 T33 replay: At 1800 LP with equipped Dark Elf (3000 ATK) as sole monster,
+        //    MUST NOT pay 1000 LP for Delinquent Duo (dropping to 800 LP <= 1000 and locking out Dark Elf)!
+        RpgAiDuelState dl = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        dl.myProtocolPlayer = 0;
+        dl.turnPlayer = 0;
+        dl.turnCount = 33;
+        dl.phase = RpgAiDuelState.PHASE_MAIN1;
+        dl.lp[0] = 1800;
+        dl.lp[1] = 1900;
+        placeMonster(dl, 0, 2, RpgAiCardKnowledge.DARK_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 800);
+        dl.hand[1].add(new RpgAiDuelState.CardSlot());
+        dl.hand[1].add(new RpgAiDuelState.CardSlot());
+        addHandCard(dl, RpgAiCardKnowledge.DELINQUENT_DUO);
+        RpgAiStrategy dlStrat = new RpgAiStrategy(dl, null, "HAND_CONTROL_GOODSTUFF");
+        RpgAiStrategy.IdleCmdPrompt dlPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        dlPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.DELINQUENT_DUO, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        dlPrompt.canEnd = true;
+        assertEquals("At 1800 LP with Dark Elf as sole monster, MUST NOT pay 1000 LP for Duo and disable Dark Elf!",
+                7, dlStrat.chooseIdleCmd(dlPrompt) & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
