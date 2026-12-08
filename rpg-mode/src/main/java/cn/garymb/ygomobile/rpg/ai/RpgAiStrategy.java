@@ -738,16 +738,33 @@ public class RpgAiStrategy {
         if (storm != null && oppBackrow > myBackrow && oppBackrow >= 1) {
             return activateIdle(storm);
         }
-        // Giant Trunade (飓风, MR): bounce opponent's backrow before pushing damage or Cyber-Stein OTK!
+        // Giant Trunade (飓风, MR): only bounces backrow to hand (does NOT destroy them),
+        // so NEVER waste it on a passive turn just to let opponent re-set Mirror Force next turn!
+        // Fire Trunade ONLY when pushing damage / Cyber-Stein / Fusion THIS turn, OR lifting/recycling
+        // high-value face-up continuous/equip Spell/Traps (e.g. Swords, Snatch Steal, Imperial Order).
         CmdEntry trunade = findActivatable(p, RpgAiCardKnowledge.GIANT_TRUNADE);
-        if (trunade != null && oppBackrow >= 1) {
-            boolean steinPush = (hasMonsterOnField(0, RpgAiCardKnowledge.CYBER_STEIN)
-                    || findActivatable(p, RpgAiCardKnowledge.CYBER_STEIN) != null)
-                    && state.lp[0] > 5000;
-            boolean safePush = (canAttackInBattlePhase(p) && (state.getStrongestAtk(0) > 0 || getBestPlayableSummonAtk(p) > 0))
-                    || steinPush
-                    || oppBackrow > myBackrow;
-            if (safePush && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.IMPERIAL_ORDER)) {
+        if (trunade != null && oppBackrow >= 1
+                && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.IMPERIAL_ORDER)) {
+            boolean hasSteinInHand = false;
+            for (CmdEntry se : p.summonable) {
+                if (se.code == RpgAiCardKnowledge.CYBER_STEIN) {
+                    hasSteinInHand = true;
+                    break;
+                }
+            }
+            boolean battleEligibleTurn = !state.isMain2() && state.turnCount > 1 && !state.oppWabokuActivatedThisTurn;
+            boolean steinPush = battleEligibleTurn && state.lp[0] > 5000
+                    && ((hasMonsterOnField(0, RpgAiCardKnowledge.CYBER_STEIN)
+                            || findActivatable(p, RpgAiCardKnowledge.CYBER_STEIN) != null)
+                        || (hasSteinInHand && state.getFreeMainMzoneCount(0) >= 2));
+            boolean offensivePush = battleEligibleTurn
+                    && (state.getStrongestAtk(0) >= 1400
+                        || getBestPlayableSummonAtk(p) >= 1400
+                        || steinPush
+                        || findActivatable(p, RpgAiCardKnowledge.POLYMERIZATION) != null
+                        || (findActivatable(p, RpgAiCardKnowledge.MONSTER_REBORN) != null
+                            && state.getBestGraveMonsterAtk() >= 1400));
+            if (offensivePush || hasHighValueFaceUpSpellTrapForTrunade()) {
                 return activateIdle(trunade);
             }
         }
@@ -768,6 +785,38 @@ public class RpgAiStrategy {
             return activateIdle(removeTrap);
         }
         return null;
+    }
+
+    private boolean hasHighValueFaceUpSpellTrapForTrunade() {
+        for (RpgAiDuelState.CardSlot s : state.getSpellTraps(1)) {
+            if (s != null && s.isFaceUp()) {
+                int c = s.code;
+                if (c == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT
+                        || c == RpgAiCardKnowledge.NIGHTMARES_STEELCAGE
+                        || c == RpgAiCardKnowledge.SNATCH_STEAL
+                        || c == RpgAiCardKnowledge.AXE_OF_DESPAIR
+                        || c == RpgAiCardKnowledge.GRAVITY_BIND
+                        || c == RpgAiCardKnowledge.MESSENGER_OF_PEACE
+                        || c == RpgAiCardKnowledge.ROYAL_DECREE
+                        || c == RpgAiCardKnowledge.TOON_WORLD
+                        || c == RpgAiCardKnowledge.MIRROR_WALL
+                        || c == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED
+                        || c == RpgAiCardKnowledge.PREMATURE_BURIAL) {
+                    return true;
+                }
+            }
+        }
+        for (RpgAiDuelState.CardSlot s : state.getSpellTraps(0)) {
+            if (s != null && s.isFaceUp()) {
+                int c = s.code;
+                if (c == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT
+                        || c == RpgAiCardKnowledge.PREMATURE_BURIAL
+                        || c == RpgAiCardKnowledge.SNATCH_STEAL) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private boolean hasFaceUpSpellOnField(int localPlayer) {
@@ -1592,13 +1641,36 @@ public class RpgAiStrategy {
         return null;
     }
 
+    /**
+     * Returns true when paying 5000 LP for Cyber-Stein is tactically sound:
+     * must have LP > 5000, free Monster Zone, and an upcoming Battle Phase this turn
+     * (NEVER on Turn 1 going first, NEVER in Main Phase 2, and NEVER while locked by
+     * Swords of Revealing Light / Gravity Bind / Messenger of Peace / Waboku!).
+     */
+    private boolean shouldActivateCyberSteinNow() {
+        if (state.lp[0] <= 5000 || state.getFreeMainMzoneCount(0) <= 0) {
+            return false;
+        }
+        if (state.turnCount <= 1 || state.isMain2()) {
+            return false;
+        }
+        if (state.oppWabokuActivatedThisTurn
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.NIGHTMARES_STEELCAGE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.GRAVITY_BIND)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.GRAVITY_BIND)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)) {
+            return false;
+        }
+        return true;
+    }
+
     private Integer trySpecialSummonsAndCombos(IdleCmdPrompt p) {
         // 1) Cyber-Stein (恶魔科学怪人): pay 5000 LP for Blue-Eyes Ultimate (4500) / Black Skull (3200)!
         CmdEntry stein = findActivatable(p, RpgAiCardKnowledge.CYBER_STEIN);
-        if (stein != null && state.lp[0] > 5000 && state.getFreeMainMzoneCount(0) > 0) {
-            if (!state.isMain2() || state.lp[0] >= 6500) {
-                return activateIdle(stein);
-            }
+        if (stein != null && shouldActivateCyberSteinNow()) {
+            return activateIdle(stein);
         }
 
         // 2) Flute of Summoning Dragon (呼龙笛, EX): drop Blue-Eyes / Dragons from hand when Lord of D. is out!
@@ -1747,11 +1819,17 @@ public class RpgAiStrategy {
         boolean hasBoardAdvantage = oppBoardEmpty || myStrongestOnField >= oppStrongest;
         boolean hasStolen = state.hasStolenMonsterOnMyField();
 
-        // Special case: Fusion deck with Cyber-Stein in hand & LP > 5000 & Main 1 -> summon Cyber-Stein!
-        if (isFusionStyle() && state.lp[0] > 5000 && !state.isMain2() && state.getFreeMainMzoneCount(0) >= 2) {
-            for (CmdEntry e : p.summonable) {
-                if (e.code == RpgAiCardKnowledge.CYBER_STEIN) {
-                    return e.index << 16;
+        // Special case: Fusion deck with Cyber-Stein in hand on a battle-eligible Main 1 turn -> summon Cyber-Stein!
+        // NEVER drop Cyber-Stein on Turn 1 (no Battle Phase) or under Swords/Waboku lock!
+        if (isFusionStyle() && shouldActivateCyberSteinNow() && state.getFreeMainMzoneCount(0) >= 2) {
+            boolean riskyLowLpIntoBackrow = state.lp[0] <= 6000 && countFaceDownBackrow(1) > 0
+                    && state.getTotalFaceUpAtk(1) < state.lp[0]
+                    && (p.summonable.size() > 1 || p.msetable.size() > 1);
+            if (!riskyLowLpIntoBackrow) {
+                for (CmdEntry e : p.summonable) {
+                    if (e.code == RpgAiCardKnowledge.CYBER_STEIN) {
+                        return e.index << 16;
+                    }
                 }
             }
         }
@@ -2191,6 +2269,11 @@ public class RpgAiStrategy {
         }
         if (tributes > 0 && hasStolen) {
             score += 700;
+        }
+        // Never throw 700-ATK Cyber-Stein onto the field when we cannot profitably activate & attack this turn
+        // (e.g. Turn 1 going first with no Battle Phase, Main Phase 2, or under opponent's Swords of Revealing Light)!
+        if (code == RpgAiCardKnowledge.CYBER_STEIN && !shouldActivateCyberSteinNow()) {
+            return -1500;
         }
         // In Main 2 or Turn 1, only avoid leaving a weak DEF-leaning monster exposed in Attack Position
         if ((state.isMain2() || state.turnCount == 1)
@@ -3175,6 +3258,8 @@ public class RpgAiStrategy {
         }
         boolean nonStackable = code == RpgAiCardKnowledge.MIRROR_FORCE
                 || code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS
+                || code == RpgAiCardKnowledge.SOLEMN_JUDGMENT
+                || code == RpgAiCardKnowledge.KUNAI_WITH_CHAIN
                 || code == RpgAiCardKnowledge.WABOKU
                 || code == RpgAiCardKnowledge.MIRROR_WALL
                 || code == RpgAiCardKnowledge.GRAVITY_BIND
@@ -3352,25 +3437,43 @@ public class RpgAiStrategy {
         if (!p.attackable.isEmpty()) {
             List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
             if (oppMons.isEmpty()) {
-                // Direct attack! Attack with smallest ATK first (classic habit),
-                // but skip Panther Warrior if it would have to tribute a >= 2000 ATK monster unnecessarily!
-                CmdEntry smallest = null;
-                int minAtk = Integer.MAX_VALUE;
+                // Direct attack! Attack with smallest FREE attacker first (classic Mirror Force / Waboku
+                // discipline AND avoids paying Dark Elf's 1000 LP when free monsters already secure lethal).
+                // NEVER declare a Dark Elf attack at LP <= 1000 (instant self-suicide before damage calc)!
+                CmdEntry smallestFree = null;
+                int minFreeAtk = Integer.MAX_VALUE;
+                CmdEntry smallestDarkElf = null;
+                int minDarkElfAtk = Integer.MAX_VALUE;
                 for (CmdEntry a : p.attackable) {
                     int atk = getFieldMonsterAtk(0, a.sequence, a.code);
                     if (a.code == RpgAiCardKnowledge.PANTHER_WARRIOR
                             && !canPantherWarriorAttackProfitably(a.sequence, atk, true)) {
                         continue;
                     }
-                    if (atk < minAtk) {
-                        minAtk = atk;
-                        smallest = a;
+                    if (a.code == RpgAiCardKnowledge.DARK_ELF) {
+                        if (state.lp[0] <= 1000) {
+                            continue;
+                        }
+                        boolean isImmediateLethal = atk >= state.lp[1];
+                        if (state.lp[0] <= 2000 && !isImmediateLethal) {
+                            continue;
+                        }
+                        if (atk < minDarkElfAtk) {
+                            minDarkElfAtk = atk;
+                            smallestDarkElf = a;
+                        }
+                        continue;
+                    }
+                    if (atk < minFreeAtk) {
+                        minFreeAtk = atk;
+                        smallestFree = a;
                     }
                 }
-                if (smallest != null) {
-                    pendingAttackerSeq = smallest.sequence;
+                CmdEntry chosen = smallestFree != null ? smallestFree : smallestDarkElf;
+                if (chosen != null) {
+                    pendingAttackerSeq = chosen.sequence;
                     pendingAttackTargetSeq = -1;
-                    return (smallest.index << 16) + 1;
+                    return (chosen.index << 16) + 1;
                 }
             } else {
                 // Find best profitable (attacker, target) pairing among attackable monsters.
@@ -3471,6 +3574,9 @@ public class RpgAiStrategy {
                 && !canPantherWarriorAttackProfitably(a.sequence, atk, false)) {
             return false;
         }
+        if (a.code == RpgAiCardKnowledge.DARK_ELF && state.lp[0] <= 1000) {
+            return false;
+        }
         boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
                 || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
         if (messengerActive && atk >= 1500) {
@@ -3542,6 +3648,7 @@ public class RpgAiStrategy {
             if (messengerActive && otherAtk >= 1500) continue;
             if (other.code == RpgAiCardKnowledge.PANTHER_WARRIOR
                     && !canPantherWarriorAttackProfitably(other.sequence, otherAtk, false)) continue;
+            if (other.code == RpgAiCardKnowledge.DARK_ELF && state.lp[0] <= 1000) continue;
             if (otherAtk >= Math.max(1800, myAtk + 300)) {
                 return true;
             }
@@ -3557,6 +3664,11 @@ public class RpgAiStrategy {
                                              List<CmdEntry> allAttackable, int[] bestTargetSeqOut) {
         if (attacker.code == RpgAiCardKnowledge.PANTHER_WARRIOR
                 && !canPantherWarriorAttackProfitably(attacker.sequence, myAtk, false)) {
+            return -1;
+        }
+        // Dark Elf pays 1000 LP BEFORE damage calculation to declare an attack:
+        // attacking at LP <= 1000 is instant self-suicide (LP drops straight to 0)!
+        if (attacker.code == RpgAiCardKnowledge.DARK_ELF && state.lp[0] <= 1000) {
             return -1;
         }
         boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
@@ -3687,6 +3799,22 @@ public class RpgAiStrategy {
                 int threshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
                 if (myAtk >= threshold || isStolen) {
                     score = 900 + Math.min(myAtk, 2500) / 4 + (isStolen ? 450 : 0);
+                }
+            }
+
+            if (attacker.code == RpgAiCardKnowledge.DARK_ELF && score > 0) {
+                boolean isLethalBattle = opp.isFaceUp() && opp.isAttackPos()
+                        && myAtk > opp.atk && (myAtk - opp.atk) >= state.lp[1];
+                if (state.lp[0] <= 2000 && !isLethalBattle) {
+                    // At LP <= 2000, dropping to <= 1000 LP is only justified to remove an immediate lethal threat!
+                    boolean removesLethalThreat = opp.isFaceUp() && opp.isAttackPos()
+                            && opp.atk >= state.lp[0] && myAtk >= opp.atk;
+                    if (!removesLethalThreat) {
+                        score = -1;
+                    }
+                } else if (!isLethalBattle) {
+                    // Prefer free attackers (e.g. Gemini Elf) before paying Dark Elf's 1000 LP cost!
+                    score = Math.max(1, score - 350);
                 }
             }
 
@@ -4629,8 +4757,7 @@ public class RpgAiStrategy {
             case RpgAiCardKnowledge.CATAPULT_TURTLE:
                 return getMaxCatapultTurtleBurn() >= state.lp[1] ? 950 : 0;
             case RpgAiCardKnowledge.CYBER_STEIN:
-                return (state.lp[0] > 5000 && state.getFreeMainMzoneCount(0) > 0
-                        && (!state.isMain2() || state.lp[0] >= 6500)) ? 820 : 0;
+                return shouldActivateCyberSteinNow() ? 820 : 0;
             case RpgAiCardKnowledge.RELINQUISHED:
             case RpgAiCardKnowledge.THOUSAND_EYES_RESTRICT:
                 return !state.getMonsters(1).isEmpty() ? 820 : 0;

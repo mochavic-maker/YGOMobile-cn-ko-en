@@ -3991,6 +3991,148 @@ public class RpgAiStrategyTest {
                 1, deckResp[1]);
     }
 
+    @Test
+    public void darkElfNoSuicideCyberSteinTurn1TrunadeAndDupSolemnTest() {
+        final int GEMINI_ELF = 69140098;
+
+        // 1) Exact Game 1 / 5 / 8 / 14 replay: Dark Elf at LP <= 1000 MUST NOT declare an attack (instant LP=0 suicide!),
+        //    both on an open board AND against opponent monsters!
+        RpgAiDuelState de = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        de.myProtocolPlayer = 0;
+        de.turnPlayer = 0;
+        de.turnCount = 10;
+        de.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        de.lp[0] = 1000;
+        de.lp[1] = 4100;
+        placeMonster(de, 0, 2, RpgAiCardKnowledge.DARK_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 800);
+        RpgAiStrategy deStrat = new RpgAiStrategy(de, null, "HAND_CONTROL_GOODSTUFF");
+
+        RpgAiStrategy.BattleCmdPrompt bpOpen = new RpgAiStrategy.BattleCmdPrompt();
+        bpOpen.attackable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.DARK_ELF, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        bpOpen.canMain2 = true;
+        bpOpen.canEnd = true;
+        int cmdOpen = deStrat.chooseBattleCmd(bpOpen);
+        assertNotEquals("Dark Elf MUST NOT suicide by attacking directly at LP=1000!", 1, cmdOpen & 0xFFFF);
+
+        // Even with a face-down opponent monster (Game 1 T9 / Game 14 T14), Dark Elf MUST NOT attack at LP=1000!
+        placeMonster(de, 1, 2, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        int cmdMon = deStrat.chooseBattleCmd(bpOpen);
+        assertNotEquals("Dark Elf MUST NOT suicide into face-down monster at LP=1000!", 1, cmdMon & 0xFFFF);
+
+        // With both Gemini Elf (free) and Dark Elf at LP=1000 vs open board, MUST attack with Gemini Elf (idx 1)!
+        de.mzone[1][2] = null;
+        placeMonster(de, 0, 1, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        RpgAiStrategy.BattleCmdPrompt bpBoth = new RpgAiStrategy.BattleCmdPrompt();
+        bpBoth.attackable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.DARK_ELF, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        bpBoth.attackable.add(new RpgAiStrategy.CmdEntry(
+                GEMINI_ELF, 0, 0, RpgAiDuelState.LOC_MZONE, 1, 0, 0, 1));
+        bpBoth.canEnd = true;
+        int cmdBoth = deStrat.chooseBattleCmd(bpBoth);
+        assertEquals("Should declare attack with free Gemini Elf", 1, cmdBoth & 0xFFFF);
+        assertEquals("Must pick Gemini Elf (idx 1), NOT suicidal Dark Elf (idx 0)!", 1, cmdBoth >>> 16);
+
+        // At LP=2000 vs opponent LP=1500 (lethal direct!), Dark Elf SHOULD swing for lethal (leaves 1000 LP > 0 and wins)!
+        de.lp[0] = 2000;
+        de.lp[1] = 1500;
+        int cmdLethal = deStrat.chooseBattleCmd(bpOpen);
+        assertEquals("At LP=2000 vs opp LP=1500, Dark Elf lethal direct attack SHOULD fire!", 1, cmdLethal & 0xFFFF);
+
+        // At LP=2000 vs opponent LP=4000 (non-lethal), Dark Elf SHOULD NOT drop to 1000 LP on a non-lethal poke!
+        de.lp[1] = 4000;
+        int cmdLowNonLethal = deStrat.chooseBattleCmd(bpOpen);
+        assertNotEquals("At LP=2000 vs opp LP=4000, Dark Elf must NOT burn LP to 1000 on non-lethal poke!",
+                1, cmdLowNonLethal & 0xFFFF);
+
+        // 2) Exact Game 4 / 14 replay: Cyber-Stein on Turn 1 going first (no Battle Phase!) MUST NOT summon or activate!
+        RpgAiDuelState t1 = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        t1.myProtocolPlayer = 0;
+        t1.turnPlayer = 0;
+        t1.turnCount = 1; // Going first: NO Battle Phase!
+        t1.phase = RpgAiDuelState.PHASE_MAIN1;
+        t1.lp[0] = 8000;
+        t1.lp[1] = 8000;
+        addHandCard(t1, RpgAiCardKnowledge.CYBER_STEIN);
+        addHandCard(t1, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+        RpgAiStrategy fusionStrat = new RpgAiStrategy(t1, null, "FUSION_COMBO");
+        RpgAiStrategy.IdleCmdPrompt t1Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t1Prompt.summonable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CYBER_STEIN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t1Prompt.msetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        t1Prompt.canEnd = true;
+        int t1Cmd = fusionStrat.chooseIdleCmd(t1Prompt);
+        assertEquals("On Turn 1 (no Battle Phase), MUST Set Witch (opcode 3), NOT summon Cyber-Stein into T2 OTK!",
+                3, t1Cmd & 0xFFFF);
+
+        // Even if Cyber-Stein is somehow on field on Turn 1, MUST NOT activate its 5000 LP ignition effect!
+        RpgAiStrategy.IdleCmdPrompt t1ActPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        t1ActPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CYBER_STEIN, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        t1ActPrompt.canEnd = true;
+        assertEquals("Cyber-Stein ignition MUST NOT activate on Turn 1!", 7, fusionStrat.chooseIdleCmd(t1ActPrompt) & 0xFFFF);
+        assertEquals("Cyber-Stein MR1 priority chain MUST decline on Turn 1!",
+                -1, fusionStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CYBER_STEIN)));
+
+        // On Turn 2 Main 1 (Battle Phase available, no Swords lock), Cyber-Stein SHOULD activate!
+        t1.turnCount = 2;
+        assertEquals("On Turn 2 Main 1 with Battle Phase available, Cyber-Stein SHOULD activate (opcode 5)!",
+                5, fusionStrat.chooseIdleCmd(t1ActPrompt) & 0xFFFF);
+
+        // 3) Exact Game 9 T2 replay: Giant Trunade MUST NOT fire against face-down Mirror Force on a passive Set-Sangan turn!
+        RpgAiDuelState tr = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        tr.myProtocolPlayer = 1;
+        tr.turnPlayer = 0;
+        tr.turnCount = 2;
+        tr.phase = RpgAiDuelState.PHASE_MAIN1;
+        tr.lp[0] = 8000;
+        tr.lp[1] = 7000;
+        placeMonster(tr, 1, 2, RpgAiCardKnowledge.DARK_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 800);
+        tr.szone[1][2] = new RpgAiDuelState.CardSlot();
+        tr.szone[1][2].code = 0; // face-down trap (Mirror Force)
+        tr.szone[1][2].location = RpgAiDuelState.LOC_SZONE;
+        tr.szone[1][2].position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        addHandCard(tr, RpgAiCardKnowledge.GIANT_TRUNADE);
+        addHandCard(tr, RpgAiCardKnowledge.SANGAN);
+        RpgAiStrategy trStrat = new RpgAiStrategy(tr, null, "FUSION_COMBO");
+        RpgAiStrategy.IdleCmdPrompt trPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        trPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.GIANT_TRUNADE, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        trPrompt.msetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SANGAN, 1, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        trPrompt.canEnd = true;
+        int trCmd = trStrat.chooseIdleCmd(trPrompt);
+        assertEquals("With no attacker/push this turn, MUST Set Sangan (opcode 3) instead of wasting Giant Trunade!",
+                3, trCmd & 0xFFFF);
+
+        // When holding Cyber-Stein on Turn 2 with free zones, Giant Trunade SHOULD fire FIRST to clear backrow!
+        trPrompt.summonable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.CYBER_STEIN, 1, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 0));
+        int trPushCmd = trStrat.chooseIdleCmd(trPrompt);
+        assertEquals("When Cyber-Stein push is ready on Turn 2, Giant Trunade SHOULD fire BEFORE Stein (opcode 5)!",
+                5, trPushCmd & 0xFFFF);
+
+        // 4) Exact Game 3 T2 / Game 14 T1 replay: MUST NOT Set a 2nd duplicate Solemn Judgment into Feather Duster!
+        RpgAiDuelState sj = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        sj.myProtocolPlayer = 0;
+        sj.turnPlayer = 0;
+        sj.turnCount = 1;
+        sj.phase = RpgAiDuelState.PHASE_MAIN1;
+        sj.szone[0][2] = new RpgAiDuelState.CardSlot();
+        sj.szone[0][2].code = RpgAiCardKnowledge.SOLEMN_JUDGMENT;
+        sj.szone[0][2].location = RpgAiDuelState.LOC_SZONE;
+        sj.szone[0][2].position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        addHandCard(sj, RpgAiCardKnowledge.SOLEMN_JUDGMENT);
+        RpgAiStrategy sjStrat = new RpgAiStrategy(sj, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt sjPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        sjPrompt.ssetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SOLEMN_JUDGMENT, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        sjPrompt.canEnd = true;
+        assertEquals("MUST NOT Set a duplicate 2nd Solemn Judgment into Feather Duster / Heavy Storm!",
+                7, sjStrat.chooseIdleCmd(sjPrompt) & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
