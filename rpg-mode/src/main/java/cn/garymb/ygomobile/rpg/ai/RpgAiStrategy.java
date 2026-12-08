@@ -2281,14 +2281,44 @@ public class RpgAiStrategy {
             if (isMillStyle() && (code == RpgAiCardKnowledge.NEEDLE_WORM || code == RpgAiCardKnowledge.MORPHING_JAR)) {
                 base += 450;
             }
-            if (code == RpgAiCardKnowledge.MAN_EATER_BUG && !oppBoardEmpty) base += 350;
-            if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH && state.hasGoodSpellInMyGrave()) base += 300;
+            if (!oppBoardEmpty && oppStrongestFaceUpAtk >= 1200) {
+                if (code == RpgAiCardKnowledge.MAN_EATER_BUG) base += 600;
+                else if (code == RpgAiCardKnowledge.PENGUIN_SOLDIER) {
+                    base += (state.getMonsters(1).size() >= 2) ? 700 : 550;
+                } else if (code == RpgAiCardKnowledge.HANE_HANE) {
+                    base += 480;
+                }
+            } else if (code == RpgAiCardKnowledge.MAN_EATER_BUG && !oppBoardEmpty) {
+                base += 350;
+            }
+            if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH) {
+                int bestGySpell = getBestSpellRecoveryScoreInMyGrave();
+                if (bestGySpell >= 80) {
+                    // Recovering a game-breaking power Spell (Pot of Greed, Raigeki, Monster Reborn,
+                    // Snatch Steal, Change of Heart, Dark Hole, Graceful Charity, Delinquent Duo, etc.)
+                    // strictly beats passively looping Sangan/Witch while bleeding LP!
+                    base += 650;
+                    if (myBoardEmpty && state.getTotalFaceUpAtk(1) >= 1800) {
+                        base += 150;
+                    }
+                } else if (state.hasGoodSpellInMyGrave()) {
+                    base += 300;
+                }
+            }
             if (code == RpgAiCardKnowledge.MASK_OF_DARKNESS && isDarkVirusStyle()) base += 350;
             if (code == RpgAiCardKnowledge.MORPHING_JAR && isExodiaStyle() && state.getUniqueExodiaPiecesInHand().size() >= 2) {
                 base -= 1000;
             }
             if (code == RpgAiCardKnowledge.SKELENGEL && isExodiaStyle()) base += 400;
             return base;
+        }
+
+        // Blast Sphere (26302522): when attacked face-down, equips to the attacker, destroys it AND burns for its ATK!
+        if (code == RpgAiCardKnowledge.BLAST_SPHERE) {
+            if (!oppBoardEmpty && oppStrongestFaceUpAtk >= 1500) {
+                return 2420; // Actively kills 1900+ beaters + burns 1900 instead of passively chump-blocking with Sangan/Witch!
+            }
+            return 1800;
         }
 
         // Sangan / Witch: love being Set defensively (and serve as Crush Card Virus / search fodder).
@@ -3013,6 +3043,10 @@ public class RpgAiStrategy {
         // 1.5) Set reactive Quick-Play Spells (MST, Rush Recklessly, Limiter Removal, De-Fusion) when >= 2 free S/T zones!
         if (freeSzone >= 2) {
             for (CmdEntry e : p.ssetable) {
+                if (e.code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON
+                        && hasSetTrapInSzone(RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON)) {
+                    continue; // Avoid setting 2x MST at once into Harpie's Feather Duster / Heavy Storm
+                }
                 if (e.code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON
                         || e.code == RpgAiCardKnowledge.RUSH_RECKLESSLY
                         || e.code == RpgAiCardKnowledge.DE_FUSION
@@ -6223,14 +6257,41 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.JINZO) return 68000;
             if (code == RpgAiCardKnowledge.SUMMONED_SKULL) return 65000;
         }
-        // General priority: Jinzo, Cyber Jar, Magician of Faith, Summoned Skull, Sangan, Witch, Sinister Serpent
+        // General priority: Jinzo, Cyber Jar, Summoned Skull, Magician of Faith (power spell),
+        // board-breaking removals when behind, then Sangan/Witch (with anti-loop diminishing returns!)
+        boolean behindOnBoard = state.getMonsters(0).isEmpty() && state.getTotalFaceUpAtk(1) >= 1800;
+        int bestGySpell = getBestSpellRecoveryScoreInMyGrave();
+        boolean hasSearcherInHand = state.hasCardInHand(RpgAiCardKnowledge.SANGAN)
+                || state.hasCardInHand(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+        int searchersInGrave = countSearchersInMyGrave();
+
         if (code == RpgAiCardKnowledge.JINZO) return 6000;
         if (code == RpgAiCardKnowledge.CYBER_JAR) return 5700;
         if (code == RpgAiCardKnowledge.SUMMONED_SKULL) return 5500;
-        if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH && state.hasGoodSpellInMyGrave()) return 5200;
-        if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 4800;
+        if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH) {
+            boolean alreadyHaveMof = state.hasCardInHand(RpgAiCardKnowledge.MAGICIAN_OF_FAITH);
+            if (bestGySpell >= 80 && !alreadyHaveMof) return 5450;
+            if (state.hasGoodSpellInMyGrave() && !alreadyHaveMof) return 5200;
+            if (state.hasGoodSpellInMyGrave()) return 4200;
+        }
+        if (behindOnBoard) {
+            // Behind against 1800+ board pressure: fetch an actual board-breaker/removal instead of looping Sangan/Witch!
+            if (code == RpgAiCardKnowledge.PENGUIN_SOLDIER && !state.hasCardInHand(code)) {
+                return state.getMonsters(1).size() >= 2 ? 5350 : 5150;
+            }
+            if (code == RpgAiCardKnowledge.MAN_EATER_BUG && !state.hasCardInHand(code)) return 5250;
+            if (code == RpgAiCardKnowledge.BLAST_SPHERE && !state.hasCardInHand(code)) return 5200;
+            if (code == RpgAiCardKnowledge.HANE_HANE && !state.hasCardInHand(code)) return 5050;
+        }
+        if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) {
+            // Avoid endless Sangan -> Witch -> Sangan looping when already holding a searcher or bleeding LP behind on board!
+            if (behindOnBoard && searchersInGrave >= 2) return 3400;
+            if (hasSearcherInHand) return 3600;
+            return 4800;
+        }
         if (code == RpgAiCardKnowledge.SINISTER_SERPENT) return 4700;
         if (code == RpgAiCardKnowledge.MAN_EATER_BUG || code == RpgAiCardKnowledge.PENGUIN_SOLDIER) return 4500;
+        if (code == RpgAiCardKnowledge.BLAST_SPHERE) return 4300;
         return 1000 + state.getCardBaseAtk(code);
     }
 
@@ -6251,14 +6312,18 @@ public class RpgAiStrategy {
             if (RpgAiCardKnowledge.isFlipMonster(code)) return 75000;
             return 1000 + state.getCardBaseDef(code);
         }
+        RpgCard itemCard = state.lookupCard(code);
+        boolean isSpellItem = itemCard != null && "spell".equalsIgnoreCase(itemCard.frameType);
+        boolean isTrapItem = itemCard != null && "trap".equalsIgnoreCase(itemCard.frameType);
         if (activeCode == RpgAiCardKnowledge.MAGICIAN_OF_FAITH
-                || activeCode == RpgAiCardKnowledge.GRAVEROBBER) {
+                || activeCode == RpgAiCardKnowledge.GRAVEROBBER
+                || isSpellItem) {
             if (code == RpgAiCardKnowledge.POLYMERIZATION && !hasUsableFusionMaterialsForPoly()) {
                 return 10; // Dead Polymerization with zero fusion materials — recover Pot of Greed / Raigeki / Charity instead!
             }
             return RpgAiCardKnowledge.getSpellRecoveryScore(code, style, state.lp[1]);
         }
-        if (activeCode == RpgAiCardKnowledge.MASK_OF_DARKNESS) {
+        if (activeCode == RpgAiCardKnowledge.MASK_OF_DARKNESS || isTrapItem) {
             return RpgAiCardKnowledge.getTrapRecoveryScore(code, style);
         }
         // Monster Reborn / Premature Burial / Call of the Haunted: always Special Summons FACE-UP!
@@ -6849,6 +6914,34 @@ public class RpgAiStrategy {
     // =========================================================================
     // Helper Utilities
     // =========================================================================
+
+    public void clearPendingActivation() {
+        pendingActivatingCode = 0;
+    }
+
+    private int getBestSpellRecoveryScoreInMyGrave() {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot c : state.grave[0]) {
+            if (c == null) continue;
+            RpgCard rc = state.lookupCard(c.code);
+            boolean isSpell = c.isSpell() || (rc != null && "spell".equalsIgnoreCase(rc.frameType));
+            if (!isSpell) continue;
+            if (c.code == RpgAiCardKnowledge.POLYMERIZATION && !hasUsableFusionMaterialsForPoly()) continue;
+            int sc = RpgAiCardKnowledge.getSpellRecoveryScore(c.code, style, state.lp[1]);
+            if (sc > best) best = sc;
+        }
+        return best;
+    }
+
+    private int countSearchersInMyGrave() {
+        int count = 0;
+        for (RpgAiDuelState.CardSlot c : state.grave[0]) {
+            if (c != null && RpgAiCardKnowledge.isSearcherMonster(c.code)) {
+                count++;
+            }
+        }
+        return count;
+    }
 
     private int activateIdle(CmdEntry e) {
         pendingActivatingCode = e.code;

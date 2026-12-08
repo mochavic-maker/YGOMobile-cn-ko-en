@@ -78,6 +78,18 @@ public class RpgAiStrategyTest {
         state.hand[0].add(s);
     }
 
+    private void addGraveCard(RpgAiDuelState state, int localPlayer, int code) {
+        RpgAiDuelState.CardSlot s = new RpgAiDuelState.CardSlot();
+        s.code = code;
+        s.controller = localPlayer;
+        s.owner = localPlayer;
+        s.location = RpgAiDuelState.LOC_GRAVE;
+        s.sequence = state.grave[localPlayer].size();
+        s.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        state.enrichFromCatalog(s);
+        state.grave[localPlayer].add(s);
+    }
+
     @Test
     public void darkHoleAlwaysUsedBeforeSummoningAndNeverBlowsUpOwnAdvantage() {
         // Case 1: Empty AI board, opponent has Blue-Eyes (3000), AI has Dark Hole + Dark Magician in hand.
@@ -3665,6 +3677,107 @@ public class RpgAiStrategyTest {
         st.onNewTurn(nt);
         assertFalse("onNewTurn must reset attackedThisTurn", st.mzone[1][2].attackedThisTurn);
         assertFalse("onNewTurn must reset attackedThisTurn", st.mzone[1][3].attackedThisTurn);
+    }
+
+    @Test
+    public void searcherLoopAndMandatoryMofFixesTest() {
+        final int GEMINI_ELF = 69140098;
+
+        // 1) T2 replay: AI chained MST earlier in M1 (stale pendingActivatingCode/lastActivatingCode = MST),
+        //    then Set Magician of Faith was flipped by battle (mandatory TRIGGER_F, no EffectYN/Chaining before SelectCard).
+        //    GY has MST (idx 0), Pot of Greed (idx 1), Delinquent Duo (idx 2).
+        //    MUST recover Pot of Greed (idx 1), NEVER MST (idx 0)!
+        RpgAiDuelState t2 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t2.myProtocolPlayer = 0;
+        t2.turnPlayer = 1;
+        t2.turnCount = 2;
+        t2.phase = RpgAiDuelState.PHASE_DAMAGE;
+        t2.lastActivatingCode = RpgAiCardKnowledge.FORCEFUL_SENTRY; // opponent's last chain!
+        RpgAiStrategy t2Strat = new RpgAiStrategy(t2, null, "KEITH_MACHINE_COIN");
+        // Simulate stale MST chain from earlier in M1
+        t2.szone[1][2] = new RpgAiDuelState.CardSlot();
+        t2.szone[1][2].code = RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER;
+        t2.szone[1][2].location = RpgAiDuelState.LOC_SZONE;
+        t2.szone[1][2].position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        t2.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER, 1, RpgAiDuelState.LOC_SZONE, 2, 0));
+        // Now mandatory Magician of Faith GY selection (all items are Spells!)
+        ByteBuffer mofSel = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        mofSel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        mofSel.putInt(RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 0).put((byte) 0); // idx 0
+        mofSel.putInt(RpgAiCardKnowledge.POT_OF_GREED).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 1).put((byte) 0);           // idx 1
+        mofSel.putInt(RpgAiCardKnowledge.DELINQUENT_DUO).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 2).put((byte) 0);         // idx 2
+        mofSel.flip();
+        byte[] mofResp = t2Strat.chooseSelectCard(mofSel);
+        assertEquals("Mandatory Magician of Faith MUST recover Pot of Greed (idx 1), NOT MST!", 1, mofResp[1]);
+
+        // 2) T5/T7 replay: Behind against 2x Gemini Elf (1900+1900), GY has Pot of Greed, hand has Magician of Faith + Witch + Sangan.
+        //    AI MUST Set Magician of Faith (idx 0) to recover Pot of Greed instead of passively looping Witch/Sangan!
+        RpgAiDuelState t5 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t5.myProtocolPlayer = 0;
+        t5.turnPlayer = 0;
+        t5.turnCount = 5;
+        t5.lp[0] = 5100;
+        t5.lp[1] = 7000;
+        t5.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t5, 1, 1, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(t5, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        addGraveCard(t5, 0, RpgAiCardKnowledge.POT_OF_GREED);
+        addHandCard(t5, RpgAiCardKnowledge.MAGICIAN_OF_FAITH);
+        addHandCard(t5, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+        addHandCard(t5, RpgAiCardKnowledge.SANGAN);
+        RpgAiStrategy t5Strat = new RpgAiStrategy(t5, null, "KEITH_MACHINE_COIN");
+        RpgAiStrategy.IdleCmdPrompt t5Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t5Prompt.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MAGICIAN_OF_FAITH, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0)); // idx 0
+        t5Prompt.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1)); // idx 1
+        t5Prompt.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 2)); // idx 2
+        t5Prompt.canEnd = true;
+        int t5Cmd = t5Strat.chooseIdleCmd(t5Prompt);
+        assertEquals("Should choose MSET action (opcode 3)", 3, t5Cmd & 0xFFFF);
+        assertEquals("With Pot of Greed in GY vs 2x Gemini Elf, MUST Set Magician of Faith (idx 0) over Witch/Sangan!",
+                0, (t5Cmd >> 16) & 0xFFFF);
+
+        // 3) T6 replay: Witch destroyed vs 2x Gemini Elf, AI already holds Magician of Faith in hand.
+        //    Deck has Sangan (idx 0) and Blast Sphere (idx 1). MUST search Blast Sphere (idx 1) to break the board!
+        RpgAiDuelState t6 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t6.myProtocolPlayer = 0;
+        t6.turnPlayer = 1;
+        t6.turnCount = 6;
+        t6.lp[0] = 5100;
+        t6.lp[1] = 7000;
+        t6.phase = RpgAiDuelState.PHASE_DAMAGE;
+        placeMonster(t6, 1, 1, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(t6, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        addHandCard(t6, RpgAiCardKnowledge.MAGICIAN_OF_FAITH);
+        addGraveCard(t6, 0, RpgAiCardKnowledge.SANGAN);
+        addGraveCard(t6, 0, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+        t6.lastActivatingCode = RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST;
+        RpgAiStrategy t6Strat = new RpgAiStrategy(t6, null, "KEITH_MACHINE_COIN");
+        ByteBuffer deckSel = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        deckSel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        deckSel.putInt(RpgAiCardKnowledge.SANGAN).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 0).put((byte) 0);       // idx 0
+        deckSel.putInt(RpgAiCardKnowledge.BLAST_SPHERE).put((byte) 0).put((byte) RpgAiDuelState.LOC_DECK).put((byte) 1).put((byte) 0); // idx 1
+        deckSel.flip();
+        byte[] deckResp = t6Strat.chooseSelectCard(deckSel);
+        assertEquals("Behind against 2x Gemini Elf, Witch MUST search Blast Sphere (idx 1) instead of looping Sangan!",
+                1, deckResp[1]);
+
+        // 4) T1 replay: Do NOT Set a 2nd duplicate Mystical Space Typhoon face-down when 1 MST is already Set!
+        RpgAiDuelState t1 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t1.myProtocolPlayer = 0;
+        t1.turnPlayer = 0;
+        t1.turnCount = 1;
+        t1.phase = RpgAiDuelState.PHASE_MAIN1;
+        t1.szone[0][2] = new RpgAiDuelState.CardSlot();
+        t1.szone[0][2].code = RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON;
+        t1.szone[0][2].location = RpgAiDuelState.LOC_SZONE;
+        t1.szone[0][2].position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        RpgAiStrategy t1Strat = new RpgAiStrategy(t1, null, "KEITH_MACHINE_COIN");
+        RpgAiStrategy.IdleCmdPrompt t1Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t1Prompt.ssetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t1Prompt.canEnd = true;
+        int t1Cmd = t1Strat.chooseIdleCmd(t1Prompt);
+        assertEquals("MUST NOT Set a duplicate 2nd MST into Feather Duster/Heavy Storm!", 7, t1Cmd & 0xFFFF);
     }
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

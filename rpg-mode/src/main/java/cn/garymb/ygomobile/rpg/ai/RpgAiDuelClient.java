@@ -414,6 +414,7 @@ public class RpgAiDuelClient {
                 break;
             case MSG_NEW_TURN:
                 state.onNewTurn(buf);
+                strategy.clearPendingActivation();
                 break;
             case MSG_NEW_PHASE:
                 state.onNewPhase(buf);
@@ -460,6 +461,7 @@ public class RpgAiDuelClient {
                 break;
             case MSG_CHAIN_END:
                 state.onChainEnd();
+                strategy.clearPendingActivation();
                 break;
             case MSG_ATTACK:
                 state.onAttack(buf);
