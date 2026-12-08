@@ -2126,7 +2126,26 @@ public class RpgHomeActivity extends AppCompatActivity {
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
             rlp.setMarginEnd(dp(6));
             recalcEloBtn.setLayoutParams(rlp);
-            recalcEloBtn.setOnClickListener(v -> openRecalculateAiEloDialog(batchTargets, curDate));
+            recalcEloBtn.setOnClickListener(v -> runAiRoundRobinEloRecalibration(batchTargets, curDate, 8));
+            recalcEloBtn.setOnLongClickListener(v -> {
+                if (!cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(curDate)) {
+                    return false;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("↩ 恢复默认 Elo（" + curDate + "）")
+                        .setMessage("确认清除 " + curDate + " 的本地循环重算结果并恢复内置默认 Elo、段位与奖金吗？")
+                        .setPositiveButton("↩ 恢复默认", (d, w) -> {
+                            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(curDate);
+                            profile.removeCustomEloSnapshot(curDate);
+                            saveProfileSafe();
+                            RpgDiagLog.log("ELO_RECALC", "restoreDefault date=" + curDate);
+                            Toast.makeText(this, "已恢复 " + curDate + " 的默认 Elo、段位与奖金", Toast.LENGTH_SHORT).show();
+                            refreshAll();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return true;
+            });
             topActionRow.addView(recalcEloBtn);
         }
 
@@ -3016,61 +3035,17 @@ public class RpgHomeActivity extends AppCompatActivity {
     }
 
     /**
-     * Opens the configuration dialog for running a full AI-vs-AI round-robin tournament on
-     * {@code curDate} to empirically recalculate Elo ratings, S/A/B/C/D tiers, AI list ordering,
-     * token bounties, and Elo trend chart values.
-     */
-    private void openRecalculateAiEloDialog(final List<AiOpponent> opponents, final String curDate) {
-        if (opponents == null || opponents.size() < 2) {
-            Toast.makeText(this, "当前时间点活跃 AI 不足 2 位，无法进行循环对战", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final int n = opponents.size();
-        final int pairs = n * (n - 1) / 2;
-        final int[] gppOptions = new int[]{2, 4, 6, 8};
-        final int defaultIdx = (n <= 6) ? 3 : 1; // 8 gpp for tiny rosters (<=6 AIs), 4 gpp default otherwise
-        final int[] selectedIdx = new int[]{defaultIdx};
-
-        final String[] labels = new String[]{
-                String.format(Locale.US, "每对 2 局（1先1后 · 共 %d 局 · 快速）", pairs * 2),
-                String.format(Locale.US, "每对 4 局（2先2后 · 共 %d 局 · 推荐）", pairs * 4),
-                String.format(Locale.US, "每对 6 局（3先3后 · 共 %d 局 · 高精度）", pairs * 6),
-                String.format(Locale.US, "每对 8 局（4先4后 · 共 %d 局 · 基准级）", pairs * 8)
-        };
-
-        final boolean hasCustom = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(curDate);
-        RpgDiagLog.log("ELO_RECALC", "openDialog date=" + curDate + " activeAIs=" + n
-                + " pairs=" + pairs + " hasCustom=" + hasCustom);
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("🔄 全员 AI 循环重算 Elo（" + curDate + " · " + n + "位）")
-                .setSingleChoiceItems(labels, defaultIdx, (d, which) -> selectedIdx[0] = which)
-                .setPositiveButton("🔄 开始循环重算", (d, w) -> {
-                    int gpp = gppOptions[Math.max(0, Math.min(selectedIdx[0], gppOptions.length - 1))];
-                    runAiRoundRobinEloRecalibration(opponents, curDate, gpp);
-                })
-                .setNegativeButton("取消", null);
-
-        if (hasCustom) {
-            builder.setNeutralButton("↩ 恢复默认Elo", (d, w) -> {
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(curDate);
-                profile.removeCustomEloSnapshot(curDate);
-                saveProfileSafe();
-                RpgDiagLog.log("ELO_RECALC", "restoreDefault date=" + curDate);
-                Toast.makeText(this, "已恢复 " + curDate + " 的默认 Elo、段位与奖金", Toast.LENGTH_SHORT).show();
-                refreshAll();
-            });
-        }
-        builder.show();
-    }
-
-    /**
      * Runs a real in-process ocgcore full round-robin among all active AI opponents on
-     * {@code curDate} and updates Elo, tiers, sort order, bounties, and Elo trend chart.
+     * {@code curDate} (fixed 8 games per pair) and updates Elo, tiers, sort order, bounties,
+     * and Elo trend chart directly without requiring extra mode-selection steps.
      */
     private void runAiRoundRobinEloRecalibration(final List<AiOpponent> opponents,
                                                  final String curDate,
                                                  final int gamesPerPair) {
+        if (opponents == null || opponents.size() < 2) {
+            Toast.makeText(this, "当前时间点活跃 AI 不足 2 位，无法进行循环对战", Toast.LENGTH_SHORT).show();
+            return;
+        }
         final RpgDuelHostBridge bridge = RpgSessionManager.getHostBridge();
         if (bridge == null) {
             Toast.makeText(this, "未注册 YGOMobile 决斗引擎桥接器", Toast.LENGTH_LONG).show();
