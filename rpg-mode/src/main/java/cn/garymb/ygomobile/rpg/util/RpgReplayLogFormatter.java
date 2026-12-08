@@ -685,6 +685,9 @@ public final class RpgReplayLogFormatter {
                                         : (oldLoc == RpgAiDuelState.LOC_GRAVE ? "从墓地回收" : "弹回手牌");
                                 sb.append("T").append(turn).append("[").append(phaseTag).append("] ")
                                         .append(names[newCtrl]).append(" ").append(fromTag).append("「").append(cName).append("」\n");
+                            } else if (newLoc == RpgAiDuelState.LOC_EXTRA && oldLoc == RpgAiDuelState.LOC_MZONE) {
+                                sb.append("T").append(turn).append("[").append(phaseTag).append("] ")
+                                        .append(names[newCtrl]).append(" 弹回额外卡组「").append(cName).append("」\n");
                             }
                         }
                     }

@@ -110,6 +110,7 @@ public class RpgAiDuelState {
         public int status;
         public boolean temporaryControl;
         public boolean statsQueried;
+        public boolean attackedThisTurn;
         public int lockedByOppTrapSeq = -1;
 
         public boolean isFaceUp() {
@@ -397,6 +398,10 @@ public class RpgAiDuelState {
                 || phase == PHASE_DAMAGE || phase == PHASE_DAMAGE_CAL || phase == PHASE_BATTLE;
     }
 
+    public boolean isDamageStep() {
+        return phase == PHASE_DAMAGE || phase == PHASE_DAMAGE_CAL;
+    }
+
     public boolean isTributeSummonEnabled() {
         return ruleSet == null || ruleSet.tributeSummonEnabled;
     }
@@ -459,6 +464,7 @@ public class RpgAiDuelState {
             for (int i = 0; i < mzone[p].length; i++) {
                 if (mzone[p][i] != null) {
                     mzone[p][i].temporaryControl = false;
+                    mzone[p][i].attackedThisTurn = false;
                 }
             }
         }
@@ -964,7 +970,10 @@ public class RpgAiDuelState {
         }
         if (newLoc != LOC_MZONE) {
             moved.statsQueried = false;
+            moved.attackedThisTurn = false;
             moved.lockedByOppTrapSeq = -1;
+        } else if (oldLoc != LOC_MZONE) {
+            moved.attackedThisTurn = false;
         }
         if (oldLoc == LOC_DECK) deckCount[oldCtrl] = Math.max(0, deckCount[oldCtrl] - 1);
         if (newLoc == LOC_DECK) deckCount[newCtrl]++;
@@ -1109,6 +1118,10 @@ public class RpgAiDuelState {
         lastDefenderSeq = (dLoc != 0) ? (buf.get() & 0xFF) : -1;
         if (dLoc == 0 && buf.remaining() >= 1) buf.get();
         if (buf.remaining() >= 1) buf.get(); // dPos
+        CardSlot atkSlot = getCard(lastAttackerLocalCtrl, LOC_MZONE, lastAttackerSeq);
+        if (atkSlot != null) {
+            atkSlot.attackedThisTurn = true;
+        }
     }
 
     public void onCardTarget(ByteBuffer buf) {

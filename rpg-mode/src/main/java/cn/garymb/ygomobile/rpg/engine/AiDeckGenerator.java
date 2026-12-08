@@ -1347,8 +1347,15 @@ public final class AiDeckGenerator {
             int pen = (rule != null && rule.tributeSummonEnabled) ? (c.level >= 7 ? 700 : (c.level >= 5 ? 250 : 0)) : 0;
             return base + bonus - pen + characterAndSynergyBonus;
         }
+        boolean isDefensiveOrEngineStyle = "BURN_WALL".equals(style)
+                || "FLIP_CONTROL".equals(style)
+                || "MILL_MORPHING".equals(style)
+                || "EXODIA_DRAW".equals(style);
+        if (isDefensiveOrEngineStyle && rule != null && rule.tributeSummonEnabled && c.isMonster() && c.level >= 7) {
+            return -5000;
+        }
         int defensiveTributePen = (rule != null && rule.tributeSummonEnabled && c.isMonster())
-                ? (c.level >= 7 ? 1600 : (c.level >= 5 ? (c.def >= 2800 ? 400 : 1000) : 0))
+                ? (c.level >= 7 ? 5000 : (c.level >= 5 ? (c.def >= 2800 ? 600 : 2800) : 0))
                 : 0;
         if ("BURN_WALL".equals(style)) {
             int bonus = c.isMonster() ? (c.def >= 1500 ? 600 : -200) : 500;

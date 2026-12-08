@@ -3575,15 +3575,96 @@ public class RpgAiStrategyTest {
             }
         }
         assertNotNull("ai_mill_morphing opponent must exist", millOpp);
-        cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.GeneratedAiDeck millDeck =
-                cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.generateDeck(catalog, millOpp, "2000-04-20", new java.util.Random(42));
-        for (int cid : millDeck.main) {
-            cn.garymb.ygomobile.rpg.model.RpgCard card = catalog.findCard(cid);
-            if (card != null && card.isMonster()) {
-                assertTrue("MILL_MORPHING 2000-04-20 deck must NOT contain 2-tribute Lv7+ brick: " + card.nameCn,
-                        card.level < 7);
+        for (int seed = 0; seed < 20; seed++) {
+            cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.GeneratedAiDeck millDeck =
+                    cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.generateDeck(catalog, millOpp, "2000-04-20", new java.util.Random(seed));
+            for (int cid : millDeck.main) {
+                cn.garymb.ygomobile.rpg.model.RpgCard card = catalog.findCard(cid);
+                if (card != null && card.isMonster()) {
+                    assertTrue("MILL_MORPHING 2000-04-20 deck (seed " + seed + ") must NOT contain 2-tribute Lv7+ brick: " + card.nameCn,
+                            card.level < 7);
+                }
             }
         }
+    }
+
+    @Test
+    public void penguinSoldierBattleSurvivalTargetTest() {
+        final int BEUD = 23995346;       // 青眼究极龙 (4500 Fusion)
+        final int GEMINI_ELF = 69140098; // 双生精灵 (1900)
+        final int DD_WARRIOR = 37043180; // 异次元的战士 (1200)
+        final int CYBER_STEIN = 69015963;// 恶魔科学怪人 (700)
+
+        // 1) Exact T5 replay: AI LP=900, Penguin Soldier flipped in Damage Step by Gemini Elf (1900, ALREADY attacked!).
+        //    Opponent still has unattacked BEUD (4500), D.D. Warrior (1200), Cyber-Stein (700).
+        //    AI MUST bounce BEUD (idx 0) + D.D. Warrior (idx 2) so only Cyber-Stein (700 < 900) remains -> SURVIVES at 200 LP!
+        RpgAiDuelState st = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        st.myProtocolPlayer = 1; // AI is P1 (local 0), opponent is P0 (local 1)
+        st.turnPlayer = 1;       // opponent's turn
+        st.turnCount = 5;
+        st.lp[0] = 900;
+        st.lp[1] = 1000;
+        st.phase = RpgAiDuelState.PHASE_DAMAGE;
+        placeMonster(st, 0, 2, RpgAiCardKnowledge.PENGUIN_SOLDIER, RpgAiDuelState.POS_FACEUP_DEFENSE, 750, 500);
+        placeMonster(st, 1, 3, BEUD, RpgAiDuelState.POS_FACEUP_ATTACK, 4500, 3800);
+        placeMonster(st, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        placeMonster(st, 1, 0, DD_WARRIOR, RpgAiDuelState.POS_FACEUP_ATTACK, 1200, 1000);
+        placeMonster(st, 1, 1, CYBER_STEIN, RpgAiDuelState.POS_FACEUP_ATTACK, 700, 500);
+
+        // Simulate MSG_ATTACK: opponent (proto 0) Gemini Elf (seq 2) attacked AI (proto 1) Penguin Soldier (seq 2)
+        ByteBuffer atkMsg = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        atkMsg.put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) RpgAiDuelState.POS_FACEUP_ATTACK);
+        atkMsg.put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) RpgAiDuelState.POS_FACEDOWN_DEFENSE);
+        atkMsg.flip();
+        st.onAttack(atkMsg);
+        assertTrue("onAttack must mark Gemini Elf as attackedThisTurn", st.mzone[1][2].attackedThisTurn);
+        assertFalse("Unattacked BEUD must NOT be marked attackedThisTurn", st.mzone[1][3].attackedThisTurn);
+
+        st.lastActivatingCode = RpgAiCardKnowledge.PENGUIN_SOLDIER;
+        st.lastSelectHint = 505; // HINTMSG_RTOHAND
+
+        RpgAiStrategy strat = new RpgAiStrategy(st, null, "MILL_MORPHING");
+        // MSG_SELECT_CARD: player=1, cancelable=0, min=1, max=2, count=5 (BEUD=0, Gemini=1, DD=2, Stein=3, Penguin=4)
+        ByteBuffer sel = ByteBuffer.allocate(5 + 5 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        sel.put((byte) 1).put((byte) 0).put((byte) 1).put((byte) 2).put((byte) 5);
+        sel.putInt(BEUD).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 3).put((byte) 0);       // idx 0
+        sel.putInt(GEMINI_ELF).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0); // idx 1
+        sel.putInt(DD_WARRIOR).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 0).put((byte) 0); // idx 2
+        sel.putInt(CYBER_STEIN).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 1).put((byte) 0);// idx 3
+        sel.putInt(RpgAiCardKnowledge.PENGUIN_SOLDIER).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0); // idx 4
+        sel.flip();
+
+        byte[] resp = strat.chooseSelectCard(sel);
+        assertEquals("Penguin Soldier must bounce 2 opponent monsters", 3, resp.length);
+        assertEquals(2, resp[0]);
+        java.util.Set<Integer> picked = new java.util.HashSet<>();
+        picked.add((int) resp[1]);
+        picked.add((int) resp[2]);
+        assertTrue("Must bounce unattacked BEUD (idx 0)", picked.contains(0));
+        assertTrue("Must bounce unattacked D.D. Warrior (idx 2) to survive at 200 LP!", picked.contains(2));
+        assertFalse("MUST NOT waste bounce on already-attacked Gemini Elf (idx 1)!", picked.contains(1));
+
+        // 2) Partial lethal + Fusion bounce: LP=1000, BEUD already attacked, D.D. Warrior (1200) + Cyber-Stein (700) unattacked.
+        //    Bouncing D.D. Warrior (idx 2) drops remaining damage to 700 < 1000 (SAFE!), so 2nd bounce SHOULD return BEUD (idx 0) to Extra Deck!
+        st.lp[0] = 1000;
+        st.mzone[1][3].attackedThisTurn = true;
+        st.lastActivatingCode = RpgAiCardKnowledge.PENGUIN_SOLDIER;
+        st.lastSelectHint = 505;
+        sel.rewind();
+        byte[] resp2 = strat.chooseSelectCard(sel);
+        assertEquals(2, resp2[0]);
+        java.util.Set<Integer> picked2 = new java.util.HashSet<>();
+        picked2.add((int) resp2[1]);
+        picked2.add((int) resp2[2]);
+        assertTrue("Pick 1 must stop lethal D.D. Warrior (idx 2)", picked2.contains(2));
+        assertTrue("Once safe (700 < 1000), Pick 2 should bounce Fusion BEUD (idx 0) to Extra Deck!", picked2.contains(0));
+
+        // 3) New turn resets attackedThisTurn flags
+        ByteBuffer nt = ByteBuffer.allocate(1).put((byte) 1);
+        nt.flip();
+        st.onNewTurn(nt);
+        assertFalse("onNewTurn must reset attackedThisTurn", st.mzone[1][2].attackedThisTurn);
+        assertFalse("onNewTurn must reset attackedThisTurn", st.mzone[1][3].attackedThisTurn);
     }
 
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {

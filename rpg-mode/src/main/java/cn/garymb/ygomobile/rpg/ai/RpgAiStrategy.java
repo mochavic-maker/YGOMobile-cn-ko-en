@@ -5822,12 +5822,11 @@ public class RpgAiStrategy {
             if (!oppOnly.isEmpty()) {
                 int want = Math.min(max, Math.max(min, oppOnly.size()));
                 if (oppOnly.size() >= want) {
-                    return pickTopN(oppOnly, want, (a, b) -> Integer.compare(
-                            scoreEnemyRemovalTarget(b, activeCode), scoreEnemyRemovalTarget(a, activeCode)));
+                    return pickEnemyRemovalTargets(oppOnly, want, activeCode, hint);
                 }
             }
             return pickTopN(items, min, (a, b) -> Integer.compare(
-                    scoreEnemyRemovalTarget(b, activeCode), scoreEnemyRemovalTarget(a, activeCode)));
+                    scoreEnemyRemovalTarget(b, activeCode, hint), scoreEnemyRemovalTarget(a, activeCode, hint)));
         }
 
         // 8) Tribute/Cost from our own field (Cannon Soldier, Catapult Turtle, Crush Card Virus, Two-Pronged Attack)
@@ -6291,7 +6290,120 @@ public class RpgAiStrategy {
         return Math.max(atk, def / 2) + ownerBonus + flipPenalty + darkElfPenalty;
     }
 
-    private int scoreEnemyRemovalTarget(SelectCardItem item, int activeCode) {
+    private boolean isBattleFlipRemoval(int activeCode) {
+        return activeCode == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                || activeCode == RpgAiCardKnowledge.MAN_EATER_BUG
+                || activeCode == RpgAiCardKnowledge.HANE_HANE;
+    }
+
+    /**
+     * Returns true if opponent's monster {@code slot} can STILL deal attack damage during the
+     * current opponent Battle Phase. Monsters that already declared an attack earlier this turn
+     * (or are currently resolving in Damage Step / Flip battle trigger) CANNOT attack again!
+     */
+    private boolean canOppMonsterStillAttackThisTurn(RpgAiDuelState.CardSlot slot, int activeCode) {
+        if (slot == null || !slot.isFaceUp() || !slot.isAttackPos()) return false;
+        boolean inDamageOrBattleFlip = state.isDamageStep() || isBattleFlipRemoval(activeCode);
+        boolean isCurrentAttacker = (state.lastAttackerLocalCtrl == 1 && slot.sequence == state.lastAttackerSeq);
+        if (slot.attackedThisTurn) {
+            if (inDamageOrBattleFlip || !isCurrentAttacker) {
+                return false;
+            }
+        } else if (inDamageOrBattleFlip && isCurrentAttacker) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Picks {@code want} enemy removal/bounce targets (e.g., Penguin Soldier min=1..2, Man-Eater Bug,
+     * Hane-Hane). During opponent's Battle Phase, greedily removes the highest-ATK monsters that can
+     * STILL attack this turn whenever remaining unattacked board damage is lethal against our LP,
+     * preventing deaths caused by bouncing an already-attacked monster instead of active lethal attackers!
+     */
+    private List<Integer> pickEnemyRemovalTargets(List<SelectCardItem> oppOnly, int want, int activeCode, int hint) {
+        if (state.isMyTurn() || !state.isBattlePhase()) {
+            return pickTopN(oppOnly, want, (a, b) -> Integer.compare(
+                    scoreEnemyRemovalTarget(b, activeCode, hint), scoreEnemyRemovalTarget(a, activeCode, hint)));
+        }
+
+        // Exclude our defender if it is already marked for battle destruction in Damage Step / Flip trigger
+        List<RpgAiDuelState.CardSlot> survivingMyMons = new ArrayList<>();
+        boolean inDamageOrBattleFlip = state.isDamageStep() || isBattleFlipRemoval(activeCode);
+        int doomedDefSeq = -1;
+        if (inDamageOrBattleFlip && state.lastDefenderLocalCtrl == 0 && state.lastDefenderSeq >= 0) {
+            RpgAiDuelState.CardSlot def = state.getCard(0, RpgAiDuelState.LOC_MZONE, state.lastDefenderSeq);
+            RpgAiDuelState.CardSlot atk = (state.lastAttackerLocalCtrl == 1 && state.lastAttackerSeq >= 0)
+                    ? state.getCard(1, RpgAiDuelState.LOC_MZONE, state.lastAttackerSeq) : null;
+            if (def != null && atk != null) {
+                int aAtk = atk.atk > 0 ? atk.atk : state.getCardBaseAtk(atk.code);
+                int dStat = def.isAttackPos()
+                        ? (def.atk > 0 ? def.atk : state.getCardBaseAtk(def.code))
+                        : (def.def > 0 ? def.def : state.getCardBaseDef(def.code));
+                if ((def.isAttackPos() && aAtk >= dStat) || (!def.isAttackPos() && aAtk > dStat)) {
+                    doomedDefSeq = def.sequence;
+                }
+            }
+        }
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m != null && m.sequence != doomedDefSeq) {
+                survivingMyMons.add(m);
+            }
+        }
+
+        List<Integer> result = new ArrayList<>();
+        List<SelectCardItem> remainingPool = new ArrayList<>(oppOnly);
+        Set<Integer> removedSeqs = new HashSet<>();
+
+        for (int step = 0; step < want && !remainingPool.isEmpty(); step++) {
+            List<RpgAiDuelState.CardSlot> activeOppAttackers = new ArrayList<>();
+            for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+                if (m == null || removedSeqs.contains(m.sequence)) continue;
+                if (canOppMonsterStillAttackThisTurn(m, activeCode)) {
+                    activeOppAttackers.add(m);
+                }
+            }
+            int remainingThreatDmg = estimateOppBoardUnblockedDamage(activeOppAttackers, survivingMyMons);
+
+            SelectCardItem chosen = null;
+            if (remainingThreatDmg >= state.lp[0]) {
+                // Lethal threat THIS Battle Phase! Prioritize removing the highest-ATK monster that can STILL attack!
+                int bestAtk = -1;
+                int bestTieScore = Integer.MIN_VALUE;
+                for (SelectCardItem it : remainingPool) {
+                    if (it.location != RpgAiDuelState.LOC_MZONE) continue;
+                    RpgAiDuelState.CardSlot slot = state.getCard(1, it.location, it.sequence);
+                    if (!canOppMonsterStillAttackThisTurn(slot, activeCode)) continue;
+                    int slotAtk = Math.max(0, slot.atk > 0 ? slot.atk : state.getCardBaseAtk(slot.code));
+                    int tieScore = scoreEnemyRemovalTarget(it, activeCode, hint);
+                    if (slotAtk > bestAtk || (slotAtk == bestAtk && tieScore > bestTieScore)) {
+                        bestAtk = slotAtk;
+                        bestTieScore = tieScore;
+                        chosen = it;
+                    }
+                }
+            }
+            if (chosen == null) {
+                int bestScore = Integer.MIN_VALUE;
+                for (SelectCardItem it : remainingPool) {
+                    int sc = scoreEnemyRemovalTarget(it, activeCode, hint);
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        chosen = it;
+                    }
+                }
+            }
+            if (chosen == null) break;
+            result.add(chosen.index);
+            remainingPool.remove(chosen);
+            if (chosen.location == RpgAiDuelState.LOC_MZONE) {
+                removedSeqs.add(chosen.sequence);
+            }
+        }
+        return result;
+    }
+
+    private int scoreEnemyRemovalTarget(SelectCardItem item, int activeCode, int hint) {
         if (item.localCtrl == 0) {
             // Avoid targeting our own cards! If forced, pick weakest own card
             return -50000 - getCardCombatValue(item);
@@ -6306,10 +6418,32 @@ public class RpgAiStrategy {
         }
         RpgAiDuelState.CardSlot slot = state.getCard(1, item.location, item.sequence);
         boolean flipEra = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
+        boolean isBounce = activeCode == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                || activeCode == RpgAiCardKnowledge.HANE_HANE
+                || hint == 505;
         if (slot != null && slot.isFaceUp()) {
-            int threat = Math.max(slot.atk, slot.def);
+            int atk = Math.max(0, slot.atk > 0 ? slot.atk : state.getCardBaseAtk(slot.code));
+            int def = Math.max(0, slot.def > 0 ? slot.def : state.getCardBaseDef(slot.code));
+            int threat = Math.max(atk, def);
             int myBest = state.getStrongestAtk(0);
+            RpgCard rc = state.lookupCard(slot.code);
+            if (isBounce) {
+                // Bouncing a Fusion monster sends it back to Extra Deck (permanent removal!)
+                if ((slot.type & 0x40) != 0 || (rc != null && rc.isExtraDeckCard())) {
+                    threat += 4000;
+                } else if (slot.level >= 5 || (rc != null && rc.level >= 5)) {
+                    threat += 1200;
+                }
+            }
+            if (!state.isMyTurn() && state.isBattlePhase()) {
+                if (canOppMonsterStillAttackThisTurn(slot, activeCode)) {
+                    threat += Math.min(atk, 1500);
+                } else if (slot.attackedThisTurn) {
+                    threat -= 400;
+                }
+            }
             if (slot.code == RpgAiCardKnowledge.JINZO) threat += 600;
+            if (isBattleBanishRetaliation(slot.code)) threat += 400;
             if (threat >= state.eraTypicalLowerAtk || (myBest > 0 && threat >= myBest)) {
                 return 10000 + threat;
             }
