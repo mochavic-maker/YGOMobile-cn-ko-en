@@ -3780,6 +3780,95 @@ public class RpgAiStrategyTest {
         assertEquals("MUST NOT Set a duplicate 2nd MST into Feather Duster/Heavy Storm!", 7, t1Cmd & 0xFFFF);
     }
 
+    @Test
+    public void confirmCardsHandSnipeAndSelfLethalConfiscationTest() {
+        final int GEMINI_ELF = 69140098;
+
+        // 1) Exact T1 replay: Forceful Sentry reveals opponent's 5-card hand via MSG_CONFIRM_CARDS (31),
+        //    then single_duel.cpp masks all 5 codes to 0 in MSG_SELECT_CARD!
+        //    Hand: [0: Monster Reborn, 1: Confiscation, 2: Pot of Greed, 3: Swords, 4: Forceful Sentry].
+        //    AI MUST pick Pot of Greed (idx 2), NOT blindly pick idx 0 (Monster Reborn)!
+        RpgAiDuelState t1 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t1.myProtocolPlayer = 0; // AI = proto 0 (local 0), opp = proto 1 (local 1)
+        t1.turnPlayer = 0;
+        t1.turnCount = 1;
+        t1.phase = RpgAiDuelState.PHASE_MAIN1;
+        int[] oppHand = {
+                RpgAiCardKnowledge.MONSTER_REBORN,
+                RpgAiCardKnowledge.CONFISCATION,
+                RpgAiCardKnowledge.POT_OF_GREED,
+                RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT,
+                RpgAiCardKnowledge.FORCEFUL_SENTRY
+        };
+        ByteBuffer confirmHand = ByteBuffer.allocate(3 + oppHand.length * 7).order(ByteOrder.LITTLE_ENDIAN);
+        confirmHand.put((byte) 0).put((byte) 0).put((byte) oppHand.length);
+        for (int i = 0; i < oppHand.length; i++) {
+            confirmHand.putInt(oppHand[i]).put((byte) 1).put((byte) RpgAiDuelState.LOC_HAND).put((byte) i);
+        }
+        confirmHand.flip();
+        t1.onConfirmCards(confirmHand);
+
+        // Now send single_duel.cpp-masked MSG_SELECT_CARD (all rawCode == 0!)
+        ByteBuffer sentrySel = ByteBuffer.allocate(5 + oppHand.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+        sentrySel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) oppHand.length);
+        for (int i = 0; i < oppHand.length; i++) {
+            sentrySel.putInt(0).put((byte) 1).put((byte) RpgAiDuelState.LOC_HAND).put((byte) i).put((byte) 0);
+        }
+        sentrySel.flip();
+        RpgAiStrategy t1Strat = new RpgAiStrategy(t1, null, "HAND_CONTROL_GOODSTUFF");
+        byte[] sentryResp = t1Strat.chooseSelectCard(sentrySel);
+        assertEquals("Forceful Sentry MUST snipe Pot of Greed (idx 2) from MSG_CONFIRM_CARDS, NOT idx 0!", 2, sentryResp[1]);
+
+        // 2) Opponent's Painful Choice: MSG_CONFIRM_CARDS reveals 5 opponent deck cards, then MSG_SELECT_CARD masks codes to 0.
+        //    AI MUST give opponent the LOWEST-threat card (Dark Elf, idx 2) instead of Pot of Greed (idx 0)!
+        int[] oppDeck = {
+                RpgAiCardKnowledge.POT_OF_GREED,
+                RpgAiCardKnowledge.RAIGEKI,
+                RpgAiCardKnowledge.DARK_ELF,
+                RpgAiCardKnowledge.SANGAN,
+                RpgAiCardKnowledge.MONSTER_REBORN
+        };
+        ByteBuffer confirmDeck = ByteBuffer.allocate(3 + oppDeck.length * 7).order(ByteOrder.LITTLE_ENDIAN);
+        confirmDeck.put((byte) 0).put((byte) 0).put((byte) oppDeck.length);
+        for (int i = 0; i < oppDeck.length; i++) {
+            confirmDeck.putInt(oppDeck[i]).put((byte) 1).put((byte) RpgAiDuelState.LOC_DECK).put((byte) (10 + i));
+        }
+        confirmDeck.flip();
+        t1.onConfirmCards(confirmDeck);
+        ByteBuffer painfulSel = ByteBuffer.allocate(5 + oppDeck.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+        painfulSel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) oppDeck.length);
+        for (int i = 0; i < oppDeck.length; i++) {
+            painfulSel.putInt(0).put((byte) 1).put((byte) RpgAiDuelState.LOC_DECK).put((byte) i).put((byte) 0);
+        }
+        painfulSel.flip();
+        byte[] painfulResp = t1Strat.chooseSelectCard(painfulSel);
+        assertEquals("Against opponent's Painful Choice, MUST give lowest-threat Dark Elf (idx 2)!", 2, painfulResp[1]);
+
+        // 3) Exact T11 replay: AI LP=2300, 0 monsters on board, 0 summonable/settable monsters, opponent has Gemini Elf (1900).
+        //    Paying 1000 LP for Confiscation drops LP to 1300 <= 1900 (self-lethal suicide!) -> MUST NOT activate!
+        RpgAiDuelState t11 = new RpgAiDuelState(catalog, tributeRule, "2000-04-20");
+        t11.myProtocolPlayer = 0;
+        t11.turnPlayer = 0;
+        t11.turnCount = 11;
+        t11.lp[0] = 2300;
+        t11.lp[1] = 4200;
+        t11.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t11, 1, 2, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        t11.hand[1].add(new RpgAiDuelState.CardSlot());
+        addHandCard(t11, RpgAiCardKnowledge.CONFISCATION);
+        RpgAiStrategy t11Strat = new RpgAiStrategy(t11, null, "HAND_CONTROL_GOODSTUFF");
+        RpgAiStrategy.IdleCmdPrompt t11Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t11Prompt.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.CONFISCATION, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t11Prompt.canEnd = true;
+        int t11Cmd = t11Strat.chooseIdleCmd(t11Prompt);
+        assertEquals("At 2300 LP vs 1900 with no blocker, MUST NOT pay 1000 LP Confiscation into self-lethal!", 7, t11Cmd & 0xFFFF);
+
+        // 4) T9 control case: at 3300 LP vs 1900 (3300 - 1000 = 2300 > 1900), activating Confiscation IS safe!
+        t11.lp[0] = 3300;
+        int t9Cmd = t11Strat.chooseIdleCmd(t11Prompt);
+        assertEquals("At safe 3300 LP vs 1900, Confiscation SHOULD activate (opcode 5)!", 5, t9Cmd & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

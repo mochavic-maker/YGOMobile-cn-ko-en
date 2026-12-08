@@ -294,6 +294,7 @@ public class RpgAiDuelState {
     public final List<CardSlot>[] removed = new List[]{new ArrayList<>(), new ArrayList<>()};
 
     public final List<ChainLink> currentChain = new ArrayList<>();
+    public final List<Integer> lastConfirmedOppDeckOrder = new ArrayList<>();
     public int lastSelectHint = 0;
     public int lastEventHint = 0;
     public int lastCardHintCode = 0;
@@ -443,6 +444,7 @@ public class RpgAiDuelState {
 
     private void clearTurnFlags() {
         lastCardHintCode = 0;
+        lastConfirmedOppDeckOrder.clear();
         normalSummonedThisTurn = false;
         lastWillActivatedThisTurn = false;
         anyMonsterSentToGyThisTurn = false;
@@ -925,6 +927,46 @@ public class RpgAiDuelState {
         }
     }
 
+    public void onConfirmCards(ByteBuffer buf) {
+        if (buf.remaining() < 3) return;
+        buf.get(); // player
+        buf.get(); // skip_panel
+        int count = buf.get() & 0xFF;
+        boolean sawOppDeck = false;
+        for (int i = 0; i < count && buf.remaining() >= 7; i++) {
+            int code = buf.getInt();
+            int localCtrl = localPlayer(buf.get() & 0xFF);
+            int loc = buf.get() & 0xFF;
+            int seq = buf.get() & 0xFF;
+            if (code == 0) continue;
+            if (localCtrl == 1 && loc == LOC_DECK) {
+                if (!sawOppDeck) {
+                    lastConfirmedOppDeckOrder.clear();
+                    sawOppDeck = true;
+                }
+                lastConfirmedOppDeckOrder.add(code);
+            } else if (loc == LOC_HAND) {
+                while (hand[localCtrl].size() <= seq) {
+                    CardSlot pad = new CardSlot();
+                    pad.controller = localCtrl;
+                    pad.owner = localCtrl;
+                    pad.location = LOC_HAND;
+                    pad.sequence = hand[localCtrl].size();
+                    hand[localCtrl].add(pad);
+                }
+                CardSlot slot = hand[localCtrl].get(seq);
+                slot.code = code;
+                enrichFromCatalog(slot);
+            } else {
+                CardSlot slot = getCard(localCtrl, loc, seq);
+                if (slot != null) {
+                    slot.code = code;
+                    enrichFromCatalog(slot);
+                }
+            }
+        }
+    }
+
     public void onShuffleHand(ByteBuffer buf) {
         if (buf.remaining() < 2) return;
         int p = localPlayer(buf.get() & 0xFF);
@@ -1105,6 +1147,7 @@ public class RpgAiDuelState {
 
     public void onChainEnd() {
         currentChain.clear();
+        lastConfirmedOppDeckOrder.clear();
     }
 
     public void onAttack(ByteBuffer buf) {

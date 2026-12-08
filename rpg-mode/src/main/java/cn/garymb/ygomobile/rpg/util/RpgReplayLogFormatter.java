@@ -688,6 +688,9 @@ public final class RpgReplayLogFormatter {
                             } else if (newLoc == RpgAiDuelState.LOC_EXTRA && oldLoc == RpgAiDuelState.LOC_MZONE) {
                                 sb.append("T").append(turn).append("[").append(phaseTag).append("] ")
                                         .append(names[newCtrl]).append(" 弹回额外卡组「").append(cName).append("」\n");
+                            } else if (newLoc == RpgAiDuelState.LOC_DECK && oldLoc == RpgAiDuelState.LOC_HAND) {
+                                sb.append("T").append(turn).append("[").append(phaseTag).append("] ")
+                                        .append(names[oldCtrl]).append(" 手牌弹回卡组「").append(cName).append("」\n");
                             }
                         }
                     }

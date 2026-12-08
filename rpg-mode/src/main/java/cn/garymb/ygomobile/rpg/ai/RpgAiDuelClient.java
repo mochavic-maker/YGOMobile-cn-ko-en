@@ -71,6 +71,7 @@ public class RpgAiDuelClient {
     private static final int MSG_SELECT_DISFIELD     = 24;
     private static final int MSG_SORT_CARD           = 25;
     private static final int MSG_SELECT_UNSELECT_CARD = 26;
+    private static final int MSG_CONFIRM_CARDS       = 31;
     private static final int MSG_SHUFFLE_HAND        = 33;
     private static final int MSG_NEW_TURN            = 40;
     private static final int MSG_NEW_PHASE           = 41;
@@ -433,6 +434,9 @@ public class RpgAiDuelClient {
                 break;
             case MSG_DRAW:
                 state.onDraw(buf);
+                break;
+            case MSG_CONFIRM_CARDS:
+                state.onConfirmCards(buf);
                 break;
             case MSG_SHUFFLE_HAND:
                 state.onShuffleHand(buf);

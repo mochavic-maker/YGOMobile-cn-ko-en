@@ -611,19 +611,22 @@ public class RpgAiStrategy {
         }
 
         // 2000 Hand Control Trio ("三神器"): Forceful Sentry -> Delinquent Duo -> Confiscation!
-        // Fire early in M1 while opponent has cards in hand to strip key threats and gain full information.
+        // Fire early in M1 while opponent has cards in hand to strip key threats and gain full information,
+        // but NEVER pay 1000 LP for Duo/Confiscation if it drops us from survivable into immediate on-board lethal!
         int oppHandSize = state.hand[1].size();
         if (oppHandSize >= 1) {
             CmdEntry sentry = findActivatable(p, RpgAiCardKnowledge.FORCEFUL_SENTRY);
             if (sentry != null) return activateIdle(sentry);
 
+            boolean lp1000SelfLethal = isLpCostSelfLethalInMain(p, 1000);
             CmdEntry duo = findActivatable(p, RpgAiCardKnowledge.DELINQUENT_DUO);
-            if (duo != null && state.lp[0] > 1500 && (oppHandSize >= 2 || isHandControlStyle())) {
+            if (duo != null && state.lp[0] > 1500 && !lp1000SelfLethal
+                    && (oppHandSize >= 2 || isHandControlStyle())) {
                 return activateIdle(duo);
             }
 
             CmdEntry confisc = findActivatable(p, RpgAiCardKnowledge.CONFISCATION);
-            if (confisc != null && state.lp[0] > 1500) {
+            if (confisc != null && state.lp[0] > 1500 && !lp1000SelfLethal) {
                 return activateIdle(confisc);
             }
         }
@@ -5716,8 +5719,13 @@ public class RpgAiStrategy {
             int localCtrl = state.localPlayer(ctrl & 1);
             int code = rawCode;
             if (code == 0) {
-                RpgAiDuelState.CardSlot s = state.getCard(localCtrl, loc, seq);
-                if (s != null) code = s.code;
+                if (localCtrl == 1 && loc == RpgAiDuelState.LOC_DECK
+                        && i < state.lastConfirmedOppDeckOrder.size()) {
+                    code = state.lastConfirmedOppDeckOrder.get(i);
+                } else {
+                    RpgAiDuelState.CardSlot s = state.getCard(localCtrl, loc, seq);
+                    if (s != null) code = s.code;
+                }
             }
             items.add(new SelectCardItem(code, ctrl, localCtrl, loc, seq, subSeq, i, 0));
         }
@@ -6941,6 +6949,54 @@ public class RpgAiStrategy {
             }
         }
         return count;
+    }
+
+    /**
+     * Returns true when paying {@code lpCost} on a non-board-affecting Spell (Confiscation /
+     * Delinquent Duo) drops us from SURVIVABLE into IMMEDIATE ON-BOARD LETHAL from opponent's
+     * existing face-up Attack-Position monsters (even after accounting for any blocker we can
+     * deploy or removal/steal spell we can activate this turn).
+     */
+    private boolean isLpCostSelfLethalInMain(IdleCmdPrompt p, int lpCost) {
+        if (state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                || hasSetTrapInSzone(RpgAiCardKnowledge.WABOKU)
+                || hasSetTrapInSzone(RpgAiCardKnowledge.MIRROR_FORCE)) {
+            return false;
+        }
+        // If we hold an activatable board-wipe, removal, steal, or revival spell this turn,
+        // we can neutralize opponent's on-board threat before passing.
+        if (findActivatable(p, RpgAiCardKnowledge.RAIGEKI) != null
+                || findActivatable(p, RpgAiCardKnowledge.DARK_HOLE) != null
+                || findActivatable(p, RpgAiCardKnowledge.CHANGE_OF_HEART) != null
+                || findActivatable(p, RpgAiCardKnowledge.SNATCH_STEAL) != null
+                || findActivatable(p, RpgAiCardKnowledge.FISSURE) != null
+                || findActivatable(p, RpgAiCardKnowledge.TRIBUTE_TO_THE_DOOMED) != null
+                || findActivatable(p, RpgAiCardKnowledge.MONSTER_REBORN) != null
+                || findActivatable(p, RpgAiCardKnowledge.PREMATURE_BURIAL) != null
+                || findActivatable(p, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT) != null) {
+            return false;
+        }
+        List<RpgAiDuelState.CardSlot> projectedMyMons = new ArrayList<>(state.getMonsters(0));
+        // If we can deploy a monster this turn (Normal Summon / Set / Special Summon), account for 1 blocker!
+        if (!p.summonable.isEmpty() || !p.msetable.isEmpty() || !p.spSummonable.isEmpty()) {
+            int bestDef = 0;
+            for (CmdEntry e : p.msetable) {
+                bestDef = Math.max(bestDef, state.getCardBaseDef(e.code));
+            }
+            for (CmdEntry e : p.summonable) {
+                bestDef = Math.max(bestDef, state.getCardBaseDef(e.code));
+            }
+            for (CmdEntry e : p.spSummonable) {
+                bestDef = Math.max(bestDef, state.getCardBaseDef(e.code));
+            }
+            RpgAiDuelState.CardSlot virtualBlocker = new RpgAiDuelState.CardSlot();
+            virtualBlocker.position = RpgAiDuelState.POS_FACEDOWN_DEFENSE;
+            virtualBlocker.def = bestDef;
+            virtualBlocker.statsQueried = true;
+            projectedMyMons.add(virtualBlocker);
+        }
+        int oppDmg = estimateOppBoardUnblockedDamage(state.getMonsters(1), projectedMyMons);
+        return oppDmg > 0 && state.lp[0] > oppDmg && (state.lp[0] - lpCost) <= oppDmg;
     }
 
     private int activateIdle(CmdEntry e) {
