@@ -345,24 +345,37 @@ public final class RpgAiEloTrendDialog {
         chartView.setLayoutParams(chartLp);
         body.addView(chartView);
 
-        // 2d. Legend section header + wrapped chips container
+        // 2d. Leaderboard table header bar + beautified 5-column ranking/selection table
         LinearLayout legendHeader = new LinearLayout(activity);
         legendHeader.setOrientation(LinearLayout.HORIZONTAL);
         legendHeader.setGravity(Gravity.CENTER_VERTICAL);
         legendHeader.setPadding(dp(activity, 2), dp(activity, 2), dp(activity, 2), dp(activity, 6));
 
         final TextView tvLegendHint = new TextView(activity);
-        tvLegendHint.setText("点击选手开关曲线 · 长按高亮单看（再点取消）");
-        tvLegendHint.setTextColor(Color.parseColor("#64748B"));
+        tvLegendHint.setText("点击行切换曲线 · 长按单独高亮");
+        tvLegendHint.setTextColor(Color.parseColor("#94A3B8"));
         tvLegendHint.setTextSize(11f);
         tvLegendHint.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         legendHeader.addView(tvLegendHint);
+
+        final TextView tvTableCompare = new TextView(activity);
+        tvTableCompare.setTextColor(Color.parseColor("#60A5FA"));
+        tvTableCompare.setTextSize(10.5f);
+        tvTableCompare.setTypeface(null, Typeface.BOLD);
+        legendHeader.addView(tvTableCompare);
         body.addView(legendHeader);
 
-        final FlowChipLayout legendFlow = new FlowChipLayout(activity, dp(activity, 6), dp(activity, 6));
-        legendFlow.setLayoutParams(new LinearLayout.LayoutParams(
+        final LinearLayout legendTableCard = new LinearLayout(activity);
+        legendTableCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable tableBg = new GradientDrawable();
+        tableBg.setColor(Color.parseColor("#0F172A"));
+        tableBg.setCornerRadius(dp(activity, 10));
+        tableBg.setStroke(dp(activity, 1), Color.parseColor("#24344D"));
+        legendTableCard.setBackground(tableBg);
+        legendTableCard.setClipToOutline(true);
+        legendTableCard.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        body.addView(legendFlow);
+        body.addView(legendTableCard);
 
         // Refresh lambdas
         final Runnable[] refreshAll = new Runnable[1];
@@ -540,41 +553,169 @@ public final class RpgAiEloTrendDialog {
         };
 
         final Runnable rebuildLegend = () -> {
-            legendFlow.removeAllViews();
-            List<OpponentSummary> summaries = buildOpponentSummaries(state.snapshots);
+            legendTableCard.removeAllViews();
+            int idx = Math.max(0, Math.min(state.scrubIndex, state.snapshots.size() - 1));
+            EraBountyCalibrator.EloTimelineSnapshot snap = state.snapshots.get(idx);
+            EraBountyCalibrator.EloTimelineSnapshot prevSnap = idx > 0 ? state.snapshots.get(idx - 1) : null;
+            List<OpponentRow> rows = buildRankingRows(state.snapshots, idx);
+
             if (state.focusedId != null) {
                 tvLegendHint.setText("当前高亮单看：" + getShortName(state.focusedId, fullOpponentNames)
-                        + " · 点击任意芯片恢复对比");
+                        + " · 点击任意行恢复");
                 tvLegendHint.setTextColor(Color.parseColor("#FDE68A"));
             } else {
-                tvLegendHint.setText("点击选手切换曲线（已选 " + state.selectedIds.size()
-                        + "/" + summaries.size() + "）· 长按可单独高亮");
-                tvLegendHint.setTextColor(Color.parseColor("#64748B"));
+                tvLegendHint.setText("点击行切换曲线（已选 " + state.selectedIds.size()
+                        + "/" + rows.size() + "）· 长按单看");
+                tvLegendHint.setTextColor(Color.parseColor("#94A3B8"));
+            }
+            if (prevSnap != null) {
+                tvTableCompare.setText(snap.date.substring(2) + " vs " + prevSnap.date.substring(2));
+            } else {
+                tvTableCompare.setText("首期榜单 · " + snap.date.substring(2));
             }
 
-            for (final OpponentSummary sum : summaries) {
-                final boolean selected = state.selectedIds.contains(sum.id);
-                final boolean focused = sum.id.equals(state.focusedId);
-                final int color = getOpponentColor(sum.id);
+            // Table Header Row (crisp dark-mode royal blue gradient bar)
+            LinearLayout headerRow = new LinearLayout(activity);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable hdrBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.parseColor("#2563EB"), Color.parseColor("#1E40AF")});
+            hdrBg.setCornerRadii(new float[]{
+                    dp(activity, 9), dp(activity, 9),
+                    dp(activity, 9), dp(activity, 9),
+                    0f, 0f, 0f, 0f});
+            headerRow.setBackground(hdrBg);
+            headerRow.setPadding(dp(activity, 6), dp(activity, 8), dp(activity, 8), dp(activity, 8));
 
-                LinearLayout chip = new LinearLayout(activity);
-                chip.setOrientation(LinearLayout.HORIZONTAL);
-                chip.setGravity(Gravity.CENTER_VERTICAL);
-                chip.setPadding(dp(activity, 8), dp(activity, 5), dp(activity, 8), dp(activity, 5));
+            // Placeholder matching left 3.5dp accent stripe width
+            View hdrAccentSpacer = new View(activity);
+            hdrAccentSpacer.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 4), dp(activity, 1)));
+            headerRow.addView(hdrAccentSpacer);
 
-                GradientDrawable chipBg = new GradientDrawable();
-                chipBg.setCornerRadius(dp(activity, 14));
-                if (focused) {
-                    chipBg.setColor(blendAlpha(color, 0x3D));
-                    chipBg.setStroke(dp(activity, 2), color);
-                } else if (selected) {
-                    chipBg.setColor(Color.parseColor("#1E293B"));
-                    chipBg.setStroke(dp(activity, 1), blendAlpha(color, 0xB8));
-                } else {
-                    chipBg.setColor(Color.parseColor("#0F172A"));
-                    chipBg.setStroke(dp(activity, 1), Color.parseColor("#1E293B"));
+            headerRow.addView(makeTableHeaderCell(activity, "排名", 0.90f, Gravity.CENTER));
+            headerRow.addView(makeTableHeaderCell(activity, "名字", 2.55f, Gravity.START | Gravity.CENTER_VERTICAL));
+            headerRow.addView(makeTableHeaderCell(activity, "积分", 1.05f, Gravity.CENTER));
+            headerRow.addView(makeTableHeaderCell(activity, "排名变化", 1.15f, Gravity.CENTER));
+            headerRow.addView(makeTableHeaderCell(activity, "积分变化", 1.15f, Gravity.CENTER));
+            legendTableCard.addView(headerRow);
+
+            boolean shownInactiveDivider = false;
+            int activeRowIdx = 0;
+
+            for (final OpponentRow row : rows) {
+                if (!row.activeAtScrub && !shownInactiveDivider) {
+                    shownInactiveDivider = true;
+                    TextView sep = new TextView(activity);
+                    sep.setText("以下选手在 " + snap.date + " 未登场或已退场（点击仍可查看历史曲线）");
+                    sep.setTextColor(Color.parseColor("#64748B"));
+                    sep.setTextSize(10f);
+                    sep.setGravity(Gravity.CENTER);
+                    sep.setBackgroundColor(Color.parseColor("#0A101E"));
+                    sep.setPadding(dp(activity, 8), dp(activity, 5), dp(activity, 8), dp(activity, 5));
+                    legendTableCard.addView(sep);
                 }
-                chip.setBackground(chipBg);
+
+                // Subtle 1px horizontal divider
+                View div = new View(activity);
+                div.setBackgroundColor(Color.parseColor("#1B2840"));
+                div.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+                legendTableCard.addView(div);
+
+                final boolean selected = state.selectedIds.contains(row.id);
+                final boolean focused = row.id.equals(state.focusedId);
+                final int color = getOpponentColor(row.id);
+
+                LinearLayout tr = new LinearLayout(activity);
+                tr.setOrientation(LinearLayout.HORIZONTAL);
+                tr.setGravity(Gravity.CENTER_VERTICAL);
+                tr.setMinimumHeight(dp(activity, 38));
+                tr.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+
+                if (focused) {
+                    tr.setBackgroundColor(blendAlpha(color, 0x30));
+                } else if (selected && row.activeAtScrub) {
+                    tr.setBackgroundColor((activeRowIdx % 2 == 0)
+                            ? Color.parseColor("#111C31")
+                            : Color.parseColor("#16243D"));
+                } else if (selected) {
+                    tr.setBackgroundColor(Color.parseColor("#101A2C"));
+                } else {
+                    tr.setBackgroundColor((activeRowIdx % 2 == 0)
+                            ? Color.parseColor("#0B1220")
+                            : Color.parseColor("#0E1626"));
+                }
+                activeRowIdx++;
+
+                // Left vertical color bar indicating curve selection/focus
+                View accentBar = new View(activity);
+                GradientDrawable barBg = new GradientDrawable();
+                barBg.setCornerRadius(dp(activity, 2));
+                if (focused) {
+                    barBg.setColor(color);
+                } else if (selected) {
+                    barBg.setColor(blendAlpha(color, 0xCC));
+                } else {
+                    barBg.setColor(Color.TRANSPARENT);
+                }
+                accentBar.setBackground(barBg);
+                LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                        dp(activity, 3), dp(activity, 22));
+                barLp.setMarginEnd(dp(activity, 3));
+                accentBar.setLayoutParams(barLp);
+                tr.addView(accentBar);
+
+                // Col 1: 排名 (Rank badge with Gold/Silver/Bronze medal styling for Top 3)
+                LinearLayout rankCell = new LinearLayout(activity);
+                rankCell.setGravity(Gravity.CENTER);
+                rankCell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.90f));
+                TextView tvRank = new TextView(activity);
+                tvRank.setGravity(Gravity.CENTER);
+                tvRank.setTextSize(11.5f);
+                tvRank.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                tvRank.setMinWidth(dp(activity, 24));
+                tvRank.setPadding(dp(activity, 5), dp(activity, 2), dp(activity, 5), dp(activity, 2));
+                if (row.activeAtScrub) {
+                    tvRank.setText(String.valueOf(row.rank));
+                    GradientDrawable rkBg = new GradientDrawable();
+                    rkBg.setCornerRadius(dp(activity, 6));
+                    if (row.rank == 1) {
+                        rkBg.setColor(Color.parseColor("#38F59E0B"));
+                        rkBg.setStroke(dp(activity, 1), Color.parseColor("#88FBBF24"));
+                        tvRank.setTextColor(Color.parseColor("#FBBF24"));
+                        tvRank.setBackground(rkBg);
+                    } else if (row.rank == 2) {
+                        rkBg.setColor(Color.parseColor("#2EE2E8F0"));
+                        rkBg.setStroke(dp(activity, 1), Color.parseColor("#66CBD5E1"));
+                        tvRank.setTextColor(Color.parseColor("#E2E8F0"));
+                        tvRank.setBackground(rkBg);
+                    } else if (row.rank == 3) {
+                        rkBg.setColor(Color.parseColor("#33FB923C"));
+                        rkBg.setStroke(dp(activity, 1), Color.parseColor("#66FB923C"));
+                        tvRank.setTextColor(Color.parseColor("#FB923C"));
+                        tvRank.setBackground(rkBg);
+                    } else {
+                        if (selected) {
+                            rkBg.setColor(Color.parseColor("#1E293B"));
+                            tvRank.setBackground(rkBg);
+                            tvRank.setTextColor(Color.parseColor("#CBD5E1"));
+                        } else {
+                            tvRank.setTextColor(Color.parseColor("#64748B"));
+                        }
+                    }
+                } else {
+                    tvRank.setText("—");
+                    tvRank.setTextColor(Color.parseColor("#475569"));
+                }
+                rankCell.addView(tvRank);
+                tr.addView(rankCell);
+
+                // Col 2: 名字 (Curve color dot + Name + Tier pill)
+                LinearLayout nameCell = new LinearLayout(activity);
+                nameCell.setOrientation(LinearLayout.HORIZONTAL);
+                nameCell.setGravity(Gravity.CENTER_VERTICAL);
+                nameCell.setPadding(dp(activity, 2), 0, dp(activity, 4), 0);
+                nameCell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2.55f));
 
                 View dot = new View(activity);
                 GradientDrawable dotBg = new GradientDrawable();
@@ -582,57 +723,155 @@ public final class RpgAiEloTrendDialog {
                 dotBg.setColor(selected ? color : blendAlpha(color, 0x44));
                 dot.setBackground(dotBg);
                 LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(activity, 8), dp(activity, 8));
-                dLp.setMarginEnd(dp(activity, 5));
+                dLp.setMarginEnd(dp(activity, 6));
                 dot.setLayoutParams(dLp);
-                chip.addView(dot);
+                nameCell.addView(dot);
 
                 TextView tvName = new TextView(activity);
-                tvName.setText(getShortName(sum.id, fullOpponentNames));
-                tvName.setTextColor(selected ? Color.parseColor("#F1F5F9") : Color.parseColor("#64748B"));
-                tvName.setTextSize(11.5f);
-                tvName.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-                chip.addView(tvName);
+                tvName.setText(getShortName(row.id, fullOpponentNames));
+                tvName.setTextColor(selected
+                        ? (row.activeAtScrub ? Color.parseColor("#F8FAFC") : Color.parseColor("#94A3B8"))
+                        : Color.parseColor("#64748B"));
+                tvName.setTextSize(12f);
+                tvName.setTypeface(null, (selected || focused) ? Typeface.BOLD : Typeface.NORMAL);
+                tvName.setSingleLine(true);
+                tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tvName.setLayoutParams(nameLp);
+                nameCell.addView(tvName);
 
-                TextView tvStat = new TextView(activity);
-                String statText = sum.activeAtEnd
-                        ? (" " + sum.latestElo)
-                        : (" 峰" + sum.peakElo);
-                tvStat.setText(statText);
-                tvStat.setTextColor(selected
-                        ? (sum.activeAtEnd ? Color.parseColor("#94A3B8") : Color.parseColor("#64748B"))
-                        : Color.parseColor("#475569"));
-                tvStat.setTextSize(10.5f);
-                chip.addView(tvStat);
+                if (row.activeAtScrub && row.tierLabel != null && !row.tierLabel.isEmpty()) {
+                    int tierColor = getTierColor(row.tierLabel);
+                    TextView tvTier = new TextView(activity);
+                    tvTier.setText(row.tierLabel);
+                    tvTier.setTextColor(selected ? tierColor : blendAlpha(tierColor, 0x88));
+                    tvTier.setTextSize(9.5f);
+                    tvTier.setTypeface(null, Typeface.BOLD);
+                    tvTier.setGravity(Gravity.CENTER);
+                    GradientDrawable tBg = new GradientDrawable();
+                    tBg.setColor(blendAlpha(tierColor, selected ? 0x24 : 0x12));
+                    tBg.setCornerRadius(dp(activity, 4));
+                    tvTier.setBackground(tBg);
+                    tvTier.setPadding(dp(activity, 4), dp(activity, 1), dp(activity, 4), dp(activity, 1));
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tLp.setMarginStart(dp(activity, 4));
+                    tvTier.setLayoutParams(tLp);
+                    nameCell.addView(tvTier);
+                }
+                tr.addView(nameCell);
 
-                chip.setOnClickListener(v -> {
+                // Col 3: 积分 (Elo)
+                TextView tvElo = new TextView(activity);
+                tvElo.setGravity(Gravity.CENTER);
+                tvElo.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f));
+                if (row.activeAtScrub) {
+                    tvElo.setText(String.valueOf(row.elo));
+                    tvElo.setTextColor(selected ? Color.parseColor("#F8FAFC") : Color.parseColor("#64748B"));
+                    tvElo.setTextSize(12f);
+                    tvElo.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                } else {
+                    tvElo.setText("峰" + row.peakElo);
+                    tvElo.setTextColor(Color.parseColor("#475569"));
+                    tvElo.setTextSize(10.5f);
+                    tvElo.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                }
+                tr.addView(tvElo);
+
+                // Col 4: 排名变化 (Rank Delta)
+                LinearLayout rankDeltaCell = new LinearLayout(activity);
+                rankDeltaCell.setGravity(Gravity.CENTER);
+                rankDeltaCell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+                TextView tvRankDelta = new TextView(activity);
+                tvRankDelta.setGravity(Gravity.CENTER);
+                tvRankDelta.setTextSize(11f);
+                tvRankDelta.setPadding(dp(activity, 6), dp(activity, 2), dp(activity, 6), dp(activity, 2));
+                if (row.newlyEntered) {
+                    tvRankDelta.setText("NEW");
+                    tvRankDelta.setTextSize(9.5f);
+                    tvRankDelta.setTypeface(null, Typeface.BOLD);
+                    tvRankDelta.setTextColor(Color.parseColor("#38BDF8"));
+                    GradientDrawable newBg = new GradientDrawable();
+                    newBg.setColor(Color.parseColor("#2438BDF8"));
+                    newBg.setCornerRadius(dp(activity, 5));
+                    tvRankDelta.setBackground(newBg);
+                } else if (row.rankDelta != null && row.rankDelta > 0) {
+                    tvRankDelta.setText("▲" + row.rankDelta);
+                    tvRankDelta.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    tvRankDelta.setTextColor(selected ? Color.parseColor("#4ADE80") : Color.parseColor("#228B4E"));
+                    GradientDrawable upBg = new GradientDrawable();
+                    upBg.setColor(selected ? Color.parseColor("#1F22C55E") : Color.parseColor("#1222C55E"));
+                    upBg.setCornerRadius(dp(activity, 5));
+                    tvRankDelta.setBackground(upBg);
+                } else if (row.rankDelta != null && row.rankDelta < 0) {
+                    tvRankDelta.setText("▼" + Math.abs(row.rankDelta));
+                    tvRankDelta.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    tvRankDelta.setTextColor(selected ? Color.parseColor("#FB7185") : Color.parseColor("#9E4253"));
+                    GradientDrawable dnBg = new GradientDrawable();
+                    dnBg.setColor(selected ? Color.parseColor("#1FEF4444") : Color.parseColor("#12EF4444"));
+                    dnBg.setCornerRadius(dp(activity, 5));
+                    tvRankDelta.setBackground(dnBg);
+                } else {
+                    tvRankDelta.setText("—");
+                    tvRankDelta.setTextColor(Color.parseColor("#475569"));
+                }
+                rankDeltaCell.addView(tvRankDelta);
+                tr.addView(rankDeltaCell);
+
+                // Col 5: 积分变化 (Elo Delta)
+                TextView tvEloDelta = new TextView(activity);
+                tvEloDelta.setGravity(Gravity.CENTER);
+                tvEloDelta.setTextSize(11.5f);
+                tvEloDelta.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                tvEloDelta.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+                if (row.eloDelta != null && row.eloDelta > 0) {
+                    tvEloDelta.setText("+" + row.eloDelta);
+                    tvEloDelta.setTextColor(selected ? Color.parseColor("#4ADE80") : Color.parseColor("#228B4E"));
+                } else if (row.eloDelta != null && row.eloDelta < 0) {
+                    tvEloDelta.setText(String.valueOf(row.eloDelta));
+                    tvEloDelta.setTextColor(selected ? Color.parseColor("#FB7185") : Color.parseColor("#9E4253"));
+                } else if (row.eloDelta != null) {
+                    tvEloDelta.setText("0");
+                    tvEloDelta.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                    tvEloDelta.setTextColor(Color.parseColor("#64748B"));
+                } else {
+                    tvEloDelta.setText("—");
+                    tvEloDelta.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                    tvEloDelta.setTextColor(Color.parseColor("#475569"));
+                }
+                tr.addView(tvEloDelta);
+
+                // Row click: toggle curve visibility; long-press: solo focus
+                tr.setOnClickListener(v -> {
                     if (state.focusedId != null) {
                         state.focusedId = null;
-                    } else if (state.selectedIds.contains(sum.id)) {
+                    } else if (state.selectedIds.contains(row.id)) {
                         if (state.selectedIds.size() > 1) {
-                            state.selectedIds.remove(sum.id);
+                            state.selectedIds.remove(row.id);
                             state.activePreset = null;
                         }
                     } else {
-                        state.selectedIds.add(sum.id);
+                        state.selectedIds.add(row.id);
                         state.activePreset = null;
                     }
-                    RpgDiagLog.log("ELO_CHART", "toggle opp=" + sum.id + " selectedCount=" + state.selectedIds.size());
+                    RpgDiagLog.log("ELO_CHART", "toggle opp=" + row.id + " selectedCount=" + state.selectedIds.size());
                     refreshAll[0].run();
                 });
 
-                chip.setOnLongClickListener(v -> {
-                    if (sum.id.equals(state.focusedId)) {
+                tr.setOnLongClickListener(v -> {
+                    if (row.id.equals(state.focusedId)) {
                         state.focusedId = null;
                     } else {
-                        state.selectedIds.add(sum.id);
-                        state.focusedId = sum.id;
+                        state.selectedIds.add(row.id);
+                        state.focusedId = row.id;
                     }
                     RpgDiagLog.log("ELO_CHART", "focus opp=" + state.focusedId);
                     refreshAll[0].run();
                     return true;
                 });
 
-                legendFlow.addView(chip);
+                legendTableCard.addView(tr);
             }
         };
 
@@ -640,6 +879,7 @@ public final class RpgAiEloTrendDialog {
             if (index != state.scrubIndex) {
                 state.scrubIndex = index;
                 refreshReadout.run();
+                rebuildLegend.run();
             }
         });
 
@@ -667,6 +907,18 @@ public final class RpgAiEloTrendDialog {
         dialog.show();
     }
 
+    private static TextView makeTableHeaderCell(Context ctx, String text, float weight, int gravity) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#F8FAFC"));
+        tv.setTextSize(11f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setGravity(gravity);
+        tv.setSingleLine(true);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight));
+        return tv;
+    }
+
     private static final class DialogState {
         boolean fullTimeline;
         String activePreset;
@@ -676,24 +928,46 @@ public final class RpgAiEloTrendDialog {
         String focusedId;
     }
 
-    private static final class OpponentSummary {
+    static final class OpponentRow {
         final String id;
-        final boolean activeAtEnd;
-        final int latestElo;
+        final boolean activeAtScrub;
+        final int rank;
+        final int elo;
         final int peakElo;
+        final String tierLabel;
+        final Integer rankDelta;
+        final Integer eloDelta;
+        final boolean newlyEntered;
 
-        OpponentSummary(String id, boolean activeAtEnd, int latestElo, int peakElo) {
+        OpponentRow(String id, boolean activeAtScrub, int rank, int elo, int peakElo,
+                    String tierLabel, Integer rankDelta, Integer eloDelta, boolean newlyEntered) {
             this.id = id;
-            this.activeAtEnd = activeAtEnd;
-            this.latestElo = latestElo;
+            this.activeAtScrub = activeAtScrub;
+            this.rank = rank;
+            this.elo = elo;
             this.peakElo = peakElo;
+            this.tierLabel = tierLabel;
+            this.rankDelta = rankDelta;
+            this.eloDelta = eloDelta;
+            this.newlyEntered = newlyEntered;
         }
     }
 
-    private static List<OpponentSummary> buildOpponentSummaries(
-            List<EraBountyCalibrator.EloTimelineSnapshot> snapshots) {
+    /**
+     * Computes sorted 1-based ranking rows at {@code scrubIndex}, including rank delta
+     * ({@code prevRank - curRank}, positive = moved up) and Elo delta vs the previous milestone.
+     * Inactive opponents (not present at {@code scrubIndex}) are appended below in peak-Elo order
+     * so users can still toggle their historical curves on the chart.
+     */
+    static List<OpponentRow> buildRankingRows(
+            List<EraBountyCalibrator.EloTimelineSnapshot> snapshots,
+            int scrubIndex) {
+        if (snapshots == null || snapshots.isEmpty()) return Collections.emptyList();
+        int idx = Math.max(0, Math.min(scrubIndex, snapshots.size() - 1));
+        EraBountyCalibrator.EloTimelineSnapshot curSnap = snapshots.get(idx);
+        EraBountyCalibrator.EloTimelineSnapshot prevSnap = idx > 0 ? snapshots.get(idx - 1) : null;
+
         Map<String, Integer> peakMap = new LinkedHashMap<>();
-        Map<String, Integer> lastSeenMap = new HashMap<>();
         for (EraBountyCalibrator.EloTimelineSnapshot snap : snapshots) {
             for (Map.Entry<String, EraBountyCalibrator.RewardTriple> e : snap.ratings.entrySet()) {
                 String id = e.getKey();
@@ -702,26 +976,73 @@ public final class RpgAiEloTrendDialog {
                 if (curPeak == null || elo > curPeak) {
                     peakMap.put(id, elo);
                 }
-                lastSeenMap.put(id, elo);
             }
         }
-        EraBountyCalibrator.EloTimelineSnapshot endSnap =
-                snapshots.isEmpty() ? null : snapshots.get(snapshots.size() - 1);
-        List<OpponentSummary> list = new ArrayList<>(peakMap.size());
-        for (String id : peakMap.keySet()) {
-            boolean activeAtEnd = endSnap != null && endSnap.ratings.containsKey(id);
-            int latestElo = activeAtEnd
-                    ? endSnap.ratings.get(id).benchmarkElo
-                    : lastSeenMap.get(id);
-            list.add(new OpponentSummary(id, activeAtEnd, latestElo, peakMap.get(id)));
+
+        Map<String, Integer> curRankMap = computeRankMap(curSnap);
+        Map<String, Integer> prevRankMap = prevSnap != null ? computeRankMap(prevSnap) : Collections.<String, Integer>emptyMap();
+
+        List<OpponentRow> activeList = new ArrayList<>();
+        List<OpponentRow> inactiveList = new ArrayList<>();
+        for (Map.Entry<String, Integer> pe : peakMap.entrySet()) {
+            String id = pe.getKey();
+            int peakElo = pe.getValue();
+            EraBountyCalibrator.RewardTriple curRt = curSnap.ratings.get(id);
+            if (curRt != null) {
+                int curRank = curRankMap.get(id);
+                int curElo = curRt.benchmarkElo;
+                Integer rankDelta = null;
+                Integer eloDelta = null;
+                boolean newlyEntered = false;
+                if (prevSnap != null) {
+                    EraBountyCalibrator.RewardTriple prevRt = prevSnap.ratings.get(id);
+                    Integer prevRank = prevRankMap.get(id);
+                    if (prevRt != null && prevRank != null) {
+                        rankDelta = prevRank - curRank;
+                        eloDelta = curElo - prevRt.benchmarkElo;
+                    } else {
+                        newlyEntered = true;
+                    }
+                }
+                activeList.add(new OpponentRow(id, true, curRank, curElo, peakElo,
+                        curRt.getTierLabel(), rankDelta, eloDelta, newlyEntered));
+            } else {
+                inactiveList.add(new OpponentRow(id, false, -1, peakElo, peakElo,
+                        "", null, null, false));
+            }
         }
-        Collections.sort(list, (a, b) -> {
-            if (a.activeAtEnd != b.activeAtEnd) return a.activeAtEnd ? -1 : 1;
-            int cmp = Integer.compare(b.latestElo, a.latestElo);
+
+        Collections.sort(activeList, (a, b) -> Integer.compare(a.rank, b.rank));
+        Collections.sort(inactiveList, (a, b) -> {
+            int cmp = Integer.compare(b.peakElo, a.peakElo);
             if (cmp != 0) return cmp;
-            return Integer.compare(b.peakElo, a.peakElo);
+            return a.id.compareTo(b.id);
         });
-        return list;
+
+        List<OpponentRow> merged = new ArrayList<>(activeList.size() + inactiveList.size());
+        merged.addAll(activeList);
+        merged.addAll(inactiveList);
+        return merged;
+    }
+
+    private static Map<String, Integer> computeRankMap(EraBountyCalibrator.EloTimelineSnapshot snap) {
+        if (snap == null || snap.ratings == null || snap.ratings.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Map.Entry<String, EraBountyCalibrator.RewardTriple>> entries =
+                new ArrayList<>(snap.ratings.entrySet());
+        Collections.sort(entries, (a, b) -> {
+            int cmp = Integer.compare(b.getValue().benchmarkElo, a.getValue().benchmarkElo);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(b.getValue().benchmarkWinRate, a.getValue().benchmarkWinRate);
+            if (cmp != 0) return cmp;
+            return a.getKey().compareTo(b.getKey());
+        });
+        Map<String, Integer> ranks = new HashMap<>(entries.size());
+        for (int i = 0; i < entries.size(); i++) {
+            ranks.put(entries.get(i).getKey(), i + 1);
+        }
+        return ranks;
     }
 
     private static List<String> resolvePresetIds(
@@ -1352,75 +1673,4 @@ public final class RpgAiEloTrendDialog {
         }
     }
 
-    // =========================================================================
-    // Lightweight Flow/Wrap Layout for Interactive Opponent Legend Chips
-    // =========================================================================
-
-    private static final class FlowChipLayout extends ViewGroup {
-        private final int hGap;
-        private final int vGap;
-
-        FlowChipLayout(Context context, int hGapPx, int vGapPx) {
-            super(context);
-            this.hGap = hGapPx;
-            this.vGap = vGapPx;
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int maxWidth = MeasureSpec.getSize(widthMeasureSpec);
-            int padLeft = getPaddingLeft();
-            int padRight = getPaddingRight();
-            int availWidth = Math.max(1, maxWidth - padLeft - padRight);
-
-            int x = 0;
-            int y = getPaddingTop();
-            int rowHeight = 0;
-
-            int childCount = getChildCount();
-            int childWSpec = MeasureSpec.makeMeasureSpec(availWidth, MeasureSpec.AT_MOST);
-            int childHSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-
-            for (int i = 0; i < childCount; i++) {
-                View child = getChildAt(i);
-                if (child.getVisibility() == GONE) continue;
-                child.measure(childWSpec, childHSpec);
-                int cw = child.getMeasuredWidth();
-                int ch = child.getMeasuredHeight();
-                if (x > 0 && x + cw > availWidth) {
-                    x = 0;
-                    y += rowHeight + vGap;
-                    rowHeight = 0;
-                }
-                x += cw + hGap;
-                if (ch > rowHeight) rowHeight = ch;
-            }
-            int totalHeight = y + rowHeight + getPaddingBottom();
-            setMeasuredDimension(maxWidth, resolveSize(totalHeight, heightMeasureSpec));
-        }
-
-        @Override
-        protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int availWidth = Math.max(1, (r - l) - getPaddingLeft() - getPaddingRight());
-            int x = getPaddingLeft();
-            int y = getPaddingTop();
-            int rowHeight = 0;
-
-            int childCount = getChildCount();
-            for (int i = 0; i < childCount; i++) {
-                View child = getChildAt(i);
-                if (child.getVisibility() == GONE) continue;
-                int cw = child.getMeasuredWidth();
-                int ch = child.getMeasuredHeight();
-                if (x > getPaddingLeft() && (x - getPaddingLeft()) + cw > availWidth) {
-                    x = getPaddingLeft();
-                    y += rowHeight + vGap;
-                    rowHeight = 0;
-                }
-                child.layout(x, y, x + cw, y + ch);
-                x += cw + hGap;
-                if (ch > rowHeight) rowHeight = ch;
-            }
-        }
-    }
 }
