@@ -4204,9 +4204,21 @@ public class RpgHomeActivity extends AppCompatActivity {
         final String fillStyle;
         final List<Integer> main;
         final List<Integer> extra;
+        final boolean isPlayerDeck;
+        final boolean isActivePlayerDeck;
+        final String oppId;
+        final String displayName;
+        final String subLabel;
+        final String tierLabel;
+        final int elo;
+        final double winRate;
+        int aiRank;
 
         ShowdownDeckChoice(String key, String group, String label, String shortName,
-                           String fillStyle, List<Integer> main, List<Integer> extra) {
+                           String fillStyle, List<Integer> main, List<Integer> extra,
+                           boolean isPlayerDeck, boolean isActivePlayerDeck, String oppId,
+                           String displayName, String subLabel, String tierLabel,
+                           int elo, double winRate) {
             this.key = key;
             this.group = group;
             this.label = label;
@@ -4214,26 +4226,45 @@ public class RpgHomeActivity extends AppCompatActivity {
             this.fillStyle = fillStyle;
             this.main = main != null ? new ArrayList<>(main) : new ArrayList<>();
             this.extra = extra != null ? new ArrayList<>(extra) : new ArrayList<>();
+            this.isPlayerDeck = isPlayerDeck;
+            this.isActivePlayerDeck = isActivePlayerDeck;
+            this.oppId = oppId;
+            this.displayName = displayName != null ? displayName : shortName;
+            this.subLabel = subLabel != null ? subLabel : "";
+            this.tierLabel = tierLabel != null ? tierLabel : "";
+            this.elo = elo;
+            this.winRate = winRate;
+            this.aiRank = -1;
         }
     }
 
     private List<ShowdownDeckChoice> buildShowdownChoices() {
         List<ShowdownDeckChoice> list = new ArrayList<>();
-        OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, profile.currentTimelineDate);
+        String curDate = profile.currentTimelineDate;
+        OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, curDate);
         String curStyle = RpgAiStrategy.resolveStyleForDeck(
                 profile.activeDeckAiStyle, profile.activeDeckMain, profile.activeDeckExtra, activeRule);
         String curStyleTag = (profile.activeDeckAiStyle != null && !profile.activeDeckAiStyle.trim().isEmpty())
                 ? ("手动:" + RpgAiStrategy.getStyleDisplayName(curStyle))
                 : ("自动:" + RpgAiStrategy.getStyleDisplayName(curStyle));
+        String curSub = "主 " + profile.activeDeckMain.size()
+                + " / 额外 " + profile.activeDeckExtra.size() + " · AI策略 " + curStyleTag;
         list.add(new ShowdownDeckChoice(
                 "current",
                 "当前卡组",
-                "[当前卡组] 当前编辑中的 RPG 卡组（主 " + profile.activeDeckMain.size()
-                        + " / 额外 " + profile.activeDeckExtra.size() + " · AI策略 " + curStyleTag + "）",
+                "[当前卡组] 当前编辑中的 RPG 卡组（" + curSub + "）",
                 "玩家自构AI",
                 curStyle,
                 profile.activeDeckMain,
-                profile.activeDeckExtra
+                profile.activeDeckExtra,
+                true,
+                true,
+                null,
+                "当前编辑中的 RPG 卡组",
+                curSub,
+                "",
+                -1,
+                0.0
         ));
         if (profile.savedDecks != null) {
             for (RpgProfile.SavedDeck sd : profile.savedDecks) {
@@ -4244,38 +4275,76 @@ public class RpgHomeActivity extends AppCompatActivity {
                 String stTag = (sd.aiStyleOverride != null && !sd.aiStyleOverride.trim().isEmpty())
                         ? ("手动:" + RpgAiStrategy.getStyleDisplayName(st))
                         : ("自动:" + RpgAiStrategy.getStyleDisplayName(st));
+                String savedSub = "主 " + m + " / 额外 " + e + " · AI策略 " + stTag;
                 list.add(new ShowdownDeckChoice(
                         "saved:" + sd.id,
                         "已保存卡组",
-                        "[已保存] " + sd.name + "（主 " + m + " / 额外 " + e
-                                + " · AI策略 " + stTag + "）",
+                        "[已保存] " + sd.name + "（" + savedSub + "）",
                         sd.name,
                         st,
                         sd.main,
-                        sd.extra
+                        sd.extra,
+                        true,
+                        false,
+                        null,
+                        sd.name,
+                        savedSub,
+                        "",
+                        -1,
+                        0.0
                 ));
             }
         }
         List<AiOpponent> opps = TimelineEngine.getAvailableOpponents(
-                AiDeckGenerator.getDemoOpponents(), profile.currentTimelineDate);
+                AiDeckGenerator.getDemoOpponents(), curDate);
+        List<ShowdownDeckChoice> aiChoices = new ArrayList<>();
         for (AiOpponent opp : opps) {
             AiDeckGenerator.GeneratedAiDeck gen = AiDeckGenerator.generateDeck(
-                    catalog, opp, profile.currentTimelineDate, new Random(opp.id.hashCode()));
-            String eraName = gen.appliedProfile != null ? (" · " + gen.appliedProfile.deckName) : "";
+                    catalog, opp, curDate, new Random(opp.id.hashCode()));
+            String eraDeckTitle = gen.appliedProfile != null && gen.appliedProfile.deckName != null
+                    ? gen.appliedProfile.deckName : "";
+            String eraName = !eraDeckTitle.isEmpty() ? (" · " + eraDeckTitle) : "";
             String st = (gen.appliedProfile != null && gen.appliedProfile.fillStyle != null)
                     ? gen.appliedProfile.fillStyle
                     : RpgAiStrategy.inferStyleFromDeck(gen.main, gen.extra, activeRule);
-            list.add(new ShowdownDeckChoice(
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple cal =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, curDate);
+            int elo = cal != null ? cal.benchmarkElo : 1500;
+            double wr = cal != null ? cal.benchmarkWinRate : 50.0;
+            String tier = cal != null ? cal.getTierLabel() : "B";
+            String sub = !eraDeckTitle.isEmpty()
+                    ? eraDeckTitle
+                    : ("策略:" + RpgAiStrategy.getStyleDisplayName(st));
+            aiChoices.add(new ShowdownDeckChoice(
                     "ai:" + opp.id,
                     "当前时间点 AI 卡组",
-                    "[AI] " + opp.name + eraName + "（主 " + gen.main.size()
+                    "[AI] " + opp.name + eraName + "（" + tier + "档 · Elo " + elo
                             + " · 策略:" + RpgAiStrategy.getStyleDisplayName(st) + "）",
                     opp.name,
                     st,
                     gen.main,
-                    gen.extra
+                    gen.extra,
+                    false,
+                    false,
+                    opp.id,
+                    opp.name,
+                    sub,
+                    tier,
+                    elo,
+                    wr
             ));
         }
+        Collections.sort(aiChoices, (a, b) -> {
+            int cmp = Integer.compare(b.elo, a.elo);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(b.winRate, a.winRate);
+            if (cmp != 0) return cmp;
+            return a.key.compareTo(b.key);
+        });
+        for (int i = 0; i < aiChoices.size(); i++) {
+            aiChoices.get(i).aiRank = i + 1;
+        }
+        list.addAll(aiChoices);
         return list;
     }
 
@@ -4290,19 +4359,36 @@ public class RpgHomeActivity extends AppCompatActivity {
     }
 
     private void showShowdownPickerDialog(final boolean isSideA, final List<ShowdownDeckChoice> choices) {
-        String[] labels = new String[choices.size()];
-        for (int i = 0; i < choices.size(); i++) {
-            labels[i] = choices.get(i).label;
+        List<RpgShowdownDeckPickerDialog.DeckOption> options = new ArrayList<>(choices.size());
+        for (ShowdownDeckChoice c : choices) {
+            options.add(new RpgShowdownDeckPickerDialog.DeckOption(
+                    c.key,
+                    c.isPlayerDeck,
+                    c.isActivePlayerDeck,
+                    c.oppId,
+                    c.displayName,
+                    c.subLabel,
+                    c.tierLabel,
+                    c.elo,
+                    c.winRate,
+                    c.aiRank
+            ));
         }
-        new AlertDialog.Builder(this)
-                .setTitle(isSideA ? "选择 A 方卡组" : "选择 B 方卡组")
-                .setItems(labels, (dlg, which) -> {
-                    if (isSideA) showdownKeyA = choices.get(which).key;
-                    else showdownKeyB = choices.get(which).key;
+        String curDate = profile.currentTimelineDate;
+        boolean isCustomElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(curDate);
+        RpgShowdownDeckPickerDialog.show(
+                this,
+                isSideA,
+                curDate,
+                isCustomElo,
+                options,
+                showdownKeyA,
+                showdownKeyB,
+                pickedKey -> {
+                    if (isSideA) showdownKeyA = pickedKey;
+                    else showdownKeyB = pickedKey;
                     renderCurrentTab();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     private void runRealOcgShowdownBatch(final ShowdownDeckChoice choiceA,
@@ -4356,39 +4442,114 @@ public class RpgHomeActivity extends AppCompatActivity {
         }, "RpgOcgShowdownBatch").start();
     }
 
-    private LinearLayout makeShowdownSideRow(String prefix, ShowdownDeckChoice choice) {
+    private LinearLayout makeShowdownSideRow(final boolean isSideA,
+                                             final ShowdownDeckChoice choice,
+                                             final List<ShowdownDeckChoice> allChoices) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable rowBg = new GradientDrawable();
+        rowBg.setColor(Color.parseColor("#0F172A"));
+        rowBg.setCornerRadius(dp(10));
+        rowBg.setStroke(dp(1), isSideA ? Color.parseColor("#1E3A5F") : Color.parseColor("#3B246B"));
+        row.setBackground(rowBg);
+        row.setPadding(dp(8), dp(7), dp(10), dp(7));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(4);
+        rlp.topMargin = dp(6);
         row.setLayoutParams(rlp);
 
-        if (choice != null && choice.key != null && choice.key.startsWith("ai:")) {
-            String oppId = choice.key.substring(3);
+        TextView sidePill = new TextView(this);
+        sidePill.setText(isSideA ? "A方" : "B方");
+        sidePill.setTextColor(Color.parseColor("#F8FAFC"));
+        sidePill.setTextSize(10.5f);
+        sidePill.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable spBg = new GradientDrawable();
+        spBg.setColor(isSideA ? Color.parseColor("#0284C7") : Color.parseColor("#7C3AED"));
+        spBg.setCornerRadius(dp(6));
+        sidePill.setBackground(spBg);
+        sidePill.setPadding(dp(6), dp(3), dp(6), dp(3));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.setMarginEnd(dp(8));
+        sidePill.setLayoutParams(spLp);
+        row.addView(sidePill);
+
+        if (choice != null && choice.oppId != null && !choice.oppId.isEmpty()) {
             ImageView av = new ImageView(this);
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(34), dp(34));
             alp.setMarginEnd(dp(8));
             av.setLayoutParams(alp);
             av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            av.setPadding(dp(2), dp(2), dp(2), dp(2));
+            av.setPadding(dp(1), dp(1), dp(1), dp(1));
             av.setBackground(RpgCardArtLoader.createAvatarPlaceholderDrawable());
-            RpgCardArtLoader.loadOpponentAvatarInto(this, av, oppId);
+            RpgCardArtLoader.loadOpponentAvatarInto(this, av, choice.oppId);
             row.addView(av);
         }
 
-        TextView tv = makeSubtleText(prefix + (choice != null ? choice.label : "未选择"));
-        tv.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(tv);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvName = new TextView(this);
+        tvName.setText(choice != null ? choice.displayName : "未选择");
+        tvName.setTextColor(Color.parseColor("#F8FAFC"));
+        tvName.setTextSize(13f);
+        tvName.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvName.setSingleLine(true);
+        tvName.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(tvName);
+
+        if (choice != null && !choice.subLabel.isEmpty()) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(choice.subLabel);
+            tvSub.setTextColor(Color.parseColor("#94A3B8"));
+            tvSub.setTextSize(10.5f);
+            tvSub.setSingleLine(true);
+            tvSub.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(tvSub);
+        }
+        row.addView(info);
+
+        if (choice != null && !choice.isPlayerDeck && choice.elo > 0) {
+            TextView tvBadge = new TextView(this);
+            tvBadge.setText(choice.tierLabel + " · " + choice.elo);
+            tvBadge.setTextSize(11f);
+            tvBadge.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            int tc = "S".equals(choice.tierLabel) ? Color.parseColor("#FBBF24")
+                    : ("A".equals(choice.tierLabel) ? Color.parseColor("#34D399")
+                    : ("B".equals(choice.tierLabel) ? Color.parseColor("#38BDF8")
+                    : ("C".equals(choice.tierLabel) ? Color.parseColor("#A78BFA")
+                    : Color.parseColor("#94A3B8"))));
+            tvBadge.setTextColor(tc);
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setColor((tc & 0x00FFFFFF) | 0x24000000);
+            bBg.setCornerRadius(dp(6));
+            tvBadge.setBackground(bBg);
+            tvBadge.setPadding(dp(7), dp(3), dp(7), dp(3));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bLp.setMarginStart(dp(6));
+            tvBadge.setLayoutParams(bLp);
+            row.addView(tvBadge);
+        }
+
+        row.setOnClickListener(v -> showShowdownPickerDialog(isSideA, allChoices));
         return row;
     }
 
     // ==================== TAB 7: REAL OCGCORE AI SHOWDOWN ====================
     private void renderAiShowdownTab() {
         List<ShowdownDeckChoice> choices = buildShowdownChoices();
+        int firstAiIdx = choices.size() > 1 ? choices.size() - 1 : 0;
+        for (int i = 0; i < choices.size(); i++) {
+            if (!choices.get(i).isPlayerDeck) {
+                firstAiIdx = i;
+                break;
+            }
+        }
         final ShowdownDeckChoice choiceA = findShowdownChoice(choices, showdownKeyA, 0);
-        final ShowdownDeckChoice choiceB = findShowdownChoice(choices, showdownKeyB, choices.size() > 1 ? choices.size() - 1 : 0);
+        final ShowdownDeckChoice choiceB = findShowdownChoice(choices, showdownKeyB, firstAiIdx);
         if (choiceA != null) showdownKeyA = choiceA.key;
         if (choiceB != null) showdownKeyB = choiceB.key;
 
@@ -4396,8 +4557,8 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         LinearLayout pickerCard = makeCardContainer();
         pickerCard.addView(makeTitleText("选择对战双方卡组（时间轴：" + profile.currentTimelineDate + "）"));
-        pickerCard.addView(makeShowdownSideRow("A 方：", choiceA));
-        pickerCard.addView(makeShowdownSideRow("B 方：", choiceB));
+        pickerCard.addView(makeShowdownSideRow(true, choiceA, choices));
+        pickerCard.addView(makeShowdownSideRow(false, choiceB, choices));
 
         Button pickABtn = makeActionButton("选择 A 方", "#0284C7");
         pickABtn.setOnClickListener(v -> showShowdownPickerDialog(true, choices));
