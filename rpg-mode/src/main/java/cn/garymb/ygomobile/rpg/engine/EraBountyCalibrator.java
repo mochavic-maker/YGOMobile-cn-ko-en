@@ -1509,6 +1509,57 @@ public final class EraBountyCalibrator {
         });
     }
 
+    /** Gaussian spread (in Elo points) controlling how tightly random matchmaking clusters around player Elo. */
+    public static final double MATCHMAKING_ELO_SIGMA = 150.0;
+    /** Small non-zero floor so even distant opponents retain a tiny upset-match probability. */
+    public static final double MATCHMAKING_WEIGHT_FLOOR = 0.02;
+
+    /**
+     * Computes the unnormalized matchmaking selection weight for an AI opponent at {@code opponentElo}
+     * against a player deck at {@code playerElo}: strictly higher the closer the two Elos are.
+     */
+    public static double computeMatchmakingWeight(int playerElo, int opponentElo) {
+        double diff = opponentElo - playerElo;
+        double gaussian = Math.exp(-(diff * diff) / (2.0 * MATCHMAKING_ELO_SIGMA * MATCHMAKING_ELO_SIGMA));
+        return gaussian + MATCHMAKING_WEIGHT_FLOOR;
+    }
+
+    /**
+     * Picks one AI opponent from {@code candidates} at random weighted by Elo proximity to
+     * {@code playerElo} on {@code currentDate} (closer Elo => higher match probability).
+     */
+    public static cn.garymb.ygomobile.rpg.model.AiOpponent pickRandomMatchedOpponent(
+            List<cn.garymb.ygomobile.rpg.model.AiOpponent> candidates,
+            int playerElo,
+            String currentDate,
+            java.util.Random rng) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        if (candidates.size() == 1) return candidates.get(0);
+        java.util.Random random = rng != null ? rng : new java.util.Random();
+        double[] weights = new double[candidates.size()];
+        double totalWeight = 0.0;
+        for (int i = 0; i < candidates.size(); i++) {
+            cn.garymb.ygomobile.rpg.model.AiOpponent opp = candidates.get(i);
+            RewardTriple cal = opp != null ? resolve(opp.id, currentDate) : null;
+            int oppElo = cal != null ? cal.benchmarkElo : 1500;
+            double w = opp != null ? computeMatchmakingWeight(playerElo, oppElo) : 0.0;
+            weights[i] = w;
+            totalWeight += w;
+        }
+        if (totalWeight <= 0.0) {
+            return candidates.get(random.nextInt(candidates.size()));
+        }
+        double roll = random.nextDouble() * totalWeight;
+        double acc = 0.0;
+        for (int i = 0; i < candidates.size(); i++) {
+            acc += weights[i];
+            if (roll <= acc) {
+                return candidates.get(i);
+            }
+        }
+        return candidates.get(candidates.size() - 1);
+    }
+
     private static int roundTo5(double value) {
         return (int) (Math.round(value / 5.0) * 5L);
     }

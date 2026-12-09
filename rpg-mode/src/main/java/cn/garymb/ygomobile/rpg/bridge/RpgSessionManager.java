@@ -17,6 +17,7 @@ public final class RpgSessionManager {
     private static volatile cn.garymb.ygomobile.rpg.model.RpgCatalog sCachedCatalog;
     private static volatile AiOpponent sActiveOpponent;
     private static volatile boolean sActiveDuelIsTournament;
+    private static volatile boolean sActiveDuelIsRandomMatch;
     private static volatile int sActiveDuelReturnTab = 4;
     private static volatile String sActiveCanonDuelId;
     private static volatile String sActiveCanonDuelMode;
@@ -63,6 +64,7 @@ public final class RpgSessionManager {
     public static synchronized void beginRpgDuel(AiOpponent opponent, boolean isTournamentMatch, int returnTab) {
         sActiveOpponent = opponent;
         sActiveDuelIsTournament = isTournamentMatch;
+        sActiveDuelIsRandomMatch = false;
         sActiveDuelReturnTab = returnTab;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -71,6 +73,22 @@ public final class RpgSessionManager {
         sLastLiveReplay = null;
         sLastCanonDuelOutcome = null;
         sLastPlayerEloUpdateSummary = null;
+        sLastRandomDuelReveal = null;
+    }
+
+    public static synchronized void beginRpgRandomDuel(AiOpponent opponent) {
+        sActiveOpponent = opponent;
+        sActiveDuelIsTournament = false;
+        sActiveDuelIsRandomMatch = true;
+        sActiveDuelReturnTab = 4;
+        sActiveCanonDuelId = null;
+        sActiveCanonDuelMode = null;
+        sLastSettlement = null;
+        sLastDuelWasTournament = false;
+        sLastLiveReplay = null;
+        sLastCanonDuelOutcome = null;
+        sLastPlayerEloUpdateSummary = null;
+        sLastRandomDuelReveal = null;
     }
 
     public static synchronized void beginRpgCanonDuel(AiOpponent opponent,
@@ -79,6 +97,7 @@ public final class RpgSessionManager {
                                                       int returnTab) {
         sActiveOpponent = opponent;
         sActiveDuelIsTournament = false;
+        sActiveDuelIsRandomMatch = false;
         sActiveDuelReturnTab = returnTab;
         sActiveCanonDuelId = canonDuelId;
         sActiveCanonDuelMode = canonMode;
@@ -87,15 +106,21 @@ public final class RpgSessionManager {
         sLastLiveReplay = null;
         sLastCanonDuelOutcome = null;
         sLastPlayerEloUpdateSummary = null;
+        sLastRandomDuelReveal = null;
     }
 
     public static synchronized boolean hasActiveRpgDuel() {
         return sActiveOpponent != null;
     }
 
+    public static synchronized boolean isActiveDuelRandomMatch() {
+        return sActiveOpponent != null && sActiveDuelIsRandomMatch;
+    }
+
     public static synchronized void cancelActiveRpgDuel() {
         sActiveOpponent = null;
         sActiveDuelIsTournament = false;
+        sActiveDuelIsRandomMatch = false;
         sActiveDuelReturnTab = 4;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -103,8 +128,9 @@ public final class RpgSessionManager {
 
     /**
      * Called from EngineCallbackDelegate.onDuelResult when a duel finishes.
-     * Consumes the active RPG duel session, persists token rewards, updates daily battle record &
-     * daily player+AI Elo ratings for AI battles, and records canon duel clear badges.
+     * Consumes the active RPG duel session, persists token rewards, updates daily battle record,
+     * updates player+AI Elo ratings ONLY for random-matched duels (targeted duels do not alter Elo),
+     * and records canon duel clear badges.
      */
     public static synchronized DuelRewardEngine.RewardSettlement onDuelFinished(
             Context context, boolean playerWon, boolean isDraw) {
@@ -113,11 +139,13 @@ public final class RpgSessionManager {
         }
         AiOpponent opp = sActiveOpponent;
         boolean wasTournament = sActiveDuelIsTournament;
+        boolean wasRandomMatch = sActiveDuelIsRandomMatch;
         int returnTab = sActiveDuelReturnTab;
         String canonDuelId = sActiveCanonDuelId;
         String canonDuelMode = sActiveCanonDuelMode;
         sActiveOpponent = null;
         sActiveDuelIsTournament = false;
+        sActiveDuelIsRandomMatch = false;
         sActiveDuelReturnTab = 4;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -132,34 +160,91 @@ public final class RpgSessionManager {
                 DuelRewardEngine.settle(profile, opp, playerWon, isDraw);
 
         String eloSummary = null;
+        RandomDuelReveal randomReveal = null;
         if (!wasTournament && canonDuelId == null && opp != null && isStandardAiOpponent(opp.id)) {
             String curDate = profile.currentTimelineDate;
-            String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
             profile.recordDailyBattleOutcome(curDate, playerWon, isDraw);
-            RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeCal =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
-            profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterCal =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
-            int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
-            if (afterCal != null) {
-                String deltaStr = "";
-                if (beforeCal != null) {
-                    int diff = afterCal.benchmarkElo - beforeCal.benchmarkElo;
-                    if (diff > 0) deltaStr = " (+" + diff + ")";
-                    else if (diff < 0) deltaStr = " (" + diff + ")";
+            if (wasRandomMatch) {
+                String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
+                RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+                int[] beforeDeckRank =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeOppCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, eloDate);
+                int[] beforeOppRank =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opp.id, eloDate);
+
+                profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
+
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+                int[] afterDeckRank =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterOppCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, eloDate);
+                int[] afterOppRank =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opp.id, eloDate);
+
+                AiOpponent.EraDeckProfile oppDeckProfile = opp.getActiveDeckProfile(curDate);
+                String oppDeckName = oppDeckProfile != null && oppDeckProfile.deckName != null
+                        ? oppDeckProfile.deckName : "";
+
+                int pAfterElo = afterDeckCal != null ? afterDeckCal.benchmarkElo : 1500;
+                String pAfterTier = afterDeckCal != null ? afterDeckCal.getTierLabel() : "B";
+                int oAfterElo = afterOppCal != null ? afterOppCal.benchmarkElo
+                        : (beforeOppCal != null ? beforeOppCal.benchmarkElo : 1500);
+                String oAfterTier = afterOppCal != null ? afterOppCal.getTierLabel()
+                        : (beforeOppCal != null ? beforeOppCal.getTierLabel() : "B");
+                int totalRanked = afterDeckRank != null ? afterDeckRank[1]
+                        : (afterOppRank != null ? afterOppRank[1] : 0);
+
+                randomReveal = new RandomDuelReveal(
+                        curDate,
+                        eloDate,
+                        playerWon,
+                        isDraw,
+                        opp.id,
+                        opp.name,
+                        opp.title,
+                        oppDeckName,
+                        deckId.displayName,
+                        beforeDeckCal != null ? Integer.valueOf(beforeDeckCal.benchmarkElo) : null,
+                        pAfterElo,
+                        beforeDeckCal != null ? beforeDeckCal.getTierLabel() : null,
+                        pAfterTier,
+                        beforeDeckRank != null ? Integer.valueOf(beforeDeckRank[0]) : null,
+                        afterDeckRank != null ? Integer.valueOf(afterDeckRank[0]) : null,
+                        beforeOppCal != null ? Integer.valueOf(beforeOppCal.benchmarkElo) : null,
+                        oAfterElo,
+                        beforeOppCal != null ? beforeOppCal.getTierLabel() : null,
+                        oAfterTier,
+                        beforeOppRank != null ? Integer.valueOf(beforeOppRank[0]) : null,
+                        afterOppRank != null ? Integer.valueOf(afterOppRank[0]) : null,
+                        totalRanked
+                );
+
+                if (afterDeckCal != null) {
+                    String deltaStr = "";
+                    if (beforeDeckCal != null) {
+                        int diff = afterDeckCal.benchmarkElo - beforeDeckCal.benchmarkElo;
+                        if (diff > 0) deltaStr = " (+" + diff + ")";
+                        else if (diff < 0) deltaStr = " (" + diff + ")";
+                    }
+                    String rankStr = afterDeckRank != null ? (" · 排名 #" + afterDeckRank[0] + "/" + afterDeckRank[1]) : "";
+                    String bindTag = !eloDate.equals(curDate) ? ("（同步绑定 " + eloDate + "）") : "";
+                    eloSummary = "牌组「" + deckId.displayName + "」Elo："
+                            + afterDeckCal.benchmarkElo + deltaStr + " [" + afterDeckCal.getTierLabel() + "级]" + rankStr + bindTag;
                 }
-                String rankStr = rankInfo != null ? (" · 排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
-                String bindTag = !eloDate.equals(curDate) ? ("（同步绑定 " + eloDate + "）") : "";
-                eloSummary = "牌组「" + deckId.displayName + "」Elo："
-                        + afterCal.benchmarkElo + deltaStr + " [" + afterCal.getTierLabel() + "级]" + rankStr + bindTag;
-                cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("PLAYER_ELO",
-                        "manualDuel date=" + curDate + " eloDate=" + eloDate + " deck=" + deckId.key
+                cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("RANDOM_DUEL",
+                        "finish date=" + curDate + " eloDate=" + eloDate + " deck=" + deckId.key
                                 + " opp=" + opp.id + " outcome=" + (isDraw ? "D" : (playerWon ? "W" : "L"))
-                                + " elo=" + afterCal.benchmarkElo + " tier=" + afterCal.getTierLabel()
-                                + (rankInfo != null ? (" rank=" + rankInfo[0] + "/" + rankInfo[1]) : ""));
+                                + " playerElo=" + (beforeDeckCal != null ? beforeDeckCal.benchmarkElo : -1) + "->" + pAfterElo
+                                + " playerTier=" + (beforeDeckCal != null ? beforeDeckCal.getTierLabel() : "NEW") + "->" + pAfterTier
+                                + " oppElo=" + (beforeOppCal != null ? beforeOppCal.benchmarkElo : -1) + "->" + oAfterElo
+                                + " oppTier=" + (beforeOppCal != null ? beforeOppCal.getTierLabel() : "?") + "->" + oAfterTier);
             }
         }
 
@@ -175,10 +260,82 @@ public final class RpgSessionManager {
         sLastDuelReturnTab = returnTab;
         sLastDuelPlayerWon = playerWon;
         sLastPlayerEloUpdateSummary = eloSummary;
+        sLastRandomDuelReveal = randomReveal;
         sLastCanonDuelOutcome = (canonDuelId != null)
                 ? new CanonDuelOutcome(canonDuelId, canonDuelMode, playerWon, isDraw)
                 : null;
         return settlement;
+    }
+
+    public static class RandomDuelReveal {
+        public final String timelineDate;
+        public final String eloDate;
+        public final boolean playerWon;
+        public final boolean isDraw;
+        public final String opponentId;
+        public final String opponentName;
+        public final String opponentTitle;
+        public final String opponentDeckName;
+        public final String playerDeckName;
+        public final Integer playerBeforeElo;
+        public final int playerAfterElo;
+        public final String playerBeforeTier;
+        public final String playerAfterTier;
+        public final Integer playerBeforeRank;
+        public final Integer playerAfterRank;
+        public final Integer oppBeforeElo;
+        public final int oppAfterElo;
+        public final String oppBeforeTier;
+        public final String oppAfterTier;
+        public final Integer oppBeforeRank;
+        public final Integer oppAfterRank;
+        public final int totalRanked;
+
+        public RandomDuelReveal(String timelineDate,
+                                String eloDate,
+                                boolean playerWon,
+                                boolean isDraw,
+                                String opponentId,
+                                String opponentName,
+                                String opponentTitle,
+                                String opponentDeckName,
+                                String playerDeckName,
+                                Integer playerBeforeElo,
+                                int playerAfterElo,
+                                String playerBeforeTier,
+                                String playerAfterTier,
+                                Integer playerBeforeRank,
+                                Integer playerAfterRank,
+                                Integer oppBeforeElo,
+                                int oppAfterElo,
+                                String oppBeforeTier,
+                                String oppAfterTier,
+                                Integer oppBeforeRank,
+                                Integer oppAfterRank,
+                                int totalRanked) {
+            this.timelineDate = timelineDate;
+            this.eloDate = eloDate;
+            this.playerWon = playerWon;
+            this.isDraw = isDraw;
+            this.opponentId = opponentId;
+            this.opponentName = opponentName;
+            this.opponentTitle = opponentTitle;
+            this.opponentDeckName = opponentDeckName;
+            this.playerDeckName = playerDeckName;
+            this.playerBeforeElo = playerBeforeElo;
+            this.playerAfterElo = playerAfterElo;
+            this.playerBeforeTier = playerBeforeTier;
+            this.playerAfterTier = playerAfterTier;
+            this.playerBeforeRank = playerBeforeRank;
+            this.playerAfterRank = playerAfterRank;
+            this.oppBeforeElo = oppBeforeElo;
+            this.oppAfterElo = oppAfterElo;
+            this.oppBeforeTier = oppBeforeTier;
+            this.oppAfterTier = oppAfterTier;
+            this.oppBeforeRank = oppBeforeRank;
+            this.oppAfterRank = oppAfterRank;
+            this.totalRanked = totalRanked;
+        }
     }
 
     public static class CanonDuelOutcome {
@@ -197,6 +354,7 @@ public final class RpgSessionManager {
 
     private static volatile CanonDuelOutcome sLastCanonDuelOutcome;
     private static volatile String sLastPlayerEloUpdateSummary;
+    private static volatile RandomDuelReveal sLastRandomDuelReveal;
 
     public static synchronized CanonDuelOutcome consumeLastCanonDuelOutcome() {
         CanonDuelOutcome o = sLastCanonDuelOutcome;
@@ -208,6 +366,12 @@ public final class RpgSessionManager {
         String s = sLastPlayerEloUpdateSummary;
         sLastPlayerEloUpdateSummary = null;
         return s;
+    }
+
+    public static synchronized RandomDuelReveal consumeLastRandomDuelReveal() {
+        RandomDuelReveal r = sLastRandomDuelReveal;
+        sLastRandomDuelReveal = null;
+        return r;
     }
 
     public static class EditedDeckResult {

@@ -23,6 +23,22 @@ public interface RpgDuelHostBridge {
                         String currentTimelineDate);
 
     /**
+     * Launches a live duel against an Elo-matched AI opponent while masking the opponent's identity
+     * (default avatar and masked display name such as "神秘决斗者") until the match concludes.
+     */
+    default void startRpgAnonymousAiDuel(Context context,
+                                         AiOpponent opponent,
+                                         String maskedOpponentName,
+                                         String playerDeckYdkPath,
+                                         String aiDeckYdkPath,
+                                         OcgBanlist activeBanlist,
+                                         OcgRuleSet activeRuleSet,
+                                         String currentTimelineDate) {
+        startRpgAiDuel(context, opponent, playerDeckYdkPath, aiDeckYdkPath,
+                activeBanlist, activeRuleSet, currentTimelineDate);
+    }
+
+    /**
      * Launches a Canon Duel Recreation match where the player can either role-play one side's
      * reconstructed deck (with that character's name & portrait) or bring their own RPG deck
      * against either side's reconstructed deck.

@@ -900,8 +900,25 @@ public final class RpgIntegration {
                                        OcgRuleSet activeRuleSet,
                                        String currentTimelineDate) {
                 launchLiveRpgDuel(context, Constants.PlayerName, null, playerDeckYdkPath,
-                        opponent, (opponent != null) ? opponent.id : null, aiDeckYdkPath,
+                        opponent, null, (opponent != null) ? opponent.id : null, aiDeckYdkPath,
                         activeRuleSet, currentTimelineDate, "OCG RPG [" + currentTimelineDate + "]");
+            }
+
+            @Override
+            public void startRpgAnonymousAiDuel(Context context,
+                                                AiOpponent opponent,
+                                                String maskedOpponentName,
+                                                String playerDeckYdkPath,
+                                                String aiDeckYdkPath,
+                                                OcgBanlist activeBanlist,
+                                                OcgRuleSet activeRuleSet,
+                                                String currentTimelineDate) {
+                String masked = (maskedOpponentName != null && !maskedOpponentName.trim().isEmpty())
+                        ? maskedOpponentName.trim() : "神秘决斗者";
+                // Pass opponentAvatarId = null so TextureLoader uses YGOMobile's default opponent.jpg
+                launchLiveRpgDuel(context, Constants.PlayerName, null, playerDeckYdkPath,
+                        opponent, masked, null, aiDeckYdkPath,
+                        activeRuleSet, currentTimelineDate, "OCG RPG 随机决斗 [" + currentTimelineDate + "]");
             }
 
             @Override
@@ -918,7 +935,7 @@ public final class RpgIntegration {
                 String pName = (playerDisplayName != null && !playerDisplayName.trim().isEmpty())
                         ? playerDisplayName.trim() : Constants.PlayerName;
                 launchLiveRpgDuel(context, pName, playerAvatarId, playerDeckYdkPath,
-                        opponent, opponentAvatarId, aiDeckYdkPath,
+                        opponent, null, opponentAvatarId, aiDeckYdkPath,
                         activeRuleSet, currentTimelineDate, "原著对决还原 [" + currentTimelineDate + "]");
             }
 
@@ -927,6 +944,7 @@ public final class RpgIntegration {
                                            final String playerAvatarId,
                                            final String playerDeckYdkPath,
                                            final AiOpponent opponent,
+                                           final String opponentDisplayNameOverride,
                                            final String opponentAvatarId,
                                            final String aiDeckYdkPath,
                                            final OcgRuleSet activeRuleSet,
@@ -955,13 +973,17 @@ public final class RpgIntegration {
                                 cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.ReplayMeta liveMeta =
                                         new cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.ReplayMeta();
                                 liveMeta.source = (roomTitle != null && roomTitle.contains("原著"))
-                                        ? "RPG_CANON" : "RPG_MANUAL";
+                                        ? "RPG_CANON"
+                                        : ((opponentDisplayNameOverride != null && !opponentDisplayNameOverride.isEmpty())
+                                                ? "RPG_RANDOM" : "RPG_MANUAL");
                                 liveMeta.timelineDate = currentTimelineDate != null ? currentTimelineDate : "";
                                 liveMeta.ruleName = (activeRuleSet != null && activeRuleSet.name != null)
                                         ? activeRuleSet.name : "";
                                 liveMeta.putPlayerControl(playerName, "手动");
-                                String oppDisplay = (opponent != null && opponent.name != null && !opponent.name.isEmpty())
-                                        ? opponent.name : "OCG RPG AI";
+                                String oppDisplay = (opponentDisplayNameOverride != null && !opponentDisplayNameOverride.isEmpty())
+                                        ? opponentDisplayNameOverride
+                                        : ((opponent != null && opponent.name != null && !opponent.name.isEmpty())
+                                                ? opponent.name : "OCG RPG AI");
                                 liveMeta.putPlayerControl(oppDisplay,
                                         cn.garymb.ygomobile.rpg.util.RpgReplayLogFormatter.formatAiStrategyLabel(aiStyleCode));
                                 sLastRpgDuelMeta = liveMeta;
@@ -1017,6 +1039,7 @@ public final class RpgIntegration {
                                         7911,
                                         Constants.PRO_VERSION,
                                         opponent,
+                                        opponentDisplayNameOverride,
                                         aiDeckYdkPath,
                                         catalog,
                                         activeRuleSet,

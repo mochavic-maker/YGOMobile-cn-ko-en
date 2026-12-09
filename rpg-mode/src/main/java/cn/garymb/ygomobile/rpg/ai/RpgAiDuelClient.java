@@ -178,6 +178,22 @@ public class RpgAiDuelClient {
                                                            RpgCatalog catalog,
                                                            OcgRuleSet ruleSet,
                                                            String currentTimelineDate) {
+        return launchAsync(host, port, proVersion, opponent, null, aiDeckYdkPath, catalog, ruleSet, currentTimelineDate);
+    }
+
+    /**
+     * Stops any previously running RPG AI clients and launches a single opponent AI asynchronously,
+     * optionally overriding the opponent's visible in-duel display name (e.g. for anonymous random match).
+     */
+    public static synchronized RpgAiDuelClient launchAsync(String host,
+                                                           int port,
+                                                           int proVersion,
+                                                           AiOpponent opponent,
+                                                           String displayNameOverride,
+                                                           String aiDeckYdkPath,
+                                                           RpgCatalog catalog,
+                                                           OcgRuleSet ruleSet,
+                                                           String currentTimelineDate) {
         stopActive();
         List<Integer> main = new ArrayList<>();
         List<Integer> extra = new ArrayList<>();
@@ -191,8 +207,11 @@ public class RpgAiDuelClient {
                 fillStyle = prof.fillStyle;
             }
         }
+        String botName = (displayNameOverride != null && !displayNameOverride.trim().isEmpty())
+                ? displayNameOverride.trim()
+                : (opponent != null && opponent.name != null ? opponent.name : "OCG RPG AI");
         RpgAiDuelClient client = new RpgAiDuelClient(
-                host, port, proVersion, opponent, fillStyle,
+                host, port, proVersion, botName, opponent, fillStyle,
                 main, extra, side, catalog, ruleSet, currentTimelineDate, 350L);
         sActiveInstances.add(client);
         client.start();

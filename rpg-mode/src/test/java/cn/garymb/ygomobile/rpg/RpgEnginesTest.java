@@ -2749,4 +2749,86 @@ public class RpgEnginesTest {
             EraBountyCalibrator.clearCustomSnapshots();
         }
     }
+
+    @Test
+    public void testRandomMatchmakingFavorsCloserEloOpponents() {
+        // Weight function monotonicity, symmetry, and positive floor
+        double w0 = EraBountyCalibrator.computeMatchmakingWeight(1500, 1500);
+        double w50 = EraBountyCalibrator.computeMatchmakingWeight(1500, 1550);
+        double w50Neg = EraBountyCalibrator.computeMatchmakingWeight(1500, 1450);
+        double w200 = EraBountyCalibrator.computeMatchmakingWeight(1500, 1700);
+        double w500 = EraBountyCalibrator.computeMatchmakingWeight(1500, 2000);
+        assertEquals(w50, w50Neg, 1e-9);
+        assertTrue("Closer Elo must yield strictly higher weight", w0 > w50 && w50 > w200 && w200 > w500);
+        assertTrue("Even distant opponent keeps positive floor weight", w500 >= EraBountyCalibrator.MATCHMAKING_WEIGHT_FLOOR);
+
+        // Empirical sampling on a real multi-opponent OCG date
+        String date = "2000-07-13";
+        List<AiOpponent> pool = new ArrayList<>();
+        for (AiOpponent candidate : AiDeckGenerator.getDemoOpponents()) {
+            if (candidate.isActiveOn(date)) {
+                pool.add(candidate);
+            }
+        }
+        assertTrue("Need multiple opponents for matchmaking distribution test", pool.size() >= 4);
+        EraBountyCalibrator.sortOpponentsByEloDesc(pool, date);
+        AiOpponent highest = pool.get(0);
+        AiOpponent lowest = pool.get(pool.size() - 1);
+        int highElo = EraBountyCalibrator.resolve(highest.id, date).benchmarkElo;
+        int lowElo = EraBountyCalibrator.resolve(lowest.id, date).benchmarkElo;
+        assertTrue("Expected meaningful Elo spread between top and bottom opponents", highElo - lowElo >= 300);
+
+        // Edge cases
+        assertNull(EraBountyCalibrator.pickRandomMatchedOpponent(Collections.emptyList(), 1500, date, new Random(1)));
+        assertEquals(highest.id, EraBountyCalibrator.pickRandomMatchedOpponent(
+                Collections.singletonList(highest), 1500, date, new Random(1)).id);
+
+        // Sampling near top Elo strongly favors highest over lowest
+        Random rngHigh = new Random(20261209L);
+        int pickedHighWhenHigh = 0;
+        int pickedLowWhenHigh = 0;
+        for (int i = 0; i < 5000; i++) {
+            AiOpponent picked = EraBountyCalibrator.pickRandomMatchedOpponent(pool, highElo, date, rngHigh);
+            assertNotNull(picked);
+            if (highest.id.equals(picked.id)) pickedHighWhenHigh++;
+            if (lowest.id.equals(picked.id)) pickedLowWhenHigh++;
+        }
+        assertTrue("Near-Elo top opponent (" + pickedHighWhenHigh + ") must be picked much more often than distant bottom opponent ("
+                + pickedLowWhenHigh + ")", pickedHighWhenHigh > pickedLowWhenHigh * 5);
+
+        // Sampling near bottom Elo strongly favors lowest over highest
+        Random rngLow = new Random(20261210L);
+        int pickedHighWhenLow = 0;
+        int pickedLowWhenLow = 0;
+        for (int i = 0; i < 5000; i++) {
+            AiOpponent picked = EraBountyCalibrator.pickRandomMatchedOpponent(pool, lowElo, date, rngLow);
+            assertNotNull(picked);
+            if (highest.id.equals(picked.id)) pickedHighWhenLow++;
+            if (lowest.id.equals(picked.id)) pickedLowWhenLow++;
+        }
+        assertTrue("Near-Elo bottom opponent (" + pickedLowWhenLow + ") must be picked much more often than distant top opponent ("
+                + pickedHighWhenLow + ")", pickedLowWhenLow > pickedHighWhenLow * 5);
+    }
+
+    @Test
+    public void testRandomDuelSessionFlagSeparatesTargetedDuels() {
+        AiOpponent opp = AiDeckGenerator.getDemoOpponents().get(0);
+        try {
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgDuel(opp);
+            assertTrue(cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.hasActiveRpgDuel());
+            assertFalse("Targeted manual duel must NOT be marked as random match",
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.isActiveDuelRandomMatch());
+
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgRandomDuel(opp);
+            assertTrue(cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.hasActiveRpgDuel());
+            assertTrue("Random duel must be marked as random match",
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.isActiveDuelRandomMatch());
+
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.cancelActiveRpgDuel();
+            assertFalse(cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.hasActiveRpgDuel());
+            assertFalse(cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.isActiveDuelRandomMatch());
+        } finally {
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.cancelActiveRpgDuel();
+        }
+    }
 }
