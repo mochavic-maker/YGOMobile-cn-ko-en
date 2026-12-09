@@ -127,7 +127,15 @@ public final class RpgAiEloTrendDialog {
         return m;
     }
 
+    private static final int[] PLAYER_DECK_PALETTE = new int[]{
+            0xFF34D399, 0xFFFBBF24, 0xFFF472B6, 0xFF22D3EE, 0xFFA3E635, 0xFFFB923C
+    };
+
     private static int getOpponentColor(String oppId) {
+        if (cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(oppId)) {
+            int idx = Math.abs(oppId.hashCode()) % PLAYER_DECK_PALETTE.length;
+            return PLAYER_DECK_PALETTE[idx];
+        }
         Integer c = OPPONENT_COLORS.get(oppId);
         if (c != null) return c;
         int idx = Math.abs(oppId != null ? oppId.hashCode() : 0) % FALLBACK_PALETTE.length;
@@ -135,6 +143,13 @@ public final class RpgAiEloTrendDialog {
     }
 
     private static String getShortName(String oppId, Map<String, String> fallbackNames) {
+        if (cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(oppId)) {
+            String full = fallbackNames != null ? fallbackNames.get(oppId) : null;
+            if (full == null || full.trim().isEmpty()) {
+                full = EraBountyCalibrator.getPlayerDeckDisplayName(oppId);
+            }
+            return "⭐ " + (full != null && !full.trim().isEmpty() ? full.trim() : "玩家卡组");
+        }
         String s = SHORT_NAMES.get(oppId);
         if (s != null) return s;
         String full = fallbackNames.get(oppId);
@@ -161,6 +176,7 @@ public final class RpgAiEloTrendDialog {
         for (AiOpponent opp : AiDeckGenerator.getDemoOpponents()) {
             fullOpponentNames.put(opp.id, opp.name);
         }
+        fullOpponentNames.putAll(EraBountyCalibrator.getAllPlayerDeckDisplayNames());
 
         final Map<String, String> dateEventSummaries = buildMilestoneDescriptions(catalog);
 
@@ -387,11 +403,15 @@ public final class RpgAiEloTrendDialog {
             EraBountyCalibrator.EloTimelineSnapshot prevSnap = idx > 0 ? state.snapshots.get(idx - 1) : null;
 
             boolean isCustomSnap = EraBountyCalibrator.hasCustomSnapshot(snap.date);
-            tvScrubDate.setText("📅 " + snap.date + (isCustomSnap ? " ★已重算" : ""));
+            boolean hasPlayerLive = EraBountyCalibrator.hasDailyLiveSnapshot(snap.date);
+            String badgeSuffix = hasPlayerLive ? " ★含玩家" : (isCustomSnap ? " ★已重算" : "");
+            tvScrubDate.setText("📅 " + snap.date + badgeSuffix);
             String eventDesc = dateEventSummaries.get(snap.date);
             String countText = "活跃 " + snap.ratings.size() + " 位";
             if (eventDesc != null && !eventDesc.isEmpty()) {
                 tvScrubEvent.setText(eventDesc + " · " + countText);
+            } else if (hasPlayerLive) {
+                tvScrubEvent.setText("当日玩家+AI实时排名 · " + countText);
             } else if (isCustomSnap) {
                 tvScrubEvent.setText("全员 AI 循环赛自测 · " + countText);
             } else {

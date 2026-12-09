@@ -2,6 +2,7 @@ package cn.garymb.ygomobile.rpg;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -13,8 +14,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import cn.garymb.ygomobile.rpg.ai.RpgAiDuelState;
@@ -25,6 +29,7 @@ import cn.garymb.ygomobile.rpg.engine.CardErrataEngine;
 import cn.garymb.ygomobile.rpg.engine.CraftingEngine;
 import cn.garymb.ygomobile.rpg.engine.DeckValidator;
 import cn.garymb.ygomobile.rpg.engine.DuelRewardEngine;
+import cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator;
 import cn.garymb.ygomobile.rpg.engine.EventClaimEngine;
 import cn.garymb.ygomobile.rpg.engine.PackOpeningEngine;
 import cn.garymb.ygomobile.rpg.engine.TimelineEngine;
@@ -2468,5 +2473,197 @@ public class RpgEnginesTest {
         // Check alternating first-player header: game 1 = A first, game 2 = B first
         assertTrue(fullText.contains("先攻(P0)：卡组A（A方） | 后攻(P1)：卡组B（B方）"));
         assertTrue(fullText.contains("先攻(P0)：卡组B（B方） | 后攻(P1)：卡组A（A方）"));
+    }
+
+    @Test
+    public void testDailyBattleRecordIsolatedPerTimelineDate() {
+        RpgProfile profile = new RpgProfile();
+        profile.recordDailyBattleOutcome("2000-05-15", true, false);
+        profile.recordDailyBattleOutcome("2000-05-15", true, false);
+        profile.recordDailyBattleOutcome("2000-05-15", false, false);
+        profile.recordDailyBattleOutcome("2000-05-15", false, true);
+        profile.recordDailyBattleOutcome("2000-05-16", false, false);
+
+        RpgProfile.DailyBattleRecord d1 = profile.getDailyBattleRecord("2000-05-15");
+        assertEquals(2, d1.wins);
+        assertEquals(1, d1.losses);
+        assertEquals(1, d1.draws);
+        assertEquals(4, d1.getTotal());
+
+        RpgProfile.DailyBattleRecord d2 = profile.getDailyBattleRecord("2000-05-16");
+        assertEquals(0, d2.wins);
+        assertEquals(1, d2.losses);
+        assertEquals(0, d2.draws);
+
+        RpgProfile.DailyBattleRecord d3 = profile.getDailyBattleRecord("2000-05-17");
+        assertEquals(0, d3.getTotal());
+    }
+
+    @Test
+    public void testDistinctPlayerDecksRatedSeparatelyAndResortAiOpponentsWithoutLeakingToNextDay() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            final String day = "2000-05-15";
+            final String nextDay = "2000-05-16";
+            RpgProfile profile = new RpgProfile();
+            profile.currentTimelineDate = day;
+
+            // Create two distinct saved decks + one modified unsaved deck
+            profile.activeDeckMain = new ArrayList<>(Arrays.asList(89631139, 70781052, 4031928, 53129443));
+            profile.activeDeckExtra = new ArrayList<>();
+            RpgProfile.SavedDeck deckA = profile.saveCurrentDeck("红莲Beat");
+
+            profile.activeDeckMain = new ArrayList<>(Arrays.asList(46986414, 38033121, 55144522, 79571449));
+            RpgProfile.SavedDeck deckB = profile.saveCurrentDeck("暗黑控制");
+
+            profile.loadSavedDeck(deckA.id);
+            RpgProfile.PlayerDeckIdentity idA = profile.resolveActivePlayerDeckIdentity();
+            profile.loadSavedDeck(deckB.id);
+            RpgProfile.PlayerDeckIdentity idB = profile.resolveActivePlayerDeckIdentity();
+            // Modify deckB without saving -> must get a 3rd distinct key
+            profile.activeDeckMain.add(44095762);
+            RpgProfile.PlayerDeckIdentity idBMod = profile.resolveActivePlayerDeckIdentity();
+
+            assertNotEquals(idA.key, idB.key);
+            assertNotEquals(idB.key, idBMod.key);
+            assertTrue(RpgProfile.isPlayerDeckId(idA.key));
+            assertTrue(RpgProfile.isPlayerDeckId(idB.key));
+            assertEquals("红莲Beat", idA.displayName);
+            assertEquals("暗黑控制", idB.displayName);
+
+            List<AiOpponent> opps = new ArrayList<>(TimelineEngine.getAvailableOpponents(
+                    AiDeckGenerator.getDemoOpponents(), day));
+            EraBountyCalibrator.sortOpponentsByEloDesc(opps, day);
+            AiOpponent topAi = opps.get(0);
+            AiOpponent weakAi = opps.get(opps.size() - 1);
+            EraBountyCalibrator.RewardTriple weakBefore = EraBountyCalibrator.resolve(weakAi.id, day);
+            EraBountyCalibrator.RewardTriple nextDayWeakBefore = EraBountyCalibrator.resolve(weakAi.id, nextDay);
+            assertNotNull(weakBefore);
+            assertNotNull(nextDayWeakBefore);
+
+            // Deck A dominates the entire roster (wins 4-0 vs every AI including topAi)
+            for (AiOpponent opp : opps) {
+                for (int g = 0; g < 4; g++) {
+                    profile.recordPlayerDeckEloMatch(day, idA.key, idA.displayName, opp.id, true, false);
+                }
+            }
+            // Deck B loses 0-20 exclusively to the weakest AI -> boosts weakAi's Elo/bounty dramatically
+            // while Deck B itself stays well below Deck A!
+            for (int g = 0; g < 20; g++) {
+                profile.recordPlayerDeckEloMatch(day, idB.key, idB.displayName, weakAi.id, false, false);
+            }
+
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            assertTrue(EraBountyCalibrator.hasDailyLiveSnapshot(day));
+            assertFalse(EraBountyCalibrator.hasDailyLiveSnapshot(nextDay));
+
+            EraBountyCalibrator.RewardTriple calA = EraBountyCalibrator.resolve(idA.key, day);
+            EraBountyCalibrator.RewardTriple calB = EraBountyCalibrator.resolve(idB.key, day);
+            assertNotNull(calA);
+            assertNotNull(calB);
+            assertTrue("Strong Deck A Elo (" + calA.benchmarkElo + ") must far exceed weak Deck B Elo ("
+                    + calB.benchmarkElo + ")", calA.benchmarkElo > calB.benchmarkElo + 300);
+
+            // Unified daily leaderboard must contain both player decks and all active AIs
+            List<EraBountyCalibrator.RankedRating> board = EraBountyCalibrator.getDailyLeaderboard(day);
+            assertEquals(opps.size() + 2, board.size());
+            assertEquals("Undefeated Deck A should rank #1", idA.key, board.get(0).id);
+
+            // Weak AI gained Elo & bounty from crushing Deck B (and topAi vs weakAi recalibrated)
+            EraBountyCalibrator.RewardTriple weakAfter = EraBountyCalibrator.resolve(weakAi.id, day);
+            assertNotNull(weakAfter);
+            assertTrue("Weak AI Elo should rise after winning 20 games vs Deck B (before="
+                            + weakBefore.benchmarkElo + ", after=" + weakAfter.benchmarkElo + ")",
+                    weakAfter.benchmarkElo > weakBefore.benchmarkElo);
+
+            // Exact-date non-leakage: nextDay must NOT include player decks or day's live shift
+            assertNull(EraBountyCalibrator.resolve(idA.key, nextDay));
+            assertNull(EraBountyCalibrator.resolve(idB.key, nextDay));
+            EraBountyCalibrator.RewardTriple nextDayWeakAfter = EraBountyCalibrator.resolve(weakAi.id, nextDay);
+            assertNotNull(nextDayWeakAfter);
+            assertEquals(nextDayWeakBefore.benchmarkElo, nextDayWeakAfter.benchmarkElo);
+            assertEquals(nextDayWeakBefore.win, nextDayWeakAfter.win);
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+        }
+    }
+
+    @Test
+    public void testRecalculateEloResetsPlayerHistoryAndUsesPureAiBaseline() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            final String day = "2000-05-15";
+            RpgProfile profile = new RpgProfile();
+            profile.currentTimelineDate = day;
+
+            String deckKey = RpgProfile.PLAYER_DECK_ID_PREFIX + "deck_test";
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", "ai_hand_control", true, false);
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", "ai_hand_control", true, false);
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            assertNotNull(EraBountyCalibrator.resolve(deckKey, day));
+            assertTrue(EraBountyCalibrator.hasDailyLiveSnapshot(day));
+
+            // Simulate user clicking 🔄重算Elo: clears curDate player history + applies pure AI custom snapshot
+            assertTrue(profile.clearPlayerEloHistoryForDate(day));
+            EraBountyCalibrator.removeDailyLiveSnapshot(day);
+
+            Map<String, RpgProfile.CustomEloEntry> pureAiEntries = new LinkedHashMap<>();
+            pureAiEntries.put("ai_hand_control", new RpgProfile.CustomEloEntry(1720, 78.0));
+            pureAiEntries.put("ai_virus_control", new RpgProfile.CustomEloEntry(1610, 63.0));
+            pureAiEntries.put("ai_street_novice", new RpgProfile.CustomEloEntry(1180, 15.0));
+            EraBountyCalibrator.putCustomSnapshot(day, pureAiEntries);
+            profile.putCustomEloSnapshot(day, pureAiEntries);
+
+            assertFalse(profile.hasPlayerEloHistoryForDate(day));
+            assertFalse(EraBountyCalibrator.hasDailyLiveSnapshot(day));
+            assertNull("Player deck must be removed from Elo ranking after 🔄重算Elo reset",
+                    EraBountyCalibrator.resolve(deckKey, day));
+            assertEquals(1720, EraBountyCalibrator.resolve("ai_hand_control", day).benchmarkElo);
+
+            // Re-syncing profile after reset must stay pure AI
+            EraBountyCalibrator.syncProfileSnapshots(profile);
+            assertNull(EraBountyCalibrator.resolve(deckKey, day));
+            assertEquals(1720, EraBountyCalibrator.resolve("ai_hand_control", day).benchmarkElo);
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+        }
+    }
+
+    @Test
+    public void testDailyRecordAndPlayerEloHistoryGsonRoundTripAndSync() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            final String day = "2000-05-15";
+            RpgProfile profile = new RpgProfile();
+            profile.currentTimelineDate = day;
+            profile.recordDailyBattleOutcome(day, true, false);
+            profile.recordDailyBattleOutcome(day, false, false);
+
+            String deckKey = RpgProfile.PLAYER_DECK_ID_PREFIX + "deck_persist";
+            profile.recordPlayerDeckEloMatch(day, deckKey, "持久化卡组", "ai_hand_control", true, false);
+            profile.recordPlayerDeckEloMatch(day, deckKey, "持久化卡组", "ai_virus_control", false, false);
+
+            Map<String, int[]> pairMatrix = new LinkedHashMap<>();
+            pairMatrix.put("ai_hand_control|ai_virus_control", new int[]{6, 2, 0});
+            profile.putCustomAiPairMatrix(day, pairMatrix);
+
+            com.google.gson.Gson gson = new com.google.gson.Gson();
+            String json = gson.toJson(profile);
+            RpgProfile restored = gson.fromJson(json, RpgProfile.class);
+
+            assertEquals(1, restored.getDailyBattleRecord(day).wins);
+            assertEquals(1, restored.getDailyBattleRecord(day).losses);
+            assertTrue(restored.hasPlayerEloHistoryForDate(day));
+            assertNotNull(restored.getCustomAiPairMatrix(day));
+            assertEquals(6, restored.getCustomAiPairMatrix(day).get("ai_hand_control|ai_virus_control")[0]);
+
+            EraBountyCalibrator.syncProfileSnapshots(restored);
+            assertTrue(EraBountyCalibrator.hasDailyLiveSnapshot(day));
+            EraBountyCalibrator.RewardTriple rt = EraBountyCalibrator.resolve(deckKey, day);
+            assertNotNull("Player deck Elo should restore automatically via syncProfileSnapshots", rt);
+            assertEquals("持久化卡组", EraBountyCalibrator.getPlayerDeckDisplayName(deckKey));
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+        }
     }
 }

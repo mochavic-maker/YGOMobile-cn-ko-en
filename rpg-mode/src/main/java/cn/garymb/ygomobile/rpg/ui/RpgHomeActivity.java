@@ -151,7 +151,7 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         repository = new RpgRepository(this);
         profile = repository.loadProfile();
-        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(profile.customEloSnapshots);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
         try {
             catalog = RpgCatalogLoader.loadFromAssets(this);
         } catch (IOException e) {
@@ -496,7 +496,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         super.onResume();
         if (repository != null) {
             profile = repository.loadProfile();
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(profile.customEloSnapshots);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
             tabOrder = profile.getNormalizedTabOrder(TAB_COUNT);
             if (navTabAdapter != null) {
                 navTabAdapter.notifyDataSetChanged();
@@ -563,14 +563,18 @@ public class RpgHomeActivity extends AppCompatActivity {
         }
         final RpgSessionManager.SavedLiveReplay liveReplay = RpgSessionManager.consumeLastLiveReplay();
         final RpgSessionManager.CanonDuelOutcome canonOutcome = RpgSessionManager.consumeLastCanonDuelOutcome();
+        final String playerEloSummary = RpgSessionManager.consumeLastPlayerEloUpdateSummary();
         Runnable showSettlementPopup = null;
         if (settlement != null) {
             String extraMsg = (tournamentOutcome != null && activeBracket != null && activeBracket.finished)
                     ? ("\n\n🏆 锦标赛完赛：" + activeBracket.playerPlacementLabel
                     + "（额外奖金 +" + activeBracket.rewardTokens + " 代币）")
                     : "";
+            String eloLine = (playerEloSummary != null && !playerEloSummary.isEmpty())
+                    ? ("\n\n🏅 " + playerEloSummary + "\n（已同步重算当日全员 Elo、段位、奖金与对手排序）")
+                    : "";
             String bodyMsg = "获得代币：+" + settlement.tokensEarned
-                    + "\n当前代币余额：" + profile.tokens + extraMsg
+                    + "\n当前代币余额：" + profile.tokens + eloLine + extraMsg
                     + (liveReplay != null ? "\n\n（可直接点下方「回放」重温本局，或点「日志」将策略与操作日志保存到 Download 目录）" : "");
             Runnable onReplay = liveReplay != null ? () -> launchLiveReplay(liveReplay) : null;
             Runnable onCopyLog = liveReplay != null ? () -> copyReplayFileLog(liveReplay.replayFilePath) : null;
@@ -2095,11 +2099,18 @@ public class RpgHomeActivity extends AppCompatActivity {
             activeLog.append(opponents.get(idx).id);
         }
         final boolean isCustomElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(curDate);
+        final boolean hasPlayerLiveElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(curDate);
+        final RpgProfile.DailyBattleRecord dailyRec = profile.getDailyBattleRecord(curDate);
         RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " activeCount=" + opponents.size()
-                + " customElo=" + isCustomElo + " ids=[" + activeLog + "]");
-        layoutTabActions.addView(makeSubtleText("战绩：" + profile.wins + " 胜 " + profile.losses + " 负 " + profile.draws
-                + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序"
-                + (isCustomElo ? " · ★已重算" : "") + "）"));
+                + " customElo=" + isCustomElo + " playerLiveElo=" + hasPlayerLiveElo
+                + " daily=" + dailyRec.wins + "W-" + dailyRec.losses + "L-" + dailyRec.draws + "D"
+                + " ids=[" + activeLog + "]");
+        String eloTag = hasPlayerLiveElo
+                ? " · ★含玩家实时Elo"
+                : (isCustomElo ? " · ★已重算" : "");
+        layoutTabActions.addView(makeSubtleText("当日战绩：" + dailyRec.wins + " 胜 " + dailyRec.losses + " 负 "
+                + dailyRec.draws + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序"
+                + eloTag + "）"));
 
         LinearLayout topActionRow = new LinearLayout(this);
         topActionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2128,15 +2139,21 @@ public class RpgHomeActivity extends AppCompatActivity {
             recalcEloBtn.setLayoutParams(rlp);
             recalcEloBtn.setOnClickListener(v -> runAiRoundRobinEloRecalibration(batchTargets, curDate, 8));
             recalcEloBtn.setOnLongClickListener(v -> {
-                if (!cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(curDate)) {
+                boolean hasCustom = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(curDate);
+                boolean hasPlayer = profile.hasPlayerEloHistoryForDate(curDate)
+                        || cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(curDate);
+                if (!hasCustom && !hasPlayer) {
                     return false;
                 }
                 new AlertDialog.Builder(this)
                         .setTitle("↩ 恢复默认 Elo（" + curDate + "）")
-                        .setMessage("确认清除 " + curDate + " 的本地循环重算结果并恢复内置默认 Elo、段位与奖金吗？")
+                        .setMessage("确认清除 " + curDate + " 的本地循环重算结果与当日玩家 Elo 历史对局，恢复内置默认 Elo、段位与奖金吗？")
                         .setPositiveButton("↩ 恢复默认", (d, w) -> {
                             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(curDate);
+                            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeDailyLiveSnapshot(curDate);
                             profile.removeCustomEloSnapshot(curDate);
+                            profile.removeCustomAiPairMatrix(curDate);
+                            profile.clearPlayerEloHistoryForDate(curDate);
                             saveProfileSafe();
                             RpgDiagLog.log("ELO_RECALC", "restoreDefault date=" + curDate);
                             Toast.makeText(this, "已恢复 " + curDate + " 的默认 Elo、段位与奖金", Toast.LENGTH_SHORT).show();
@@ -2160,6 +2177,140 @@ public class RpgHomeActivity extends AppCompatActivity {
         });
         topActionRow.addView(eloTrendBtn);
         layoutContent.addView(topActionRow);
+
+        // Unified daily leaderboard (AI opponents + any player decks that dueled on curDate)
+        final List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating> leaderboard =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getDailyLeaderboard(curDate);
+        final Map<String, cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating> rankById = new HashMap<>();
+        final List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating> playerRanked = new ArrayList<>();
+        for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating rr : leaderboard) {
+            rankById.put(rr.id, rr);
+            if (rr.isPlayer) {
+                playerRanked.add(rr);
+            }
+        }
+        if (!playerRanked.isEmpty()) {
+            final RpgProfile.PlayerDeckIdentity activeDeckId = profile.resolveActivePlayerDeckIdentity();
+            final Map<String, RpgProfile.PlayerDeckDailyEloHistory> histMap = profile.getPlayerEloHistoryForDate(curDate);
+
+            LinearLayout playerCard = new LinearLayout(this);
+            playerCard.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable pcBg = new GradientDrawable();
+            pcBg.setColor(Color.parseColor("#0F1D34"));
+            pcBg.setCornerRadius(dp(10));
+            pcBg.setStroke(dp(1), Color.parseColor("#1D4ED8"));
+            playerCard.setBackground(pcBg);
+            playerCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+            LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            pcLp.bottomMargin = dp(10);
+            playerCard.setLayoutParams(pcLp);
+
+            LinearLayout pHeadRow = new LinearLayout(this);
+            pHeadRow.setOrientation(LinearLayout.HORIZONTAL);
+            pHeadRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView pTitle = makeTitleText("🏅 当日玩家牌组 Elo 排名（" + playerRanked.size() + " 套已入榜）");
+            pTitle.setTextColor(Color.parseColor("#93C5FD"));
+            pTitle.setTextSize(13f);
+            pTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            pHeadRow.addView(pTitle);
+
+            TextView pSub = makeSubtleText("共 " + leaderboard.size() + " 位选手");
+            pSub.setTextColor(Color.parseColor("#64748B"));
+            pSub.setTextSize(11f);
+            pHeadRow.addView(pSub);
+            playerCard.addView(pHeadRow);
+
+            for (int i = 0; i < playerRanked.size(); i++) {
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating pr = playerRanked.get(i);
+                RpgProfile.PlayerDeckDailyEloHistory hist = histMap.get(pr.id);
+                boolean isCurrent = activeDeckId != null && pr.id.equals(activeDeckId.key);
+
+                View div = new View(this);
+                div.setBackgroundColor(Color.parseColor("#1E3A5F"));
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
+                dlp.topMargin = dp(6);
+                dlp.bottomMargin = dp(6);
+                div.setLayoutParams(dlp);
+                playerCard.addView(div);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView rankTv = new TextView(this);
+                rankTv.setText("#" + pr.rank);
+                rankTv.setTextSize(12f);
+                rankTv.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                rankTv.setGravity(Gravity.CENTER);
+                rankTv.setMinWidth(dp(30));
+                GradientDrawable rkBg = new GradientDrawable();
+                rkBg.setCornerRadius(dp(6));
+                if (pr.rank == 1) {
+                    rkBg.setColor(Color.parseColor("#38F59E0B"));
+                    rankTv.setTextColor(Color.parseColor("#FBBF24"));
+                } else if (pr.rank == 2) {
+                    rkBg.setColor(Color.parseColor("#2EE2E8F0"));
+                    rankTv.setTextColor(Color.parseColor("#E2E8F0"));
+                } else if (pr.rank == 3) {
+                    rkBg.setColor(Color.parseColor("#33FB923C"));
+                    rankTv.setTextColor(Color.parseColor("#FB923C"));
+                } else {
+                    rkBg.setColor(Color.parseColor("#1E293B"));
+                    rankTv.setTextColor(Color.parseColor("#CBD5E1"));
+                }
+                rankTv.setBackground(rkBg);
+                rankTv.setPadding(dp(6), dp(2), dp(6), dp(2));
+                LinearLayout.LayoutParams rkp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rkp.setMarginEnd(dp(6));
+                rankTv.setLayoutParams(rkp);
+                row.addView(rankTv);
+
+                View tierBadge = makeCanonTierBadge(pr.triple.getTierLabel());
+                LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                tbp.setMarginEnd(dp(7));
+                tierBadge.setLayoutParams(tbp);
+                row.addView(tierBadge);
+
+                LinearLayout nameCol = new LinearLayout(this);
+                nameCol.setOrientation(LinearLayout.VERTICAL);
+                nameCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                String deckTitle = "⭐ " + pr.displayName + (isCurrent ? "  [当前出战]" : "");
+                TextView nameTv = new TextView(this);
+                nameTv.setText(deckTitle);
+                nameTv.setTextColor(isCurrent ? Color.parseColor("#34D399") : Color.parseColor("#F8FAFC"));
+                nameTv.setTextSize(12.5f);
+                nameTv.setTypeface(null, android.graphics.Typeface.BOLD);
+                nameTv.setSingleLine(true);
+                nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                nameCol.addView(nameTv);
+
+                if (hist != null) {
+                    String drawPart = hist.getTotalDraws() > 0 ? (" " + hist.getTotalDraws() + "平") : "";
+                    TextView statTv = makeSubtleText(String.format(Locale.US,
+                            "当日 %d胜 %d负%s（胜率 %.1f%% · 共%d局）",
+                            hist.getTotalWins(), hist.getTotalLosses(), drawPart,
+                            hist.getWinRatePercent(), hist.getTotalGames()));
+                    statTv.setTextSize(11f);
+                    nameCol.addView(statTv);
+                }
+                row.addView(nameCol);
+
+                TextView eloTv = new TextView(this);
+                eloTv.setText("Elo " + pr.triple.benchmarkElo);
+                eloTv.setTextColor(Color.parseColor("#FDE68A"));
+                eloTv.setTextSize(13f);
+                eloTv.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                eloTv.setPadding(dp(8), 0, 0, 0);
+                row.addView(eloTv);
+
+                playerCard.addView(row);
+            }
+            layoutContent.addView(playerCard);
+        }
 
         for (final AiOpponent opp : opponents) {
             AiOpponent.EraDeckProfile activeDeck = opp.getActiveDeckProfile(profile.currentTimelineDate);
@@ -2204,10 +2355,19 @@ public class RpgHomeActivity extends AppCompatActivity {
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple cal =
                     cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, curDate);
             if (cal != null) {
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating oppRank = rankById.get(opp.id);
                 LinearLayout benchRow = new LinearLayout(this);
                 benchRow.setOrientation(LinearLayout.HORIZONTAL);
                 benchRow.setGravity(Gravity.CENTER_VERTICAL);
                 benchRow.setPadding(0, dp(6), 0, dp(2));
+                if (oppRank != null) {
+                    TextView rkTv = new TextView(this);
+                    rkTv.setText("#" + oppRank.rank + " ");
+                    rkTv.setTextColor(Color.parseColor("#94A3B8"));
+                    rkTv.setTextSize(12f);
+                    rkTv.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                    benchRow.addView(rkTv);
+                }
                 benchRow.addView(makeCanonTierBadge(cal.getTierLabel()));
 
                 TextView eloTv = new TextView(this);
@@ -2217,9 +2377,10 @@ public class RpgHomeActivity extends AppCompatActivity {
                 eloTv.setTypeface(null, android.graphics.Typeface.BOLD);
                 benchRow.addView(eloTv);
 
-                TextView benchWrTv = makeSubtleText(String.format(Locale.US,
-                        isCustomElo ? "  ·  ★循环重算胜率 %.1f%%" : "  ·  环境循环赛胜率 %.1f%%",
-                        cal.benchmarkWinRate));
+                String wrLabel = hasPlayerLiveElo
+                        ? "  ·  ★实时胜率 %.1f%%"
+                        : (isCustomElo ? "  ·  ★循环重算胜率 %.1f%%" : "  ·  环境循环赛胜率 %.1f%%");
+                TextView benchWrTv = makeSubtleText(String.format(Locale.US, wrLabel, cal.benchmarkWinRate));
                 benchRow.addView(benchWrTv);
                 box.addView(benchRow);
             }
@@ -2796,11 +2957,16 @@ public class RpgHomeActivity extends AppCompatActivity {
             Toast.makeText(this, "未注册 YGOMobile 决斗引擎桥接器", Toast.LENGTH_LONG).show();
             return;
         }
-        final OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, profile.currentTimelineDate);
+        final String curDate = profile.currentTimelineDate;
+        final OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, curDate);
+        final List<Integer> playerMainSnapshot = new ArrayList<>(profile.activeDeckMain);
+        final List<Integer> playerExtraSnapshot = new ArrayList<>(profile.activeDeckExtra);
+        final RpgProfile.PlayerDeckIdentity deckId = profile.resolvePlayerDeckIdentity(
+                playerMainSnapshot, playerExtraSnapshot, profile.activeDeckId);
         final AiDeckGenerator.GeneratedAiDeck aiDeck = AiDeckGenerator.generateDeck(
-                catalog, opponent, profile.currentTimelineDate, new Random());
+                catalog, opponent, curDate, new Random());
         final String playerStyle = RpgAiStrategy.resolveStyleForDeck(
-                profile.activeDeckAiStyle, profile.activeDeckMain, profile.activeDeckExtra, activeRule);
+                profile.activeDeckAiStyle, playerMainSnapshot, playerExtraSnapshot, activeRule);
         final String aiStyle = (aiDeck.appliedProfile != null && aiDeck.appliedProfile.fillStyle != null)
                 ? aiDeck.appliedProfile.fillStyle
                 : RpgAiStrategy.inferStyleFromDeck(aiDeck.main, aiDeck.extra, activeRule);
@@ -2816,17 +2982,32 @@ public class RpgHomeActivity extends AppCompatActivity {
             Random rng = new Random();
             final RpgAiAutoDuelModels.DuelResult report = bridge.runHeadlessOcgDuel(
                     catalog,
-                    "你", profile.activeDeckMain, profile.activeDeckExtra, playerStyle,
+                    "你", playerMainSnapshot, playerExtraSnapshot, playerStyle,
                     opponent.name, aiDeck.main, aiDeck.extra, aiStyle,
-                    activeRule, profile.currentTimelineDate, rng.nextBoolean(), true, rng);
+                    activeRule, curDate, rng.nextBoolean(), true, rng);
             runOnUiThread(() -> {
                 if (waitDlg.isShowing()) waitDlg.dismiss();
                 if (report == null) {
                     Toast.makeText(this, "ocgcore 引擎未就绪，请稍后再试", Toast.LENGTH_LONG).show();
                     return;
                 }
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
                 DuelRewardEngine.RewardSettlement settlement =
                         DuelRewardEngine.settle(profile, opponent, report.sideAWon, report.isDraw);
+                profile.recordDailyBattleOutcome(curDate, report.sideAWon, report.isDraw);
+                profile.recordPlayerDeckEloMatch(
+                        curDate, deckId.key, deckId.displayName, opponent.id, report.sideAWon, report.isDraw);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(curDate, profile);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
+                int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, curDate);
+                if (afterDeckCal != null) {
+                    RpgDiagLog.log("PLAYER_ELO", "quickDuel date=" + curDate + " deck=" + deckId.key
+                            + " opp=" + opponent.id + " outcome=" + (report.isDraw ? "D" : (report.sideAWon ? "W" : "L"))
+                            + " elo=" + afterDeckCal.benchmarkElo + " tier=" + afterDeckCal.getTierLabel()
+                            + (rankInfo != null ? (" rank=" + rankInfo[0] + "/" + rankInfo[1]) : ""));
+                }
                 saveProfileSafe();
                 refreshAll();
 
@@ -2839,8 +3020,20 @@ public class RpgHomeActivity extends AppCompatActivity {
                         .append("（我方 LP ").append(report.sideALp)
                         .append(" vs 对手 LP ").append(report.sideBLp)
                         .append("，共 ").append(report.turns).append(" 回合）\n")
-                        .append("获得代币：+").append(settlement.tokensEarned).append("\n\n")
-                        .append("--- 真实 ocgcore 战报摘录 ---\n");
+                        .append("获得代币：+").append(settlement.tokensEarned).append("\n");
+                if (afterDeckCal != null) {
+                    String deltaStr = "";
+                    if (beforeDeckCal != null) {
+                        int diff = afterDeckCal.benchmarkElo - beforeDeckCal.benchmarkElo;
+                        if (diff > 0) deltaStr = " (+" + diff + ")";
+                        else if (diff < 0) deltaStr = " (" + diff + ")";
+                    }
+                    String rankStr = rankInfo != null ? (" · 排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
+                    sb.append("🏅 牌组「").append(deckId.displayName).append("」当日 Elo：")
+                            .append(afterDeckCal.benchmarkElo).append(deltaStr)
+                            .append(" [").append(afterDeckCal.getTierLabel()).append("级]").append(rankStr).append("\n");
+                }
+                sb.append("\n--- 真实 ocgcore 战报摘录 ---\n");
                 int limit = Math.min(report.logs.size(), 18);
                 for (int i = 0; i < limit; i++) {
                     sb.append(report.logs.get(i)).append("\n");
@@ -2849,7 +3042,7 @@ public class RpgHomeActivity extends AppCompatActivity {
                         "⚡ AI 托管快战 · " + settlement.outcomeLabel,
                         sb.toString().trim(),
                         report.replayFilePath != null ? () -> launchNative3dReplay(report, TAB_AI_DUEL) : null,
-                        () -> copyDuelReplayLog(report, profile.activeDeckMain, profile.activeDeckExtra, aiDeck.main, aiDeck.extra));
+                        () -> copyDuelReplayLog(report, playerMainSnapshot, playerExtraSnapshot, aiDeck.main, aiDeck.extra));
             });
         }, "RpgQuickDuelOcg").start();
     }
@@ -2875,6 +3068,8 @@ public class RpgHomeActivity extends AppCompatActivity {
         final OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, curDate);
         final List<Integer> playerMainSnapshot = new ArrayList<>(profile.activeDeckMain);
         final List<Integer> playerExtraSnapshot = new ArrayList<>(profile.activeDeckExtra);
+        final RpgProfile.PlayerDeckIdentity deckId = profile.resolvePlayerDeckIdentity(
+                playerMainSnapshot, playerExtraSnapshot, profile.activeDeckId);
         final String playerStyle = RpgAiStrategy.resolveStyleForDeck(
                 profile.activeDeckAiStyle, playerMainSnapshot, playerExtraSnapshot, activeRule);
         final int totalGames = opponents.size() * gamesPerOpponent;
@@ -2973,20 +3168,31 @@ public class RpgHomeActivity extends AppCompatActivity {
                     Toast.makeText(this, "ocgcore 引擎未就绪，请稍后再试", Toast.LENGTH_LONG).show();
                     return;
                 }
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
                 int totalEarned = 0;
                 int totalW = 0;
                 int totalL = 0;
                 int totalD = 0;
                 for (int i = 0; i < settledOpps.size(); i++) {
+                    AiOpponent sOpp = settledOpps.get(i);
                     boolean w = settledWins.get(i);
                     boolean d = settledDraws.get(i);
                     DuelRewardEngine.RewardSettlement st =
-                            DuelRewardEngine.settle(profile, settledOpps.get(i), w, d);
+                            DuelRewardEngine.settle(profile, sOpp, w, d);
+                    profile.recordDailyBattleOutcome(curDate, w, d);
+                    profile.recordPlayerDeckEloMatch(curDate, deckId.key, deckId.displayName, sOpp.id, w, d);
                     totalEarned += st.tokensEarned;
                     if (d) totalD++;
                     else if (w) totalW++;
                     else totalL++;
                 }
+                if (!settledOpps.isEmpty()) {
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(curDate, profile);
+                }
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
+                int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, curDate);
                 saveProfileSafe();
                 refreshAll();
 
@@ -2994,15 +3200,33 @@ public class RpgHomeActivity extends AppCompatActivity {
                 RpgDiagLog.log("BatchDuel", "done opponents=" + opponents.size()
                         + " played=" + totalPlayed + " W=" + totalW + " L=" + totalL + " D=" + totalD
                         + " earned=" + totalEarned + " stoppedEarly=" + stoppedEarly
+                        + " deckKey=" + deckId.key
+                        + (afterDeckCal != null ? (" elo=" + afterDeckCal.benchmarkElo + "[" + afterDeckCal.getTierLabel() + "]") : "")
+                        + (rankInfo != null ? (" rank=" + rankInfo[0] + "/" + rankInfo[1]) : "")
                         + " deck=" + deckSummary(playerMainSnapshot, playerExtraSnapshot));
                 double wr = totalPlayed > 0 ? (100.0 * totalW / totalPlayed) : 0.0;
                 StringBuilder sb = new StringBuilder();
+                sb.append("出战牌组：").append(deckId.displayName).append("\n");
                 sb.append("我方 AI 策略：").append(RpgAiStrategy.getStyleDisplayName(playerStyle)).append("\n");
-                sb.append(String.format(Locale.US, "总战绩：%d 胜 %d 负 %d 平 / 共 %d 局（胜率 %.1f%%）\n",
+                sb.append(String.format(Locale.US, "本轮战绩：%d 胜 %d 负 %d 平 / 共 %d 局（胜率 %.1f%%）\n",
                         totalW, totalL, totalD, totalPlayed, wr));
                 sb.append("共领取奖金：+").append(totalEarned).append(" 代币\n");
-                sb.append("当前代币余额：").append(profile.tokens).append("\n\n");
-                sb.append("--- 各对手明细（按奖金高→低）---\n");
+                sb.append("当前代币余额：").append(profile.tokens).append("\n");
+                if (afterDeckCal != null) {
+                    String deltaStr = "";
+                    if (beforeDeckCal != null) {
+                        int diff = afterDeckCal.benchmarkElo - beforeDeckCal.benchmarkElo;
+                        if (diff > 0) deltaStr = " (+" + diff + ")";
+                        else if (diff < 0) deltaStr = " (" + diff + ")";
+                    }
+                    String rankStr = rankInfo != null ? (" · 当日排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
+                    sb.append("\n🏅 当日 Elo 重算结果：\n")
+                            .append("• 牌组「").append(deckId.displayName).append("」：Elo ")
+                            .append(afterDeckCal.benchmarkElo).append(deltaStr)
+                            .append(" [").append(afterDeckCal.getTierLabel()).append("级]").append(rankStr).append("\n")
+                            .append("• 已按当日历史+本轮对局重算全员 Elo、段位、奖金并重新排序 AI 对手！\n");
+                }
+                sb.append("\n--- 各对手明细 ---\n");
                 for (int oi = 0; oi < opponents.size(); oi++) {
                     int played = oppWins[oi] + oppLosses[oi] + oppDraws[oi];
                     if (played == 0) continue;
@@ -3169,7 +3393,13 @@ public class RpgHomeActivity extends AppCompatActivity {
             Toast.makeText(this, "未生成有效 Elo 数据", Toast.LENGTH_SHORT).show();
             return;
         }
+        // Reset player-deck Elo history on curDate so pure-AI round-robin becomes the clean new baseline
+        boolean resetPlayerHistory = profile.clearPlayerEloHistoryForDate(curDate);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeDailyLiveSnapshot(curDate);
+        Map<String, int[]> aiPairMatrix =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.extractAiPairMatrixFromLeague(result);
         profile.putCustomEloSnapshot(curDate, customEntries);
+        profile.putCustomAiPairMatrix(curDate, aiPairMatrix);
         saveProfileSafe();
         refreshAll();
 
@@ -3185,7 +3415,11 @@ public class RpgHomeActivity extends AppCompatActivity {
         sb.append(String.format(Locale.US,
                 "时间节点：%s · 完成 %d / %d 局（每对 %d 局 · 耗时 %.1fs）\n",
                 curDate, result.completedGames, result.totalGames, result.gamesPerPair, result.elapsedMs / 1000.0));
-        sb.append("已同步更新：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
+        if (resetPlayerHistory) {
+            sb.append("已重置当日玩家 Elo 历史对局，并按纯 AI 循环赛重算：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
+        } else {
+            sb.append("已同步更新：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
+        }
 
         for (int i = 0; i < sorted.size(); i++) {
             RoundRobinLeagueEngine.Participant p = sorted.get(i);
@@ -3223,7 +3457,10 @@ public class RpgHomeActivity extends AppCompatActivity {
         }
 
         RpgDiagLog.log("ELO_RECALC", "applied date=" + curDate + " games=" + result.completedGames
-                + " elapsedMs=" + result.elapsedMs + " top=[" + logSummary + "]");
+                + " elapsedMs=" + result.elapsedMs
+                + " resetPlayerHistory=" + resetPlayerHistory
+                + " aiPairs=" + aiPairMatrix.size()
+                + " top=[" + logSummary + "]");
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Color.parseColor("#0F172A"));
@@ -4286,22 +4523,28 @@ public class RpgHomeActivity extends AppCompatActivity {
                 : ("自动:" + RpgAiStrategy.getStyleDisplayName(curStyle));
         String curSub = "主 " + profile.activeDeckMain.size()
                 + " / 额外 " + profile.activeDeckExtra.size() + " · AI策略 " + curStyleTag;
+        RpgProfile.PlayerDeckIdentity activeDeckId = profile.resolveActivePlayerDeckIdentity();
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple activeDeckCal =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(activeDeckId.key, curDate);
+        String activeEloSuffix = activeDeckCal != null
+                ? (" · " + activeDeckCal.getTierLabel() + "档 Elo " + activeDeckCal.benchmarkElo)
+                : "";
         list.add(new ShowdownDeckChoice(
                 "current",
                 "当前卡组",
-                "[当前卡组] 当前编辑中的 RPG 卡组（" + curSub + "）",
-                "玩家自构AI",
+                "[当前卡组] " + activeDeckId.displayName + "（" + curSub + activeEloSuffix + "）",
+                activeDeckId.displayName,
                 curStyle,
                 profile.activeDeckMain,
                 profile.activeDeckExtra,
                 true,
                 true,
                 null,
-                "当前编辑中的 RPG 卡组",
+                "当前编辑：" + activeDeckId.displayName,
                 curSub,
-                "",
-                -1,
-                0.0
+                activeDeckCal != null ? activeDeckCal.getTierLabel() : "",
+                activeDeckCal != null ? activeDeckCal.benchmarkElo : -1,
+                activeDeckCal != null ? activeDeckCal.benchmarkWinRate : 0.0
         ));
         if (profile.savedDecks != null) {
             for (RpgProfile.SavedDeck sd : profile.savedDecks) {
@@ -4313,10 +4556,16 @@ public class RpgHomeActivity extends AppCompatActivity {
                         ? ("手动:" + RpgAiStrategy.getStyleDisplayName(st))
                         : ("自动:" + RpgAiStrategy.getStyleDisplayName(st));
                 String savedSub = "主 " + m + " / 额外 " + e + " · AI策略 " + stTag;
+                RpgProfile.PlayerDeckIdentity sdId = profile.resolveSavedDeckIdentity(sd);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple sdCal =
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(sdId.key, curDate);
+                String sdEloSuffix = sdCal != null
+                        ? (" · " + sdCal.getTierLabel() + "档 Elo " + sdCal.benchmarkElo)
+                        : "";
                 list.add(new ShowdownDeckChoice(
                         "saved:" + sd.id,
                         "已保存卡组",
-                        "[已保存] " + sd.name + "（" + savedSub + "）",
+                        "[已保存] " + sd.name + "（" + savedSub + sdEloSuffix + "）",
                         sd.name,
                         st,
                         sd.main,
@@ -4326,9 +4575,9 @@ public class RpgHomeActivity extends AppCompatActivity {
                         null,
                         sd.name,
                         savedSub,
-                        "",
-                        -1,
-                        0.0
+                        sdCal != null ? sdCal.getTierLabel() : "",
+                        sdCal != null ? sdCal.benchmarkElo : -1,
+                        sdCal != null ? sdCal.benchmarkWinRate : 0.0
                 ));
             }
         }

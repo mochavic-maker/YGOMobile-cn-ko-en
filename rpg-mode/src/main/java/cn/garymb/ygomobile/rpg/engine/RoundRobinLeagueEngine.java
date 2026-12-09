@@ -604,32 +604,27 @@ public final class RoundRobinLeagueEngine {
     }
 
     /**
-     * Global Bayesian Bradley-Terry Maximum Likelihood Estimator (Hunter MM algorithm).
-     * Order-independent, strength-of-schedule aware, and guaranteed to converge smoothly even
-     * on undefeated (100%) or winless (0%) records thanks to a gentle 1500-Elo anchor prior.
+     * Reusable Bayesian Bradley-Terry MLE (Hunter MM algorithm) over fractional or integer
+     * total wins ({@code winsWithoutPrior[i]}) and symmetric pairwise game counts ({@code games[i][j]}).
+     * Returns rounded Elo ratings centered at {@link #BASE_ELO} (geometric mean strength = 1.0).
      */
-    public static void computeBradleyTerryElo(List<Participant> participants) {
-        if (participants == null || participants.isEmpty()) return;
-        int n = participants.size();
-        Map<String, Integer> idxById = new HashMap<>(n * 2);
+    public static int[] computeBradleyTerryEloScores(double[] winsWithoutPrior, double[][] games) {
+        if (winsWithoutPrior == null || winsWithoutPrior.length == 0) return new int[0];
+        int n = winsWithoutPrior.length;
+        double[] s = solveBradleyTerryStrengths(winsWithoutPrior, games);
+        int[] elos = new int[n];
         for (int i = 0; i < n; i++) {
-            idxById.put(participants.get(i).id, i);
+            elos[i] = (int) Math.round(BASE_ELO + ELO_SCALE * Math.log10(s[i]));
         }
+        return elos;
+    }
 
+    private static double[] solveBradleyTerryStrengths(double[] winsWithoutPrior, double[][] games) {
+        int n = winsWithoutPrior.length;
         double[] w = new double[n];
-        double[][] games = new double[n][n];
         for (int i = 0; i < n; i++) {
-            Participant p = participants.get(i);
-            w[i] = p.wins + 0.5 * p.draws + PRIOR_WINS;
-            for (Map.Entry<String, int[]> e : p.headToHead.entrySet()) {
-                Integer j = idxById.get(e.getKey());
-                if (j != null && j != i) {
-                    int[] h = e.getValue();
-                    games[i][j] = h[0] + h[1] + h[2];
-                }
-            }
+            w[i] = Math.max(0.0, winsWithoutPrior[i]) + PRIOR_WINS;
         }
-
         double[] s = new double[n];
         for (int i = 0; i < n; i++) s[i] = 1.0;
 
@@ -637,9 +632,12 @@ public final class RoundRobinLeagueEngine {
             double[] next = new double[n];
             for (int i = 0; i < n; i++) {
                 double denom = PRIOR_GAMES / (s[i] + 1.0);
-                for (int j = 0; j < n; j++) {
-                    if (games[i][j] > 0.0) {
-                        denom += games[i][j] / (s[i] + s[j]);
+                if (games != null && i < games.length && games[i] != null) {
+                    int rowLen = Math.min(n, games[i].length);
+                    for (int j = 0; j < rowLen; j++) {
+                        if (j != i && games[i][j] > 0.0) {
+                            denom += games[i][j] / (s[i] + s[j]);
+                        }
                     }
                 }
                 next[i] = denom > 1e-12 ? (w[i] / denom) : 1.0;
@@ -654,6 +652,37 @@ public final class RoundRobinLeagueEngine {
                 s[i] = Math.max(1e-6, next[i] * scale);
             }
         }
+        return s;
+    }
+
+    /**
+     * Global Bayesian Bradley-Terry Maximum Likelihood Estimator (Hunter MM algorithm).
+     * Order-independent, strength-of-schedule aware, and guaranteed to converge smoothly even
+     * on undefeated (100%) or winless (0%) records thanks to a gentle 1500-Elo anchor prior.
+     */
+    public static void computeBradleyTerryElo(List<Participant> participants) {
+        if (participants == null || participants.isEmpty()) return;
+        int n = participants.size();
+        Map<String, Integer> idxById = new HashMap<>(n * 2);
+        for (int i = 0; i < n; i++) {
+            idxById.put(participants.get(i).id, i);
+        }
+
+        double[] rawWins = new double[n];
+        double[][] games = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            Participant p = participants.get(i);
+            rawWins[i] = p.wins + 0.5 * p.draws;
+            for (Map.Entry<String, int[]> e : p.headToHead.entrySet()) {
+                Integer j = idxById.get(e.getKey());
+                if (j != null && j != i) {
+                    int[] h = e.getValue();
+                    games[i][j] = h[0] + h[1] + h[2];
+                }
+            }
+        }
+
+        double[] s = solveBradleyTerryStrengths(rawWins, games);
 
         double eloPerNat = ELO_SCALE / Math.log(10.0);
         for (int i = 0; i < n; i++) {

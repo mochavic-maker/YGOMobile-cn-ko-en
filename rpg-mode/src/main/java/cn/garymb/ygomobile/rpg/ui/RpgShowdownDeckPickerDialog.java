@@ -325,6 +325,44 @@ public final class RpgShowdownDeckPickerDialog {
                 }
                 row.addView(infoCol);
 
+                if (opt.elo > 0) {
+                    LinearLayout eloCol = new LinearLayout(activity);
+                    eloCol.setOrientation(LinearLayout.HORIZONTAL);
+                    eloCol.setGravity(Gravity.CENTER_VERTICAL);
+                    LinearLayout.LayoutParams ecLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    ecLp.setMarginStart(dp(activity, 6));
+                    eloCol.setLayoutParams(ecLp);
+
+                    if (!opt.tierLabel.isEmpty()) {
+                        int tColor = getTierColor(opt.tierLabel);
+                        TextView tvTier = new TextView(activity);
+                        tvTier.setText(opt.tierLabel + "档");
+                        tvTier.setTextColor(tColor);
+                        tvTier.setTextSize(9.5f);
+                        tvTier.setTypeface(null, Typeface.BOLD);
+                        GradientDrawable tBg = new GradientDrawable();
+                        tBg.setColor(blendAlpha(tColor, 0x24));
+                        tBg.setCornerRadius(dp(activity, 5));
+                        tBg.setStroke(dp(activity, 1), blendAlpha(tColor, 0x66));
+                        tvTier.setBackground(tBg);
+                        tvTier.setPadding(dp(activity, 5), dp(activity, 1), dp(activity, 5), dp(activity, 1));
+                        LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        tlLp.setMarginEnd(dp(activity, 5));
+                        tvTier.setLayoutParams(tlLp);
+                        eloCol.addView(tvTier);
+                    }
+
+                    TextView tvElo = new TextView(activity);
+                    tvElo.setText(String.valueOf(opt.elo));
+                    tvElo.setTextColor(Color.parseColor("#FDE68A"));
+                    tvElo.setTextSize(12f);
+                    tvElo.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    eloCol.addView(tvElo);
+                    row.addView(eloCol);
+                }
+
                 if (isA || isB) {
                     row.addView(makeAssignedSidePill(activity, isA, isB));
                 }

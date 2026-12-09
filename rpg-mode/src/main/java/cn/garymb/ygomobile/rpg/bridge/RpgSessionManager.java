@@ -70,6 +70,7 @@ public final class RpgSessionManager {
         sLastDuelWasTournament = false;
         sLastLiveReplay = null;
         sLastCanonDuelOutcome = null;
+        sLastPlayerEloUpdateSummary = null;
     }
 
     public static synchronized void beginRpgCanonDuel(AiOpponent opponent,
@@ -85,6 +86,7 @@ public final class RpgSessionManager {
         sLastDuelWasTournament = false;
         sLastLiveReplay = null;
         sLastCanonDuelOutcome = null;
+        sLastPlayerEloUpdateSummary = null;
     }
 
     public static synchronized boolean hasActiveRpgDuel() {
@@ -101,7 +103,8 @@ public final class RpgSessionManager {
 
     /**
      * Called from EngineCallbackDelegate.onDuelResult when a duel finishes.
-     * Consumes the active RPG duel session, persists token rewards, and records canon duel clear badges.
+     * Consumes the active RPG duel session, persists token rewards, updates daily battle record &
+     * daily player+AI Elo ratings for AI battles, and records canon duel clear badges.
      */
     public static synchronized DuelRewardEngine.RewardSettlement onDuelFinished(
             Context context, boolean playerWon, boolean isDraw) {
@@ -121,9 +124,40 @@ public final class RpgSessionManager {
 
         RpgRepository repo = new RpgRepository(context.getApplicationContext());
         RpgProfile profile = repo.loadProfile();
-        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.loadCustomSnapshots(profile.customEloSnapshots);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
         DuelRewardEngine.RewardSettlement settlement =
                 DuelRewardEngine.settle(profile, opp, playerWon, isDraw);
+
+        String eloSummary = null;
+        if (!wasTournament && canonDuelId == null && opp != null && isStandardAiOpponent(opp.id)) {
+            String curDate = profile.currentTimelineDate;
+            profile.recordDailyBattleOutcome(curDate, playerWon, isDraw);
+            RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeCal =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
+            profile.recordPlayerDeckEloMatch(curDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(curDate, profile);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterCal =
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
+            int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, curDate);
+            if (afterCal != null) {
+                String deltaStr = "";
+                if (beforeCal != null) {
+                    int diff = afterCal.benchmarkElo - beforeCal.benchmarkElo;
+                    if (diff > 0) deltaStr = " (+" + diff + ")";
+                    else if (diff < 0) deltaStr = " (" + diff + ")";
+                }
+                String rankStr = rankInfo != null ? (" · 当日排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
+                eloSummary = "牌组「" + deckId.displayName + "」当日 Elo："
+                        + afterCal.benchmarkElo + deltaStr + " [" + afterCal.getTierLabel() + "级]" + rankStr;
+                cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("PLAYER_ELO",
+                        "manualDuel date=" + curDate + " deck=" + deckId.key
+                                + " opp=" + opp.id + " outcome=" + (isDraw ? "D" : (playerWon ? "W" : "L"))
+                                + " elo=" + afterCal.benchmarkElo + " tier=" + afterCal.getTierLabel()
+                                + (rankInfo != null ? (" rank=" + rankInfo[0] + "/" + rankInfo[1]) : ""));
+            }
+        }
+
         if (playerWon && !isDraw && canonDuelId != null && canonDuelMode != null) {
             profile.recordCanonDuelClear(canonDuelId, canonDuelMode);
         }
@@ -135,6 +169,7 @@ public final class RpgSessionManager {
         sLastDuelWasTournament = wasTournament;
         sLastDuelReturnTab = returnTab;
         sLastDuelPlayerWon = playerWon;
+        sLastPlayerEloUpdateSummary = eloSummary;
         sLastCanonDuelOutcome = (canonDuelId != null)
                 ? new CanonDuelOutcome(canonDuelId, canonDuelMode, playerWon, isDraw)
                 : null;
@@ -156,11 +191,18 @@ public final class RpgSessionManager {
     }
 
     private static volatile CanonDuelOutcome sLastCanonDuelOutcome;
+    private static volatile String sLastPlayerEloUpdateSummary;
 
     public static synchronized CanonDuelOutcome consumeLastCanonDuelOutcome() {
         CanonDuelOutcome o = sLastCanonDuelOutcome;
         sLastCanonDuelOutcome = null;
         return o;
+    }
+
+    public static synchronized String consumeLastPlayerEloUpdateSummary() {
+        String s = sLastPlayerEloUpdateSummary;
+        sLastPlayerEloUpdateSummary = null;
+        return s;
     }
 
     public static class EditedDeckResult {
@@ -237,5 +279,15 @@ public final class RpgSessionManager {
         if (!sLastDuelWasTournament) return null;
         sLastDuelWasTournament = false;
         return sLastDuelPlayerWon;
+    }
+
+    private static boolean isStandardAiOpponent(String opponentId) {
+        if (opponentId == null || opponentId.isEmpty()) return false;
+        for (AiOpponent candidate : cn.garymb.ygomobile.rpg.engine.AiDeckGenerator.getDemoOpponents()) {
+            if (candidate != null && opponentId.equals(candidate.id)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

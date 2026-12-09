@@ -785,6 +785,39 @@ public final class EraBountyCalibrator {
 
     /** Runtime custom round-robin Elo snapshots keyed by effectiveDate (YYYY-MM-DD), synced with RpgProfile. */
     private static final Map<String, EraSnapshot> CUSTOM_SNAPSHOTS = new TreeMap<>();
+    /**
+     * Exact-date live Elo snapshots combining pure-AI baseline + that date's player-deck duels.
+     * NEVER carries forward to future dates so player duels on day D only affect day D's ranking.
+     */
+    private static final Map<String, EraSnapshot> DAILY_LIVE_SNAPSHOTS = new TreeMap<>();
+    /** Cached human-readable display names for player deck IDs (player_deck:...). */
+    private static final Map<String, String> PLAYER_DECK_DISPLAY_NAMES = new LinkedHashMap<>();
+
+    private static final double SYNTHETIC_AI_BASE_GPP = 8.0;
+
+    /** Unified leaderboard entry for both AI opponents and player decks on a specific date. */
+    public static final class RankedRating {
+        public final String id;
+        public final String displayName;
+        public final boolean isPlayer;
+        public final int rank;
+        public final int totalCount;
+        public final RewardTriple triple;
+
+        public RankedRating(String id,
+                            String displayName,
+                            boolean isPlayer,
+                            int rank,
+                            int totalCount,
+                            RewardTriple triple) {
+            this.id = id;
+            this.displayName = displayName;
+            this.isPlayer = isPlayer;
+            this.rank = rank;
+            this.totalCount = totalCount;
+            this.triple = triple;
+        }
+    }
 
     private static int[] resolveBaselineBounds(String effectiveDate) {
         EraSnapshot latest = null;
@@ -834,6 +867,27 @@ public final class EraBountyCalibrator {
     }
 
     /**
+     * Synchronizes both custom AI round-robin snapshots AND all per-date live player+AI Elo
+     * snapshots from {@link RpgProfile}. Call on startup, resume, and before duel settlement.
+     */
+    public static void syncProfileSnapshots(RpgProfile profile) {
+        if (profile == null) {
+            clearCustomSnapshots();
+            return;
+        }
+        loadCustomSnapshots(profile.customEloSnapshots);
+        synchronized (CUSTOM_SNAPSHOTS) {
+            DAILY_LIVE_SNAPSHOTS.clear();
+            PLAYER_DECK_DISPLAY_NAMES.clear();
+        }
+        if (profile.dailyPlayerEloHistory != null && !profile.dailyPlayerEloHistory.isEmpty()) {
+            for (String date : profile.dailyPlayerEloHistory.keySet()) {
+                recomputeDailyEloWithPlayerHistory(date, profile);
+            }
+        }
+    }
+
+    /**
      * Installs or updates a custom round-robin Elo snapshot for {@code effectiveDate}.
      * Automatically recomputes Fisher-Jenks S/A/B/C/D tiers, rewards, AI sort order, and trend chart points.
      */
@@ -868,6 +922,35 @@ public final class EraBountyCalibrator {
     }
 
     /**
+     * Extracts the exact AI-vs-AI head-to-head match matrix from a completed round-robin league,
+     * keyed by {@code "aiA|aiB"} (lexicographically ordered) -> {@code [winsA, winsB, draws]}.
+     */
+    public static Map<String, int[]> extractAiPairMatrixFromLeague(RoundRobinLeagueEngine.LeagueResult result) {
+        Map<String, int[]> matrix = new LinkedHashMap<>();
+        if (result == null || result.standings == null) return matrix;
+        for (RoundRobinLeagueEngine.Participant p : result.standings) {
+            if (p == null || p.isPlayer || p.id == null || p.id.isEmpty() || p.headToHead == null) {
+                continue;
+            }
+            for (Map.Entry<String, int[]> e : p.headToHead.entrySet()) {
+                String oppId = e.getKey();
+                int[] rec = e.getValue();
+                if (oppId == null || oppId.isEmpty() || RpgProfile.isPlayerDeckId(oppId)
+                        || rec == null || rec.length < 3) {
+                    continue;
+                }
+                if (p.id.compareTo(oppId) < 0) {
+                    int total = rec[0] + rec[1] + rec[2];
+                    if (total > 0) {
+                        matrix.put(p.id + "|" + oppId, new int[]{rec[0], rec[1], rec[2]});
+                    }
+                }
+            }
+        }
+        return matrix;
+    }
+
+    /**
      * Applies a finished AI round-robin {@link RoundRobinLeagueEngine.LeagueResult} as the active
      * calibrated Elo snapshot for {@code effectiveDate}, returning the persistable map for {@link RpgProfile}.
      */
@@ -881,6 +964,212 @@ public final class EraBountyCalibrator {
         return entries;
     }
 
+    /**
+     * Recomputes the exact-date Bradley-Terry Elo, Fisher-Jenks S~D tiers, and token bounties for
+     * {@code currentDate} by combining:
+     * <ol>
+     *   <li>The pure-AI baseline on {@code currentDate} (exact {@code customAiPairMatrices} if user
+     *       recalibrated this date, else BT-consistent 8-games/pair synthetic AI matrix matching
+     *       the active pure-AI baseline Elos), and</li>
+     *   <li>All accumulated player-deck-vs-AI matches recorded on {@code currentDate} in
+     *       {@link RpgProfile#dailyPlayerEloHistory} (each distinct player deck rated separately).</li>
+     * </ol>
+     *
+     * @return {@code true} if a live player+AI snapshot was computed and installed for {@code currentDate};
+     *         {@code false} if no player duels exist on {@code currentDate} (reverts to pure-AI baseline).
+     */
+    public static boolean recomputeDailyEloWithPlayerHistory(String currentDate, RpgProfile profile) {
+        String date = (currentDate != null && !currentDate.trim().isEmpty())
+                ? currentDate.trim()
+                : "1999-02-04";
+        if (profile == null) {
+            removeDailyLiveSnapshot(date);
+            return false;
+        }
+        Map<String, RpgProfile.PlayerDeckDailyEloHistory> deckHistMap =
+                profile.getPlayerEloHistoryForDate(date);
+        List<RpgProfile.PlayerDeckDailyEloHistory> activePlayerDecks = new ArrayList<>();
+        for (RpgProfile.PlayerDeckDailyEloHistory h : deckHistMap.values()) {
+            if (h != null && h.deckKey != null && !h.deckKey.isEmpty() && h.getTotalGames() > 0) {
+                activePlayerDecks.add(h);
+            }
+        }
+        if (activePlayerDecks.isEmpty()) {
+            removeDailyLiveSnapshot(date);
+            return false;
+        }
+
+        EraSnapshot baseSnap;
+        boolean hasExactCustomOnDate;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            baseSnap = findLatestBaseSnapshotLocked(date);
+            hasExactCustomOnDate = CUSTOM_SNAPSHOTS.containsKey(date);
+        }
+
+        List<cn.garymb.ygomobile.rpg.model.AiOpponent> availableOpps =
+                TimelineEngine.getAvailableOpponents(AiDeckGenerator.getDemoOpponents(), date);
+        List<String> aiIds = new ArrayList<>();
+        Map<String, Integer> aiBaseElos = new LinkedHashMap<>();
+        for (cn.garymb.ygomobile.rpg.model.AiOpponent opp : availableOpps) {
+            if (opp == null || opp.id == null || opp.id.isEmpty()) continue;
+            aiIds.add(opp.id);
+            Entry be = baseSnap != null ? baseSnap.ratings.get(opp.id) : null;
+            aiBaseElos.put(opp.id, be != null ? be.elo : 1500);
+        }
+        if (aiIds.isEmpty() && baseSnap != null) {
+            for (Map.Entry<String, Entry> e : baseSnap.ratings.entrySet()) {
+                aiIds.add(e.getKey());
+                aiBaseElos.put(e.getKey(), e.getValue().elo);
+            }
+        }
+        if (aiIds.isEmpty()) {
+            removeDailyLiveSnapshot(date);
+            return false;
+        }
+
+        int m = aiIds.size();
+        int k = activePlayerDecks.size();
+        int n = m + k;
+        List<String> allIds = new ArrayList<>(n);
+        Map<String, Integer> idxById = new LinkedHashMap<>(n * 2);
+        for (int i = 0; i < m; i++) {
+            String id = aiIds.get(i);
+            allIds.add(id);
+            idxById.put(id, i);
+        }
+        for (int r = 0; r < k; r++) {
+            String id = activePlayerDecks.get(r).deckKey;
+            allIds.add(id);
+            idxById.put(id, m + r);
+        }
+
+        double[] rawWins = new double[n];
+        double[][] games = new double[n][n];
+
+        // 1. Seed AI-vs-AI baseline pairwise matrix
+        Map<String, int[]> exactAiMatrix = hasExactCustomOnDate ? profile.getCustomAiPairMatrix(date) : null;
+        for (int i = 0; i < m; i++) {
+            String idI = aiIds.get(i);
+            int eloI = aiBaseElos.get(idI);
+            for (int j = i + 1; j < m; j++) {
+                String idJ = aiIds.get(j);
+                int eloJ = aiBaseElos.get(idJ);
+                boolean seededExact = false;
+                if (exactAiMatrix != null) {
+                    boolean iFirst = idI.compareTo(idJ) < 0;
+                    String pairKey = iFirst ? (idI + "|" + idJ) : (idJ + "|" + idI);
+                    int[] rec = exactAiMatrix.get(pairKey);
+                    if (rec != null && rec.length >= 3) {
+                        int g = rec[0] + rec[1] + rec[2];
+                        if (g > 0) {
+                            double wI = (iFirst ? rec[0] : rec[1]) + 0.5 * rec[2];
+                            double wJ = (iFirst ? rec[1] : rec[0]) + 0.5 * rec[2];
+                            games[i][j] = g;
+                            games[j][i] = g;
+                            rawWins[i] += wI;
+                            rawWins[j] += wJ;
+                            seededExact = true;
+                        }
+                    }
+                }
+                if (!seededExact) {
+                    double pIJ = 1.0 / (1.0 + Math.pow(10.0, (eloJ - eloI) / 400.0));
+                    games[i][j] = SYNTHETIC_AI_BASE_GPP;
+                    games[j][i] = SYNTHETIC_AI_BASE_GPP;
+                    rawWins[i] += SYNTHETIC_AI_BASE_GPP * pIJ;
+                    rawWins[j] += SYNTHETIC_AI_BASE_GPP * (1.0 - pIJ);
+                }
+            }
+        }
+
+        // 2. Fold in all player-deck-vs-AI real duels recorded on this exact date
+        for (int r = 0; r < k; r++) {
+            RpgProfile.PlayerDeckDailyEloHistory hist = activePlayerDecks.get(r);
+            int pIdx = m + r;
+            if (hist.vsAi == null) continue;
+            for (Map.Entry<String, int[]> e : hist.vsAi.entrySet()) {
+                Integer aiIdx = idxById.get(e.getKey());
+                int[] rec = e.getValue();
+                if (aiIdx == null || rec == null || rec.length < 3) continue;
+                int pw = Math.max(0, rec[0]);
+                int pl = Math.max(0, rec[1]);
+                int pd = Math.max(0, rec[2]);
+                int g = pw + pl + pd;
+                if (g <= 0) continue;
+                games[pIdx][aiIdx] += g;
+                games[aiIdx][pIdx] += g;
+                rawWins[pIdx] += pw + 0.5 * pd;
+                rawWins[aiIdx] += pl + 0.5 * pd;
+            }
+        }
+
+        // 3. Solve global Bradley-Terry MLE across all AIs + participating player decks
+        int[] elos = RoundRobinLeagueEngine.computeBradleyTerryEloScores(rawWins, games);
+
+        List<Integer> order = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) order.add(i);
+        Collections.sort(order, (a, b) -> {
+            int cmp = Integer.compare(elos[b], elos[a]);
+            if (cmp != 0) return cmp;
+            return allIds.get(a).compareTo(allIds.get(b));
+        });
+
+        Map<String, Entry> ratings = new LinkedHashMap<>(n * 2);
+        for (int idx : order) {
+            double totalG = 0.0;
+            for (int j = 0; j < n; j++) {
+                totalG += games[idx][j];
+            }
+            double wr = totalG > 0.0
+                    ? (Math.round((rawWins[idx] * 100.0 / totalG) * 10.0) / 10.0)
+                    : 50.0;
+            ratings.put(allIds.get(idx), new Entry(elos[idx], wr));
+        }
+
+        int[] bounds = resolveBaselineBounds(date);
+        EraSnapshot liveSnap = new EraSnapshot(date, bounds[0], bounds[1], ratings);
+        synchronized (CUSTOM_SNAPSHOTS) {
+            DAILY_LIVE_SNAPSHOTS.put(date, liveSnap);
+            for (RpgProfile.PlayerDeckDailyEloHistory h : activePlayerDecks) {
+                if (h.deckKey != null && h.deckName != null && !h.deckName.trim().isEmpty()) {
+                    PLAYER_DECK_DISPLAY_NAMES.put(h.deckKey, h.deckName.trim());
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Removes the exact-date live player+AI Elo snapshot for {@code effectiveDate}. */
+    public static boolean removeDailyLiveSnapshot(String effectiveDate) {
+        if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            return DAILY_LIVE_SNAPSHOTS.remove(effectiveDate.trim()) != null;
+        }
+    }
+
+    /** Returns true if {@code effectiveDate} currently has a live player+AI recalculated snapshot. */
+    public static boolean hasDailyLiveSnapshot(String effectiveDate) {
+        if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            return DAILY_LIVE_SNAPSHOTS.containsKey(effectiveDate.trim());
+        }
+    }
+
+    /** Returns the cached display name for a player deck ID, or {@code null} if unknown. */
+    public static String getPlayerDeckDisplayName(String deckKey) {
+        if (deckKey == null) return null;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            return PLAYER_DECK_DISPLAY_NAMES.get(deckKey);
+        }
+    }
+
+    /** Returns an immutable copy of all known player deck display names (for trend chart labels). */
+    public static Map<String, String> getAllPlayerDeckDisplayNames() {
+        synchronized (CUSTOM_SNAPSHOTS) {
+            return new LinkedHashMap<>(PLAYER_DECK_DISPLAY_NAMES);
+        }
+    }
+
     /** Removes the custom Elo override for {@code effectiveDate}, reverting that date to built-in benchmarks. */
     public static boolean removeCustomSnapshot(String effectiveDate) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
@@ -889,14 +1178,16 @@ public final class EraBountyCalibrator {
         }
     }
 
-    /** Clears all custom Elo overrides (reverts entire timeline to built-in benchmarks). */
+    /** Clears all runtime custom and daily live Elo overrides (reverts entire timeline to built-in benchmarks). */
     public static void clearCustomSnapshots() {
         synchronized (CUSTOM_SNAPSHOTS) {
             CUSTOM_SNAPSHOTS.clear();
+            DAILY_LIVE_SNAPSHOTS.clear();
+            PLAYER_DECK_DISPLAY_NAMES.clear();
         }
     }
 
-    /** Returns true if an explicit user-recalibrated Elo snapshot exists for {@code effectiveDate}. */
+    /** Returns true if an explicit user-recalibrated pure-AI Elo snapshot exists for {@code effectiveDate}. */
     public static boolean hasCustomSnapshot(String effectiveDate) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
         synchronized (CUSTOM_SNAPSHOTS) {
@@ -911,12 +1202,12 @@ public final class EraBountyCalibrator {
                 : "1999-02-04";
         synchronized (CUSTOM_SNAPSHOTS) {
             if (CUSTOM_SNAPSHOTS.isEmpty()) return false;
-            EraSnapshot latest = findLatestSnapshotLocked(date);
+            EraSnapshot latest = findLatestBaseSnapshotLocked(date);
             return latest != null && CUSTOM_SNAPSHOTS.containsKey(latest.effectiveDate);
         }
     }
 
-    private static List<EraSnapshot> getMergedSnapshotsLocked() {
+    private static List<EraSnapshot> getMergedBaseSnapshotsLocked() {
         if (CUSTOM_SNAPSHOTS.isEmpty()) {
             return SNAPSHOTS;
         }
@@ -928,9 +1219,22 @@ public final class EraBountyCalibrator {
         return new ArrayList<>(merged.values());
     }
 
-    private static EraSnapshot findLatestSnapshotLocked(String date) {
+    private static List<EraSnapshot> getMergedHistorySnapshotsLocked() {
+        if (CUSTOM_SNAPSHOTS.isEmpty() && DAILY_LIVE_SNAPSHOTS.isEmpty()) {
+            return SNAPSHOTS;
+        }
+        TreeMap<String, EraSnapshot> merged = new TreeMap<>();
+        for (EraSnapshot snap : SNAPSHOTS) {
+            merged.put(snap.effectiveDate, snap);
+        }
+        merged.putAll(CUSTOM_SNAPSHOTS);
+        merged.putAll(DAILY_LIVE_SNAPSHOTS);
+        return new ArrayList<>(merged.values());
+    }
+
+    private static EraSnapshot findLatestBaseSnapshotLocked(String date) {
         EraSnapshot latest = null;
-        for (EraSnapshot snap : getMergedSnapshotsLocked()) {
+        for (EraSnapshot snap : getMergedBaseSnapshotsLocked()) {
             if (snap.effectiveDate.compareTo(date) <= 0) {
                 latest = snap;
             }
@@ -938,22 +1242,88 @@ public final class EraBountyCalibrator {
         return latest;
     }
 
+    private static EraSnapshot findEffectiveSnapshotLocked(String date) {
+        EraSnapshot live = DAILY_LIVE_SNAPSHOTS.get(date);
+        if (live != null) {
+            return live;
+        }
+        return findLatestBaseSnapshotLocked(date);
+    }
+
     /**
-     * Resolves empirically calibrated token rewards and benchmark Elo for {@code opponentId}
-     * at {@code currentDate}, or {@code null} if this opponent is not active in the latest snapshot.
+     * Resolves empirically calibrated token rewards and benchmark Elo for {@code participantId}
+     * (either an AI opponent ID or a player deck key {@code player_deck:...}) at {@code currentDate},
+     * or {@code null} if not active in the effective snapshot for {@code currentDate}.
      */
-    public static RewardTriple resolve(String opponentId, String currentDate) {
-        if (opponentId == null || opponentId.isEmpty()) return null;
+    public static RewardTriple resolve(String participantId, String currentDate) {
+        if (participantId == null || participantId.isEmpty()) return null;
         String date = (currentDate != null && !currentDate.trim().isEmpty())
                 ? currentDate.trim()
                 : "1999-02-04";
-        EraSnapshot latest;
+        EraSnapshot effective;
         synchronized (CUSTOM_SNAPSHOTS) {
-            latest = findLatestSnapshotLocked(date);
+            effective = findEffectiveSnapshotLocked(date);
         }
-        return (latest != null && latest.ratings.containsKey(opponentId))
-                ? latest.computeFor(opponentId)
+        return (effective != null && effective.ratings.containsKey(participantId))
+                ? effective.computeFor(participantId)
                 : null;
+    }
+
+    /**
+     * Returns the complete unified leaderboard (all active AI opponents + any player decks that
+     * dueled on {@code currentDate}) sorted by Elo descending, with 1-based ranks assigned.
+     */
+    public static List<RankedRating> getDailyLeaderboard(String currentDate) {
+        String date = (currentDate != null && !currentDate.trim().isEmpty())
+                ? currentDate.trim()
+                : "1999-02-04";
+        EraSnapshot effective;
+        Map<String, String> playerNamesCopy;
+        synchronized (CUSTOM_SNAPSHOTS) {
+            effective = findEffectiveSnapshotLocked(date);
+            playerNamesCopy = new LinkedHashMap<>(PLAYER_DECK_DISPLAY_NAMES);
+        }
+        if (effective == null || effective.ratings.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<String, String> aiNames = new LinkedHashMap<>();
+        for (cn.garymb.ygomobile.rpg.model.AiOpponent opp : AiDeckGenerator.getDemoOpponents()) {
+            if (opp != null && opp.id != null) {
+                aiNames.put(opp.id, opp.name);
+            }
+        }
+        List<Map.Entry<String, Entry>> entries = new ArrayList<>(effective.ratings.entrySet());
+        Collections.sort(entries, (a, b) -> {
+            int cmp = Integer.compare(b.getValue().elo, a.getValue().elo);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(b.getValue().winRate, a.getValue().winRate);
+            if (cmp != 0) return cmp;
+            return a.getKey().compareTo(b.getKey());
+        });
+        int total = entries.size();
+        List<RankedRating> out = new ArrayList<>(total);
+        for (int i = 0; i < total; i++) {
+            String id = entries.get(i).getKey();
+            RewardTriple rt = effective.computeFor(id);
+            if (rt == null) continue;
+            boolean isPlayer = RpgProfile.isPlayerDeckId(id);
+            String name = isPlayer
+                    ? playerNamesCopy.getOrDefault(id, id)
+                    : aiNames.getOrDefault(id, id);
+            out.add(new RankedRating(id, name, isPlayer, i + 1, total, rt));
+        }
+        return out;
+    }
+
+    /** Returns {@code [1-based rank, totalParticipants]} for {@code participantId} on {@code currentDate}, or null. */
+    public static int[] getUnifiedRank(String participantId, String currentDate) {
+        if (participantId == null || participantId.isEmpty()) return null;
+        for (RankedRating rr : getDailyLeaderboard(currentDate)) {
+            if (participantId.equals(rr.id)) {
+                return new int[]{rr.rank, rr.totalCount};
+            }
+        }
+        return null;
     }
 
     /** Returns all 45 built-in calibrated milestone dates in chronological order. */
@@ -965,7 +1335,7 @@ public final class EraBountyCalibrator {
         return dates;
     }
 
-    /** Immutable snapshot of all active AI opponents' empirical Elo / tier / win-rate on a calibrated milestone date. */
+    /** Immutable snapshot of all active participants' empirical Elo / tier / win-rate on a date. */
     public static final class EloTimelineSnapshot {
         public final String date;
         /** Ordered descending by benchmark Elo. */
@@ -979,7 +1349,8 @@ public final class EraBountyCalibrator {
 
     /**
      * Returns chronological empirical Elo snapshots across all calibrated milestones (merged with
-     * any user-recalibrated custom snapshots), optionally bounded to {@code effectiveDate <= maxDateInclusive}.
+     * any user-recalibrated custom snapshots and exact-date player+AI live snapshots),
+     * optionally bounded to {@code effectiveDate <= maxDateInclusive}.
      */
     public static List<EloTimelineSnapshot> getEloHistorySnapshots(String maxDateInclusive) {
         String cap = (maxDateInclusive != null && !maxDateInclusive.trim().isEmpty())
@@ -987,7 +1358,7 @@ public final class EraBountyCalibrator {
                 : null;
         List<EraSnapshot> snapshots;
         synchronized (CUSTOM_SNAPSHOTS) {
-            snapshots = new ArrayList<>(getMergedSnapshotsLocked());
+            snapshots = new ArrayList<>(getMergedHistorySnapshotsLocked());
         }
         List<EloTimelineSnapshot> result = new ArrayList<>(snapshots.size());
         for (EraSnapshot snap : snapshots) {
@@ -1008,7 +1379,7 @@ public final class EraBountyCalibrator {
         return result;
     }
 
-    /** Returns up to {@code limit} opponent IDs sorted by Elo descending in {@code snapshot}. */
+    /** Returns up to {@code limit} participant IDs sorted by Elo descending in {@code snapshot}. */
     public static List<String> getTopOpponentIdsAt(EloTimelineSnapshot snapshot, int limit) {
         List<String> ids = new ArrayList<>();
         if (snapshot == null || limit <= 0) return ids;

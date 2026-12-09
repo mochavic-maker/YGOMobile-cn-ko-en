@@ -352,4 +352,334 @@ public class RpgProfile {
         if (customEloSnapshots == null || date == null || date.trim().isEmpty()) return false;
         return customEloSnapshots.remove(date.trim()) != null;
     }
+
+    // ==================== DAILY BATTLE RECORD & PLAYER DECK ELO ====================
+
+    public static final String PLAYER_DECK_ID_PREFIX = "player_deck:";
+
+    public static boolean isPlayerDeckId(String id) {
+        return id != null && id.startsWith(PLAYER_DECK_ID_PREFIX);
+    }
+
+    /** Daily AI-battle W/L/D counters keyed by timeline date (YYYY-MM-DD). */
+    public static class DailyBattleRecord {
+        public int wins;
+        public int losses;
+        public int draws;
+
+        public DailyBattleRecord() {
+        }
+
+        public DailyBattleRecord(int wins, int losses, int draws) {
+            this.wins = wins;
+            this.losses = losses;
+            this.draws = draws;
+        }
+
+        public int getTotal() {
+            return wins + losses + draws;
+        }
+
+        public double getWinRatePercent() {
+            int total = getTotal();
+            return total > 0 ? ((wins + 0.5 * draws) * 100.0 / total) : 0.0;
+        }
+    }
+
+    /** Per-timeline-date player AI-battle record (wins/losses/draws on that specific day). */
+    public Map<String, DailyBattleRecord> dailyBattleRecords = new LinkedHashMap<>();
+
+    public void recordDailyBattleOutcome(String timelineDate, boolean playerWon, boolean isDraw) {
+        String date = normalizeTimelineDate(timelineDate);
+        if (dailyBattleRecords == null) {
+            dailyBattleRecords = new LinkedHashMap<>();
+        }
+        DailyBattleRecord rec = dailyBattleRecords.get(date);
+        if (rec == null) {
+            rec = new DailyBattleRecord();
+            dailyBattleRecords.put(date, rec);
+        }
+        if (isDraw) {
+            rec.draws++;
+        } else if (playerWon) {
+            rec.wins++;
+        } else {
+            rec.losses++;
+        }
+    }
+
+    public DailyBattleRecord getDailyBattleRecord(String timelineDate) {
+        String date = normalizeTimelineDate(timelineDate);
+        if (dailyBattleRecords == null) {
+            return new DailyBattleRecord(0, 0, 0);
+        }
+        DailyBattleRecord rec = dailyBattleRecords.get(date);
+        return rec != null
+                ? new DailyBattleRecord(rec.wins, rec.losses, rec.draws)
+                : new DailyBattleRecord(0, 0, 0);
+    }
+
+    /** Stable identity for a distinct player deck so different decks are rated independently in daily Elo. */
+    public static final class PlayerDeckIdentity {
+        public final String key;
+        public final String displayName;
+
+        public PlayerDeckIdentity(String key, String displayName) {
+            this.key = key;
+            this.displayName = displayName;
+        }
+    }
+
+    /** Resolves a stable distinct identity for the player's currently active deck. */
+    public PlayerDeckIdentity resolveActivePlayerDeckIdentity() {
+        return resolvePlayerDeckIdentity(activeDeckMain, activeDeckExtra, activeDeckId);
+    }
+
+    /** Resolves a stable distinct identity for a saved deck preset. */
+    public PlayerDeckIdentity resolveSavedDeckIdentity(SavedDeck savedDeck) {
+        if (savedDeck == null) {
+            return resolveActivePlayerDeckIdentity();
+        }
+        String name = (savedDeck.name != null && !savedDeck.name.trim().isEmpty())
+                ? savedDeck.name.trim()
+                : "已保存卡组";
+        return new PlayerDeckIdentity(PLAYER_DECK_ID_PREFIX + savedDeck.id, name);
+    }
+
+    /**
+     * Resolves a stable distinct identity for the given player deck card lists.
+     * Matches an existing {@link SavedDeck} when card multisets match identically; otherwise
+     * hashes the sorted Main + Extra deck content so every distinct custom deck receives its own Elo.
+     */
+    public PlayerDeckIdentity resolvePlayerDeckIdentity(List<Integer> main,
+                                                        List<Integer> extra,
+                                                        String activeIdHint) {
+        String targetSig = computeDeckContentSignature(main, extra);
+        SavedDeck hinted = findSavedDeck(activeIdHint);
+        if (hinted != null && targetSig.equals(computeDeckContentSignature(hinted.main, hinted.extra))) {
+            return resolveSavedDeckIdentity(hinted);
+        }
+        if (savedDecks != null) {
+            for (SavedDeck sd : savedDecks) {
+                if (sd != null && targetSig.equals(computeDeckContentSignature(sd.main, sd.extra))) {
+                    return resolveSavedDeckIdentity(sd);
+                }
+            }
+        }
+        String hash8 = computeShortDeckHash(targetSig);
+        String shortTag = hash8.substring(0, 4).toUpperCase(java.util.Locale.US);
+        String label = (hinted != null && hinted.name != null && !hinted.name.trim().isEmpty())
+                ? (hinted.name.trim() + "(改#" + shortTag + ")")
+                : ("自组卡组#" + shortTag);
+        return new PlayerDeckIdentity(PLAYER_DECK_ID_PREFIX + "custom_" + hash8, label);
+    }
+
+    private static String computeDeckContentSignature(List<Integer> main, List<Integer> extra) {
+        List<Integer> sm = new ArrayList<>();
+        if (main != null) {
+            for (Integer id : main) {
+                if (id != null && id > 0) sm.add(id);
+            }
+        }
+        java.util.Collections.sort(sm);
+        List<Integer> se = new ArrayList<>();
+        if (extra != null) {
+            for (Integer id : extra) {
+                if (id != null && id > 0) se.add(id);
+            }
+        }
+        java.util.Collections.sort(se);
+        StringBuilder sb = new StringBuilder(sm.size() * 9 + se.size() * 9 + 4);
+        for (int i = 0; i < sm.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(sm.get(i));
+        }
+        sb.append('|');
+        for (int i = 0; i < se.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(se.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static String computeShortDeckHash(String signature) {
+        int hash = 0x811c9dc5;
+        if (signature != null) {
+            for (int i = 0; i < signature.length(); i++) {
+                hash ^= signature.charAt(i);
+                hash *= 0x01000193;
+            }
+        }
+        return String.format(java.util.Locale.US, "%08x", hash);
+    }
+
+    /** Per-player-deck head-to-head match history against AI opponents on a specific timeline date. */
+    public static class PlayerDeckDailyEloHistory {
+        public String deckKey;
+        public String deckName;
+        /** opponentId -> [playerWins, playerLosses, draws] */
+        public Map<String, int[]> vsAi = new LinkedHashMap<>();
+
+        public PlayerDeckDailyEloHistory() {
+        }
+
+        public PlayerDeckDailyEloHistory(String deckKey, String deckName) {
+            this.deckKey = deckKey;
+            this.deckName = deckName;
+        }
+
+        public int getTotalWins() {
+            int sum = 0;
+            if (vsAi != null) {
+                for (int[] rec : vsAi.values()) {
+                    if (rec != null && rec.length >= 1) sum += rec[0];
+                }
+            }
+            return sum;
+        }
+
+        public int getTotalLosses() {
+            int sum = 0;
+            if (vsAi != null) {
+                for (int[] rec : vsAi.values()) {
+                    if (rec != null && rec.length >= 2) sum += rec[1];
+                }
+            }
+            return sum;
+        }
+
+        public int getTotalDraws() {
+            int sum = 0;
+            if (vsAi != null) {
+                for (int[] rec : vsAi.values()) {
+                    if (rec != null && rec.length >= 3) sum += rec[2];
+                }
+            }
+            return sum;
+        }
+
+        public int getTotalGames() {
+            return getTotalWins() + getTotalLosses() + getTotalDraws();
+        }
+
+        public double getWinRatePercent() {
+            int total = getTotalGames();
+            return total > 0 ? ((getTotalWins() + 0.5 * getTotalDraws()) * 100.0 / total) : 0.0;
+        }
+    }
+
+    /**
+     * Player-deck duel history used for daily Bradley-Terry Elo ranking,
+     * keyed by timeline date (YYYY-MM-DD) -> (playerDeckKey -> PlayerDeckDailyEloHistory).
+     */
+    public Map<String, Map<String, PlayerDeckDailyEloHistory>> dailyPlayerEloHistory = new LinkedHashMap<>();
+
+    public void recordPlayerDeckEloMatch(String timelineDate,
+                                         String deckKey,
+                                         String deckName,
+                                         String opponentId,
+                                         boolean playerWon,
+                                         boolean isDraw) {
+        if (deckKey == null || deckKey.trim().isEmpty()
+                || opponentId == null || opponentId.trim().isEmpty()) {
+            return;
+        }
+        String date = normalizeTimelineDate(timelineDate);
+        if (dailyPlayerEloHistory == null) {
+            dailyPlayerEloHistory = new LinkedHashMap<>();
+        }
+        Map<String, PlayerDeckDailyEloHistory> byDeck = dailyPlayerEloHistory.get(date);
+        if (byDeck == null) {
+            byDeck = new LinkedHashMap<>();
+            dailyPlayerEloHistory.put(date, byDeck);
+        }
+        PlayerDeckDailyEloHistory hist = byDeck.get(deckKey);
+        if (hist == null) {
+            hist = new PlayerDeckDailyEloHistory(deckKey, deckName != null ? deckName : deckKey);
+            byDeck.put(deckKey, hist);
+        } else if (deckName != null && !deckName.trim().isEmpty()) {
+            hist.deckName = deckName.trim();
+        }
+        if (hist.vsAi == null) {
+            hist.vsAi = new LinkedHashMap<>();
+        }
+        int[] rec = hist.vsAi.get(opponentId);
+        if (rec == null || rec.length < 3) {
+            rec = new int[3];
+            hist.vsAi.put(opponentId, rec);
+        }
+        if (isDraw) {
+            rec[2]++;
+        } else if (playerWon) {
+            rec[0]++;
+        } else {
+            rec[1]++;
+        }
+    }
+
+    public Map<String, PlayerDeckDailyEloHistory> getPlayerEloHistoryForDate(String timelineDate) {
+        if (dailyPlayerEloHistory == null) return java.util.Collections.emptyMap();
+        Map<String, PlayerDeckDailyEloHistory> map = dailyPlayerEloHistory.get(normalizeTimelineDate(timelineDate));
+        return map != null ? map : java.util.Collections.emptyMap();
+    }
+
+    public boolean hasPlayerEloHistoryForDate(String timelineDate) {
+        Map<String, PlayerDeckDailyEloHistory> map = getPlayerEloHistoryForDate(timelineDate);
+        for (PlayerDeckDailyEloHistory h : map.values()) {
+            if (h != null && h.getTotalGames() > 0) return true;
+        }
+        return false;
+    }
+
+    /** Clears all player-deck Elo history records for {@code timelineDate} (e.g. on 🔄重算Elo). */
+    public boolean clearPlayerEloHistoryForDate(String timelineDate) {
+        if (dailyPlayerEloHistory == null) return false;
+        return dailyPlayerEloHistory.remove(normalizeTimelineDate(timelineDate)) != null;
+    }
+
+    /**
+     * Compact AI-vs-AI head-to-head match matrix persisted when user runs 🔄重算Elo,
+     * keyed by date (YYYY-MM-DD) -> ("aiA|aiB" with aiA < aiB -> [winsA, winsB, draws]).
+     */
+    public Map<String, Map<String, int[]>> customAiPairMatrices = new LinkedHashMap<>();
+
+    public void putCustomAiPairMatrix(String date, Map<String, int[]> pairMatrix) {
+        if (date == null || date.trim().isEmpty()) return;
+        String normDate = date.trim();
+        if (customAiPairMatrices == null) {
+            customAiPairMatrices = new LinkedHashMap<>();
+        }
+        if (pairMatrix == null || pairMatrix.isEmpty()) {
+            customAiPairMatrices.remove(normDate);
+            return;
+        }
+        Map<String, int[]> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, int[]> e : pairMatrix.entrySet()) {
+            if (e.getKey() != null && !e.getKey().isEmpty() && e.getValue() != null && e.getValue().length >= 3) {
+                int[] v = e.getValue();
+                copy.put(e.getKey(), new int[]{v[0], v[1], v[2]});
+            }
+        }
+        if (!copy.isEmpty()) {
+            customAiPairMatrices.put(normDate, copy);
+        }
+    }
+
+    public Map<String, int[]> getCustomAiPairMatrix(String date) {
+        if (customAiPairMatrices == null || date == null || date.trim().isEmpty()) {
+            return null;
+        }
+        return customAiPairMatrices.get(date.trim());
+    }
+
+    public boolean removeCustomAiPairMatrix(String date) {
+        if (customAiPairMatrices == null || date == null || date.trim().isEmpty()) return false;
+        return customAiPairMatrices.remove(date.trim()) != null;
+    }
+
+    private static String normalizeTimelineDate(String timelineDate) {
+        return (timelineDate != null && !timelineDate.trim().isEmpty())
+                ? timelineDate.trim()
+                : DEFAULT_START_DATE;
+    }
 }
