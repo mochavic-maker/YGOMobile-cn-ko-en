@@ -638,6 +638,54 @@ public class RpgProfile {
     }
 
     /**
+     * Merges all player-deck Elo matches recorded under {@code fromDate} into {@code toDate}
+     * (summing W/L/D counters per deck & opponent) and removes {@code fromDate}.
+     */
+    public boolean mergePlayerEloHistoryDate(String fromDate, String toDate) {
+        if (dailyPlayerEloHistory == null || fromDate == null || toDate == null) return false;
+        String src = normalizeTimelineDate(fromDate);
+        String dst = normalizeTimelineDate(toDate);
+        if (src.equals(dst)) return false;
+        Map<String, PlayerDeckDailyEloHistory> srcMap = dailyPlayerEloHistory.remove(src);
+        if (srcMap == null || srcMap.isEmpty()) return false;
+        Map<String, PlayerDeckDailyEloHistory> dstMap = dailyPlayerEloHistory.get(dst);
+        if (dstMap == null) {
+            dstMap = new LinkedHashMap<>();
+            dailyPlayerEloHistory.put(dst, dstMap);
+        }
+        for (Map.Entry<String, PlayerDeckDailyEloHistory> deckEntry : srcMap.entrySet()) {
+            String deckKey = deckEntry.getKey();
+            PlayerDeckDailyEloHistory srcHist = deckEntry.getValue();
+            if (deckKey == null || srcHist == null || srcHist.vsAi == null) continue;
+            PlayerDeckDailyEloHistory dstHist = dstMap.get(deckKey);
+            if (dstHist == null) {
+                dstHist = new PlayerDeckDailyEloHistory(deckKey, srcHist.deckName);
+                dstMap.put(deckKey, dstHist);
+            } else if ((dstHist.deckName == null || dstHist.deckName.trim().isEmpty())
+                    && srcHist.deckName != null && !srcHist.deckName.trim().isEmpty()) {
+                dstHist.deckName = srcHist.deckName;
+            }
+            if (dstHist.vsAi == null) {
+                dstHist.vsAi = new LinkedHashMap<>();
+            }
+            for (Map.Entry<String, int[]> oppEntry : srcHist.vsAi.entrySet()) {
+                String oppId = oppEntry.getKey();
+                int[] sRec = oppEntry.getValue();
+                if (oppId == null || sRec == null || sRec.length < 3) continue;
+                int[] dRec = dstHist.vsAi.get(oppId);
+                if (dRec == null || dRec.length < 3) {
+                    dRec = new int[3];
+                    dstHist.vsAi.put(oppId, dRec);
+                }
+                dRec[0] += Math.max(0, sRec[0]);
+                dRec[1] += Math.max(0, sRec[1]);
+                dRec[2] += Math.max(0, sRec[2]);
+            }
+        }
+        return true;
+    }
+
+    /**
      * Compact AI-vs-AI head-to-head match matrix persisted when user runs 🔄重算Elo,
      * keyed by date (YYYY-MM-DD) -> ("aiA|aiB" with aiA < aiB -> [winsA, winsB, draws]).
      */

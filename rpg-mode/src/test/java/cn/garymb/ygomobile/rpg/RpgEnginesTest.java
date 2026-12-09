@@ -78,6 +78,7 @@ public class RpgEnginesTest {
              FileInputStream cfis = new FileInputStream(canonFile)) {
             catalog = RpgCatalogLoader.loadFromStreams(fis, efis, cfis);
         }
+        EraBountyCalibrator.configureEloAnchorDates(catalog);
     }
 
     @Test
@@ -2500,11 +2501,13 @@ public class RpgEnginesTest {
     }
 
     @Test
-    public void testDistinctPlayerDecksRatedSeparatelyAndResortAiOpponentsWithoutLeakingToNextDay() {
+    public void testDistinctPlayerDecksRatedSeparatelyAndResortAiOpponentsWithoutLeakingToNextAnchor() {
         EraBountyCalibrator.clearCustomSnapshots();
+        EraBountyCalibrator.configureEloAnchorDates(catalog);
         try {
-            final String day = "2000-05-15";
-            final String nextDay = "2000-05-16";
+            final String day = "2000-05-15";           // Banlist change -> independent anchor
+            final String sameEpochDay = "2000-05-16";  // No new card/rule/banlist/errata -> binds to 2000-05-15
+            final String nextAnchorDay = "2000-05-18"; // Series 2 errata -> new independent anchor
             RpgProfile profile = new RpgProfile();
             profile.currentTimelineDate = day;
 
@@ -2534,28 +2537,29 @@ public class RpgEnginesTest {
             List<AiOpponent> opps = new ArrayList<>(TimelineEngine.getAvailableOpponents(
                     AiDeckGenerator.getDemoOpponents(), day));
             EraBountyCalibrator.sortOpponentsByEloDesc(opps, day);
-            AiOpponent topAi = opps.get(0);
             AiOpponent weakAi = opps.get(opps.size() - 1);
             EraBountyCalibrator.RewardTriple weakBefore = EraBountyCalibrator.resolve(weakAi.id, day);
-            EraBountyCalibrator.RewardTriple nextDayWeakBefore = EraBountyCalibrator.resolve(weakAi.id, nextDay);
+            EraBountyCalibrator.RewardTriple nextAnchorWeakBefore = EraBountyCalibrator.resolve(weakAi.id, nextAnchorDay);
             assertNotNull(weakBefore);
-            assertNotNull(nextDayWeakBefore);
+            assertNotNull(nextAnchorWeakBefore);
 
-            // Deck A dominates the entire roster (wins 4-0 vs every AI including topAi)
+            // Deck A dominates the entire roster (wins 4-0 vs every AI)
             for (AiOpponent opp : opps) {
                 for (int g = 0; g < 4; g++) {
                     profile.recordPlayerDeckEloMatch(day, idA.key, idA.displayName, opp.id, true, false);
                 }
             }
             // Deck B loses 0-20 exclusively to the weakest AI -> boosts weakAi's Elo/bounty dramatically
-            // while Deck B itself stays well below Deck A!
             for (int g = 0; g < 20; g++) {
                 profile.recordPlayerDeckEloMatch(day, idB.key, idB.displayName, weakAi.id, false, false);
             }
 
             assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
             assertTrue(EraBountyCalibrator.hasDailyLiveSnapshot(day));
-            assertFalse(EraBountyCalibrator.hasDailyLiveSnapshot(nextDay));
+            assertTrue("Non-meta day 2000-05-16 should bind directly to 2000-05-15",
+                    EraBountyCalibrator.hasDailyLiveSnapshot(sameEpochDay));
+            assertFalse("Next errata anchor 2000-05-18 must start fresh",
+                    EraBountyCalibrator.hasDailyLiveSnapshot(nextAnchorDay));
 
             EraBountyCalibrator.RewardTriple calA = EraBountyCalibrator.resolve(idA.key, day);
             EraBountyCalibrator.RewardTriple calB = EraBountyCalibrator.resolve(idB.key, day);
@@ -2564,27 +2568,106 @@ public class RpgEnginesTest {
             assertTrue("Strong Deck A Elo (" + calA.benchmarkElo + ") must far exceed weak Deck B Elo ("
                     + calB.benchmarkElo + ")", calA.benchmarkElo > calB.benchmarkElo + 300);
 
+            // Non-meta day 2000-05-16 shares exact same player + AI Elo as 2000-05-15
+            assertEquals(calA.benchmarkElo, EraBountyCalibrator.resolve(idA.key, sameEpochDay).benchmarkElo);
+            assertEquals(calB.benchmarkElo, EraBountyCalibrator.resolve(idB.key, sameEpochDay).benchmarkElo);
+
             // Unified daily leaderboard must contain both player decks and all active AIs
             List<EraBountyCalibrator.RankedRating> board = EraBountyCalibrator.getDailyLeaderboard(day);
             assertEquals(opps.size() + 2, board.size());
             assertEquals("Undefeated Deck A should rank #1", idA.key, board.get(0).id);
 
-            // Weak AI gained Elo & bounty from crushing Deck B (and topAi vs weakAi recalibrated)
+            // Weak AI gained Elo & bounty from crushing Deck B
             EraBountyCalibrator.RewardTriple weakAfter = EraBountyCalibrator.resolve(weakAi.id, day);
             assertNotNull(weakAfter);
             assertTrue("Weak AI Elo should rise after winning 20 games vs Deck B (before="
                             + weakBefore.benchmarkElo + ", after=" + weakAfter.benchmarkElo + ")",
                     weakAfter.benchmarkElo > weakBefore.benchmarkElo);
 
-            // Exact-date non-leakage: nextDay must NOT include player decks or day's live shift
-            assertNull(EraBountyCalibrator.resolve(idA.key, nextDay));
-            assertNull(EraBountyCalibrator.resolve(idB.key, nextDay));
-            EraBountyCalibrator.RewardTriple nextDayWeakAfter = EraBountyCalibrator.resolve(weakAi.id, nextDay);
-            assertNotNull(nextDayWeakAfter);
-            assertEquals(nextDayWeakBefore.benchmarkElo, nextDayWeakAfter.benchmarkElo);
-            assertEquals(nextDayWeakBefore.win, nextDayWeakAfter.win);
+            // Next true meta-anchor (2000-05-18) must NOT inherit 2000-05-15's player decks or Elo shift
+            assertNull(EraBountyCalibrator.resolve(idA.key, nextAnchorDay));
+            assertNull(EraBountyCalibrator.resolve(idB.key, nextAnchorDay));
+            EraBountyCalibrator.RewardTriple nextAnchorWeakAfter = EraBountyCalibrator.resolve(weakAi.id, nextAnchorDay);
+            assertNotNull(nextAnchorWeakAfter);
+            assertEquals(nextAnchorWeakBefore.benchmarkElo, nextAnchorWeakAfter.benchmarkElo);
+            assertEquals(nextAnchorWeakBefore.win, nextAnchorWeakAfter.win);
         } finally {
             EraBountyCalibrator.clearCustomSnapshots();
+            EraBountyCalibrator.configureEloAnchorDates(null);
+        }
+    }
+
+    @Test
+    public void testNoMetaChangeDatesBindBidirectionallyToPreviousAnchor() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        EraBountyCalibrator.configureEloAnchorDates(catalog);
+        try {
+            // Pure reprint packs/events & anime/filler dates MUST bind to their preceding meta-anchor
+            assertEquals("1999-06-01", EraBountyCalibrator.resolveEloAnchorDate("1999-06-21")); // V-Jump reprint promo (0 new cards)
+            assertEquals("2000-05-21", EraBountyCalibrator.resolveEloAnchorDate("2000-06-06")); // Anime ep / no meta change
+            assertEquals("2000-05-21", EraBountyCalibrator.resolveEloAnchorDate("2000-06-23")); // Booster R1 reprint pack (0 new cards)
+            assertEquals("2000-08-27", EraBountyCalibrator.resolveEloAnchorDate("2000-09-09")); // Booster R2 reprint pack (0 new cards)
+            assertEquals("2000-09-28", EraBountyCalibrator.resolveEloAnchorDate("2000-10-26")); // Dark Revival reprint pack (0 new cards)
+            assertTrue(EraBountyCalibrator.isDateBoundToPreviousAnchor("2000-06-23"));
+
+            // Dates with actual new cards / rules / banlists / errata MUST stay independent anchors
+            assertEquals("2000-04-20", EraBountyCalibrator.resolveEloAnchorDate("2000-04-20")); // Rule + Magic Ruler
+            assertEquals("2000-05-18", EraBountyCalibrator.resolveEloAnchorDate("2000-05-18")); // Series 2 errata
+            assertEquals("2000-07-13", EraBountyCalibrator.resolveEloAnchorDate("2000-07-13")); // Pharaoh's Servant new cards
+            assertEquals("2000-07-15", EraBountyCalibrator.resolveEloAnchorDate("2000-07-15")); // Banlist update
+            assertFalse(EraBountyCalibrator.isDateBoundToPreviousAnchor("2000-07-13"));
+
+            final String anchorDay = "2000-05-21";
+            final String reprintDay = "2000-06-23"; // Booster R1 (0 new cards -> bound to 2000-05-21)
+            final String nextMetaDay = "2000-07-13";
+            final String deckKey = RpgProfile.PLAYER_DECK_ID_PREFIX + "deck_bind";
+
+            RpgProfile profile = new RpgProfile();
+            // 1. Play 2 wins on anchorDay (2000-05-21)
+            profile.recordPlayerDeckEloMatch(anchorDay, deckKey, "绑定测试卡组", "ai_hand_control", true, false);
+            profile.recordPlayerDeckEloMatch(anchorDay, deckKey, "绑定测试卡组", "ai_hand_control", true, false);
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(anchorDay, profile));
+
+            int eloAfterAnchor = EraBountyCalibrator.resolve(deckKey, anchorDay).benchmarkElo;
+            assertEquals("Reprint day must immediately share anchor day's player Elo",
+                    eloAfterAnchor, EraBountyCalibrator.resolve(deckKey, reprintDay).benchmarkElo);
+
+            // 2. Play 10 losses on reprintDay (2000-06-23) -> must synchronously update anchorDay (2000-05-21)!
+            for (int i = 0; i < 10; i++) {
+                profile.recordPlayerDeckEloMatch(reprintDay, deckKey, "绑定测试卡组", "ai_street_novice", false, false);
+            }
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(reprintDay, profile));
+
+            int eloAnchorSynced = EraBountyCalibrator.resolve(deckKey, anchorDay).benchmarkElo;
+            int eloReprintSynced = EraBountyCalibrator.resolve(deckKey, reprintDay).benchmarkElo;
+            assertEquals("Elo change on bound reprintDay must sync identically back to anchorDay",
+                    eloAnchorSynced, eloReprintSynced);
+            assertTrue("Player deck Elo should drop after 10 losses vs weak AI on bound day",
+                    eloAnchorSynced < eloAfterAnchor);
+            assertEquals(EraBountyCalibrator.resolve("ai_street_novice", anchorDay).benchmarkElo,
+                    EraBountyCalibrator.resolve("ai_street_novice", reprintDay).benchmarkElo);
+
+            // History trend snapshots must NOT contain a duplicate point for non-anchor reprintDay (2000-06-23)
+            for (EraBountyCalibrator.EloTimelineSnapshot snap : EraBountyCalibrator.getEloHistorySnapshots(null)) {
+                assertNotEquals("Bound non-meta date must not spawn duplicate Elo trend snapshot",
+                        reprintDay, snap.date);
+            }
+
+            // Next true meta anchor (2000-07-13) stays isolated
+            assertNull(EraBountyCalibrator.resolve(deckKey, nextMetaDay));
+
+            // 3. Legacy save migration: matches persisted under non-anchor reprintDay merge into anchorDay on sync
+            RpgProfile legacy = new RpgProfile();
+            legacy.recordPlayerDeckEloMatch(reprintDay, deckKey, "旧存档卡组", "ai_hand_control", true, false);
+            EraBountyCalibrator.syncProfileSnapshots(legacy);
+            assertFalse(legacy.dailyPlayerEloHistory.containsKey(reprintDay));
+            assertTrue(legacy.hasPlayerEloHistoryForDate(anchorDay));
+            assertNotNull(EraBountyCalibrator.resolve(deckKey, anchorDay));
+            assertEquals(EraBountyCalibrator.resolve(deckKey, anchorDay).benchmarkElo,
+                    EraBountyCalibrator.resolve(deckKey, reprintDay).benchmarkElo);
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+            EraBountyCalibrator.configureEloAnchorDates(null);
         }
     }
 

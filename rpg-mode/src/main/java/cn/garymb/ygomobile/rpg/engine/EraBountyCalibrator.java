@@ -783,17 +783,74 @@ public final class EraBountyCalibrator {
         return Collections.unmodifiableList(list);
     }
 
-    /** Runtime custom round-robin Elo snapshots keyed by effectiveDate (YYYY-MM-DD), synced with RpgProfile. */
+    /** Runtime custom round-robin Elo snapshots keyed by canonical Elo anchor date (YYYY-MM-DD). */
     private static final Map<String, EraSnapshot> CUSTOM_SNAPSHOTS = new TreeMap<>();
     /**
-     * Exact-date live Elo snapshots combining pure-AI baseline + that date's player-deck duels.
-     * NEVER carries forward to future dates so player duels on day D only affect day D's ranking.
+     * Live Elo snapshots combining pure-AI baseline + player-deck duels, keyed by canonical Elo
+     * anchor date (YYYY-MM-DD). Dates without new cards/rules/banlists/errata/AI roster changes
+     * bind directly to their preceding anchor date so reads & updates stay 100% synchronized.
      */
     private static final Map<String, EraSnapshot> DAILY_LIVE_SNAPSHOTS = new TreeMap<>();
     /** Cached human-readable display names for player deck IDs (player_deck:...). */
     private static final Map<String, String> PLAYER_DECK_DISPLAY_NAMES = new LinkedHashMap<>();
+    /** Sorted set of dates where the OCG meta or active AI roster changes; all other dates bind to floor(date). */
+    private static volatile java.util.TreeSet<String> ELO_ANCHOR_DATES = buildDefaultAnchorDates();
 
     private static final double SYNTHETIC_AI_BASE_GPP = 8.0;
+
+    private static java.util.TreeSet<String> buildDefaultAnchorDates() {
+        java.util.TreeSet<String> set = new java.util.TreeSet<>();
+        for (EraSnapshot snap : SNAPSHOTS) {
+            if (snap != null && snap.effectiveDate != null && !snap.effectiveDate.isEmpty()) {
+                set.add(snap.effectiveDate);
+            }
+        }
+        return set;
+    }
+
+    /**
+     * Configures the full set of OCG meta-change anchor dates (new card first releases, rule shifts,
+     * banlist changes, card errata revisions, and AI roster/deck changes) from {@code catalog}.
+     * Any timeline date NOT in this set binds its Elo directly to the latest preceding anchor date.
+     */
+    public static void configureEloAnchorDates(cn.garymb.ygomobile.rpg.model.RpgCatalog catalog) {
+        if (catalog == null) {
+            ELO_ANCHOR_DATES = buildDefaultAnchorDates();
+            return;
+        }
+        java.util.TreeSet<String> anchors = TimelineEngine.getEloMetaAnchorDates(
+                catalog, AiDeckGenerator.getDemoOpponents());
+        if (anchors.isEmpty()) {
+            ELO_ANCHOR_DATES = buildDefaultAnchorDates();
+        } else {
+            ELO_ANCHOR_DATES = anchors;
+        }
+    }
+
+    /**
+     * Resolves {@code currentDate} to its canonical Elo anchor date: if {@code currentDate} has
+     * no new card release, rule revision, banlist change, errata revision, or AI roster change,
+     * returns the latest preceding anchor date so both dates share & synchronously update one Elo.
+     */
+    public static String resolveEloAnchorDate(String currentDate) {
+        String norm = (currentDate != null && !currentDate.trim().isEmpty())
+                ? currentDate.trim()
+                : "1999-02-04";
+        java.util.TreeSet<String> anchors = ELO_ANCHOR_DATES;
+        if (anchors == null || anchors.isEmpty()) {
+            return norm;
+        }
+        String floor = anchors.floor(norm);
+        return floor != null ? floor : anchors.first();
+    }
+
+    /** Returns true if {@code currentDate} is bound to an earlier meta-anchor date rather than having its own Elo epoch. */
+    public static boolean isDateBoundToPreviousAnchor(String currentDate) {
+        String norm = (currentDate != null && !currentDate.trim().isEmpty())
+                ? currentDate.trim()
+                : "1999-02-04";
+        return !norm.equals(resolveEloAnchorDate(norm));
+    }
 
     /** Unified leaderboard entry for both AI opponents and player decks on a specific date. */
     public static final class RankedRating {
@@ -856,8 +913,9 @@ public final class EraBountyCalibrator {
             CUSTOM_SNAPSHOTS.clear();
             if (saved == null || saved.isEmpty()) return;
             for (Map.Entry<String, Map<String, RpgProfile.CustomEloEntry>> e : saved.entrySet()) {
-                String date = e.getKey() != null ? e.getKey().trim() : "";
-                if (date.isEmpty() || e.getValue() == null || e.getValue().isEmpty()) continue;
+                String rawDate = e.getKey() != null ? e.getKey().trim() : "";
+                if (rawDate.isEmpty() || e.getValue() == null || e.getValue().isEmpty()) continue;
+                String date = resolveEloAnchorDate(rawDate);
                 EraSnapshot snap = buildCustomEraSnapshot(date, e.getValue());
                 if (snap != null) {
                     CUSTOM_SNAPSHOTS.put(date, snap);
@@ -867,34 +925,72 @@ public final class EraBountyCalibrator {
     }
 
     /**
-     * Synchronizes both custom AI round-robin snapshots AND all per-date live player+AI Elo
-     * snapshots from {@link RpgProfile}. Call on startup, resume, and before duel settlement.
+     * Normalizes any legacy non-anchor dates inside {@link RpgProfile} into their canonical Elo
+     * anchor dates, then synchronizes both custom AI round-robin snapshots AND all per-anchor live
+     * player+AI Elo snapshots. Call on startup, resume, and before duel settlement.
      */
     public static void syncProfileSnapshots(RpgProfile profile) {
         if (profile == null) {
             clearCustomSnapshots();
             return;
         }
+        // Migrate any persisted non-anchor date entries into their canonical anchor dates
+        if (profile.customEloSnapshots != null && !profile.customEloSnapshots.isEmpty()) {
+            List<String> keys = new ArrayList<>(profile.customEloSnapshots.keySet());
+            for (String rawDate : keys) {
+                String anchor = resolveEloAnchorDate(rawDate);
+                if (!anchor.equals(rawDate)) {
+                    Map<String, RpgProfile.CustomEloEntry> entries = profile.customEloSnapshots.remove(rawDate);
+                    if (entries != null && !entries.isEmpty()) {
+                        profile.putCustomEloSnapshot(anchor, entries);
+                    }
+                }
+            }
+        }
+        if (profile.customAiPairMatrices != null && !profile.customAiPairMatrices.isEmpty()) {
+            List<String> keys = new ArrayList<>(profile.customAiPairMatrices.keySet());
+            for (String rawDate : keys) {
+                String anchor = resolveEloAnchorDate(rawDate);
+                if (!anchor.equals(rawDate)) {
+                    Map<String, int[]> mat = profile.customAiPairMatrices.remove(rawDate);
+                    if (mat != null && !mat.isEmpty()) {
+                        profile.putCustomAiPairMatrix(anchor, mat);
+                    }
+                }
+            }
+        }
+        if (profile.dailyPlayerEloHistory != null && !profile.dailyPlayerEloHistory.isEmpty()) {
+            List<String> keys = new ArrayList<>(profile.dailyPlayerEloHistory.keySet());
+            for (String rawDate : keys) {
+                String anchor = resolveEloAnchorDate(rawDate);
+                if (!anchor.equals(rawDate)) {
+                    profile.mergePlayerEloHistoryDate(rawDate, anchor);
+                }
+            }
+        }
+
         loadCustomSnapshots(profile.customEloSnapshots);
         synchronized (CUSTOM_SNAPSHOTS) {
             DAILY_LIVE_SNAPSHOTS.clear();
             PLAYER_DECK_DISPLAY_NAMES.clear();
         }
         if (profile.dailyPlayerEloHistory != null && !profile.dailyPlayerEloHistory.isEmpty()) {
-            for (String date : profile.dailyPlayerEloHistory.keySet()) {
+            List<String> dates = new ArrayList<>(profile.dailyPlayerEloHistory.keySet());
+            for (String date : dates) {
                 recomputeDailyEloWithPlayerHistory(date, profile);
             }
         }
     }
 
     /**
-     * Installs or updates a custom round-robin Elo snapshot for {@code effectiveDate}.
-     * Automatically recomputes Fisher-Jenks S/A/B/C/D tiers, rewards, AI sort order, and trend chart points.
+     * Installs or updates a custom round-robin Elo snapshot for {@code effectiveDate} (bound to its
+     * canonical Elo anchor date). Automatically recomputes Fisher-Jenks S/A/B/C/D tiers, rewards,
+     * AI sort order, and trend chart points.
      */
     public static void putCustomSnapshot(String effectiveDate,
                                          Map<String, RpgProfile.CustomEloEntry> customEntries) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return;
-        String date = effectiveDate.trim();
+        String date = resolveEloAnchorDate(effectiveDate);
         EraSnapshot snap = buildCustomEraSnapshot(date, customEntries);
         if (snap == null) return;
         synchronized (CUSTOM_SNAPSHOTS) {
@@ -952,39 +1048,44 @@ public final class EraBountyCalibrator {
 
     /**
      * Applies a finished AI round-robin {@link RoundRobinLeagueEngine.LeagueResult} as the active
-     * calibrated Elo snapshot for {@code effectiveDate}, returning the persistable map for {@link RpgProfile}.
+     * calibrated Elo snapshot for {@code effectiveDate} (bound to its canonical anchor date),
+     * returning the persistable map for {@link RpgProfile}.
      */
     public static Map<String, RpgProfile.CustomEloEntry> applyLeagueResult(
             String effectiveDate,
             RoundRobinLeagueEngine.LeagueResult result) {
         Map<String, RpgProfile.CustomEloEntry> entries = buildCustomEntriesFromLeague(result);
         if (!entries.isEmpty()) {
-            putCustomSnapshot(effectiveDate, entries);
+            putCustomSnapshot(resolveEloAnchorDate(effectiveDate), entries);
         }
         return entries;
     }
 
     /**
-     * Recomputes the exact-date Bradley-Terry Elo, Fisher-Jenks S~D tiers, and token bounties for
-     * {@code currentDate} by combining:
+     * Recomputes the Bradley-Terry Elo, Fisher-Jenks S~D tiers, and token bounties for
+     * {@code currentDate} (resolved to its canonical Elo anchor date) by combining:
      * <ol>
-     *   <li>The pure-AI baseline on {@code currentDate} (exact {@code customAiPairMatrices} if user
-     *       recalibrated this date, else BT-consistent 8-games/pair synthetic AI matrix matching
+     *   <li>The pure-AI baseline on that anchor date (exact {@code customAiPairMatrices} if user
+     *       recalibrated this anchor, else BT-consistent 8-games/pair synthetic AI matrix matching
      *       the active pure-AI baseline Elos), and</li>
-     *   <li>All accumulated player-deck-vs-AI matches recorded on {@code currentDate} in
+     *   <li>All accumulated player-deck-vs-AI matches recorded on that anchor date in
      *       {@link RpgProfile#dailyPlayerEloHistory} (each distinct player deck rated separately).</li>
      * </ol>
      *
-     * @return {@code true} if a live player+AI snapshot was computed and installed for {@code currentDate};
-     *         {@code false} if no player duels exist on {@code currentDate} (reverts to pure-AI baseline).
+     * @return {@code true} if a live player+AI snapshot was computed and installed for the anchor date;
+     *         {@code false} if no player duels exist on that anchor date (reverts to pure-AI baseline).
      */
     public static boolean recomputeDailyEloWithPlayerHistory(String currentDate, RpgProfile profile) {
-        String date = (currentDate != null && !currentDate.trim().isEmpty())
+        String rawDate = (currentDate != null && !currentDate.trim().isEmpty())
                 ? currentDate.trim()
                 : "1999-02-04";
+        String date = resolveEloAnchorDate(rawDate);
         if (profile == null) {
             removeDailyLiveSnapshot(date);
             return false;
+        }
+        if (!rawDate.equals(date)) {
+            profile.mergePlayerEloHistoryDate(rawDate, date);
         }
         Map<String, RpgProfile.PlayerDeckDailyEloHistory> deckHistMap =
                 profile.getPlayerEloHistoryForDate(date);
@@ -1082,7 +1183,7 @@ public final class EraBountyCalibrator {
             }
         }
 
-        // 2. Fold in all player-deck-vs-AI real duels recorded on this exact date
+        // 2. Fold in all player-deck-vs-AI real duels recorded on this anchor date
         for (int r = 0; r < k; r++) {
             RpgProfile.PlayerDeckDailyEloHistory hist = activePlayerDecks.get(r);
             int pIdx = m + r;
@@ -1139,19 +1240,21 @@ public final class EraBountyCalibrator {
         return true;
     }
 
-    /** Removes the exact-date live player+AI Elo snapshot for {@code effectiveDate}. */
+    /** Removes the live player+AI Elo snapshot for {@code effectiveDate} (resolved to its canonical anchor date). */
     public static boolean removeDailyLiveSnapshot(String effectiveDate) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        String date = resolveEloAnchorDate(effectiveDate);
         synchronized (CUSTOM_SNAPSHOTS) {
-            return DAILY_LIVE_SNAPSHOTS.remove(effectiveDate.trim()) != null;
+            return DAILY_LIVE_SNAPSHOTS.remove(date) != null;
         }
     }
 
-    /** Returns true if {@code effectiveDate} currently has a live player+AI recalculated snapshot. */
+    /** Returns true if {@code effectiveDate}'s canonical Elo anchor currently has a live player+AI snapshot. */
     public static boolean hasDailyLiveSnapshot(String effectiveDate) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        String date = resolveEloAnchorDate(effectiveDate);
         synchronized (CUSTOM_SNAPSHOTS) {
-            return DAILY_LIVE_SNAPSHOTS.containsKey(effectiveDate.trim());
+            return DAILY_LIVE_SNAPSHOTS.containsKey(date);
         }
     }
 
@@ -1170,11 +1273,12 @@ public final class EraBountyCalibrator {
         }
     }
 
-    /** Removes the custom Elo override for {@code effectiveDate}, reverting that date to built-in benchmarks. */
+    /** Removes the custom Elo override for {@code effectiveDate} (resolved to its canonical anchor date). */
     public static boolean removeCustomSnapshot(String effectiveDate) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        String date = resolveEloAnchorDate(effectiveDate);
         synchronized (CUSTOM_SNAPSHOTS) {
-            return CUSTOM_SNAPSHOTS.remove(effectiveDate.trim()) != null;
+            return CUSTOM_SNAPSHOTS.remove(date) != null;
         }
     }
 
@@ -1187,19 +1291,18 @@ public final class EraBountyCalibrator {
         }
     }
 
-    /** Returns true if an explicit user-recalibrated pure-AI Elo snapshot exists for {@code effectiveDate}. */
+    /** Returns true if an explicit user-recalibrated pure-AI Elo snapshot exists for {@code effectiveDate}'s anchor. */
     public static boolean hasCustomSnapshot(String effectiveDate) {
         if (effectiveDate == null || effectiveDate.trim().isEmpty()) return false;
+        String date = resolveEloAnchorDate(effectiveDate);
         synchronized (CUSTOM_SNAPSHOTS) {
-            return CUSTOM_SNAPSHOTS.containsKey(effectiveDate.trim());
+            return CUSTOM_SNAPSHOTS.containsKey(date);
         }
     }
 
     /** Returns true if the effective snapshot active at {@code currentDate} comes from user recalibration. */
     public static boolean isEffectiveSnapshotCustom(String currentDate) {
-        String date = (currentDate != null && !currentDate.trim().isEmpty())
-                ? currentDate.trim()
-                : "1999-02-04";
+        String date = resolveEloAnchorDate(currentDate);
         synchronized (CUSTOM_SNAPSHOTS) {
             if (CUSTOM_SNAPSHOTS.isEmpty()) return false;
             EraSnapshot latest = findLatestBaseSnapshotLocked(date);
@@ -1252,14 +1355,12 @@ public final class EraBountyCalibrator {
 
     /**
      * Resolves empirically calibrated token rewards and benchmark Elo for {@code participantId}
-     * (either an AI opponent ID or a player deck key {@code player_deck:...}) at {@code currentDate},
-     * or {@code null} if not active in the effective snapshot for {@code currentDate}.
+     * (either an AI opponent ID or a player deck key {@code player_deck:...}) at {@code currentDate}
+     * (resolved to its canonical Elo anchor date), or {@code null} if not active on that anchor.
      */
     public static RewardTriple resolve(String participantId, String currentDate) {
         if (participantId == null || participantId.isEmpty()) return null;
-        String date = (currentDate != null && !currentDate.trim().isEmpty())
-                ? currentDate.trim()
-                : "1999-02-04";
+        String date = resolveEloAnchorDate(currentDate);
         EraSnapshot effective;
         synchronized (CUSTOM_SNAPSHOTS) {
             effective = findEffectiveSnapshotLocked(date);
@@ -1271,12 +1372,10 @@ public final class EraBountyCalibrator {
 
     /**
      * Returns the complete unified leaderboard (all active AI opponents + any player decks that
-     * dueled on {@code currentDate}) sorted by Elo descending, with 1-based ranks assigned.
+     * dueled in {@code currentDate}'s Elo anchor epoch) sorted by Elo descending, with 1-based ranks.
      */
     public static List<RankedRating> getDailyLeaderboard(String currentDate) {
-        String date = (currentDate != null && !currentDate.trim().isEmpty())
-                ? currentDate.trim()
-                : "1999-02-04";
+        String date = resolveEloAnchorDate(currentDate);
         EraSnapshot effective;
         Map<String, String> playerNamesCopy;
         synchronized (CUSTOM_SNAPSHOTS) {

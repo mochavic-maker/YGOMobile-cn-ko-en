@@ -124,6 +124,9 @@ public final class RpgSessionManager {
 
         RpgRepository repo = new RpgRepository(context.getApplicationContext());
         RpgProfile profile = repo.loadProfile();
+        if (sCachedCatalog != null) {
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.configureEloAnchorDates(sCachedCatalog);
+        }
         cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
         DuelRewardEngine.RewardSettlement settlement =
                 DuelRewardEngine.settle(profile, opp, playerWon, isDraw);
@@ -131,15 +134,16 @@ public final class RpgSessionManager {
         String eloSummary = null;
         if (!wasTournament && canonDuelId == null && opp != null && isStandardAiOpponent(opp.id)) {
             String curDate = profile.currentTimelineDate;
+            String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
             profile.recordDailyBattleOutcome(curDate, playerWon, isDraw);
             RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeCal =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
-            profile.recordPlayerDeckEloMatch(curDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
-            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(curDate, profile);
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+            profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterCal =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
-            int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, curDate);
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+            int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
             if (afterCal != null) {
                 String deltaStr = "";
                 if (beforeCal != null) {
@@ -147,11 +151,12 @@ public final class RpgSessionManager {
                     if (diff > 0) deltaStr = " (+" + diff + ")";
                     else if (diff < 0) deltaStr = " (" + diff + ")";
                 }
-                String rankStr = rankInfo != null ? (" · 当日排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
-                eloSummary = "牌组「" + deckId.displayName + "」当日 Elo："
-                        + afterCal.benchmarkElo + deltaStr + " [" + afterCal.getTierLabel() + "级]" + rankStr;
+                String rankStr = rankInfo != null ? (" · 排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
+                String bindTag = !eloDate.equals(curDate) ? ("（同步绑定 " + eloDate + "）") : "";
+                eloSummary = "牌组「" + deckId.displayName + "」Elo："
+                        + afterCal.benchmarkElo + deltaStr + " [" + afterCal.getTierLabel() + "级]" + rankStr + bindTag;
                 cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("PLAYER_ELO",
-                        "manualDuel date=" + curDate + " deck=" + deckId.key
+                        "manualDuel date=" + curDate + " eloDate=" + eloDate + " deck=" + deckId.key
                                 + " opp=" + opp.id + " outcome=" + (isDraw ? "D" : (playerWon ? "W" : "L"))
                                 + " elo=" + afterCal.benchmarkElo + " tier=" + afterCal.getTierLabel()
                                 + (rankInfo != null ? (" rank=" + rankInfo[0] + "/" + rankInfo[1]) : ""));

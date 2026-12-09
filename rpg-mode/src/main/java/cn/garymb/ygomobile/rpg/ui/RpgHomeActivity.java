@@ -151,7 +151,6 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         repository = new RpgRepository(this);
         profile = repository.loadProfile();
-        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
         try {
             catalog = RpgCatalogLoader.loadFromAssets(this);
         } catch (IOException e) {
@@ -159,6 +158,8 @@ public class RpgHomeActivity extends AppCompatActivity {
             finish();
             return;
         }
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.configureEloAnchorDates(catalog);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
         profile.currentTimelineDate = TimelineEngine.clampDate(catalog, profile.currentTimelineDate);
         CraftingEngine.CraftResult legacySurplus = CraftingEngine.dismantleAllSurplus(profile, catalog);
         if (legacySurplus.success) {
@@ -496,6 +497,9 @@ public class RpgHomeActivity extends AppCompatActivity {
         super.onResume();
         if (repository != null) {
             profile = repository.loadProfile();
+            if (catalog != null) {
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.configureEloAnchorDates(catalog);
+            }
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.syncProfileSnapshots(profile);
             tabOrder = profile.getNormalizedTabOrder(TAB_COUNT);
             if (navTabAdapter != null) {
@@ -2092,25 +2096,29 @@ public class RpgHomeActivity extends AppCompatActivity {
         List<AiOpponent> opponents = new ArrayList<>(TimelineEngine.getAvailableOpponents(
                 AiDeckGenerator.getDemoOpponents(), profile.currentTimelineDate));
         final String curDate = profile.currentTimelineDate;
+        final String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
+        final boolean isBoundToPrevElo = !eloDate.equals(curDate);
         cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.sortOpponentsByEloDesc(opponents, curDate);
         StringBuilder activeLog = new StringBuilder();
         for (int idx = 0; idx < opponents.size(); idx++) {
             if (idx > 0) activeLog.append(',');
             activeLog.append(opponents.get(idx).id);
         }
-        final boolean isCustomElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(curDate);
-        final boolean hasPlayerLiveElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(curDate);
+        final boolean isCustomElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(eloDate);
+        final boolean hasPlayerLiveElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(eloDate);
         final RpgProfile.DailyBattleRecord dailyRec = profile.getDailyBattleRecord(curDate);
-        RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " activeCount=" + opponents.size()
+        RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " eloDate=" + eloDate
+                + " activeCount=" + opponents.size()
                 + " customElo=" + isCustomElo + " playerLiveElo=" + hasPlayerLiveElo
                 + " daily=" + dailyRec.wins + "W-" + dailyRec.losses + "L-" + dailyRec.draws + "D"
                 + " ids=[" + activeLog + "]");
+        String bindTag = isBoundToPrevElo ? (" · Elo绑定 " + eloDate) : "";
         String eloTag = hasPlayerLiveElo
                 ? " · ★含玩家实时Elo"
                 : (isCustomElo ? " · ★已重算" : "");
         layoutTabActions.addView(makeSubtleText("当日战绩：" + dailyRec.wins + " 胜 " + dailyRec.losses + " 负 "
                 + dailyRec.draws + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序"
-                + eloTag + "）"));
+                + bindTag + eloTag + "）"));
 
         LinearLayout topActionRow = new LinearLayout(this);
         topActionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2139,24 +2147,25 @@ public class RpgHomeActivity extends AppCompatActivity {
             recalcEloBtn.setLayoutParams(rlp);
             recalcEloBtn.setOnClickListener(v -> runAiRoundRobinEloRecalibration(batchTargets, curDate, 8));
             recalcEloBtn.setOnLongClickListener(v -> {
-                boolean hasCustom = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(curDate);
-                boolean hasPlayer = profile.hasPlayerEloHistoryForDate(curDate)
-                        || cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(curDate);
+                boolean hasCustom = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(eloDate);
+                boolean hasPlayer = profile.hasPlayerEloHistoryForDate(eloDate)
+                        || cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(eloDate);
                 if (!hasCustom && !hasPlayer) {
                     return false;
                 }
+                String targetDesc = isBoundToPrevElo ? (curDate + "（绑定节点 " + eloDate + "）") : eloDate;
                 new AlertDialog.Builder(this)
-                        .setTitle("↩ 恢复默认 Elo（" + curDate + "）")
-                        .setMessage("确认清除 " + curDate + " 的本地循环重算结果与当日玩家 Elo 历史对局，恢复内置默认 Elo、段位与奖金吗？")
+                        .setTitle("↩ 恢复默认 Elo（" + eloDate + "）")
+                        .setMessage("确认清除 " + targetDesc + " 的本地循环重算结果与玩家 Elo 历史对局，恢复内置默认 Elo、段位与奖金吗？")
                         .setPositiveButton("↩ 恢复默认", (d, w) -> {
-                            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(curDate);
-                            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeDailyLiveSnapshot(curDate);
-                            profile.removeCustomEloSnapshot(curDate);
-                            profile.removeCustomAiPairMatrix(curDate);
-                            profile.clearPlayerEloHistoryForDate(curDate);
+                            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeCustomSnapshot(eloDate);
+                            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeDailyLiveSnapshot(eloDate);
+                            profile.removeCustomEloSnapshot(eloDate);
+                            profile.removeCustomAiPairMatrix(eloDate);
+                            profile.clearPlayerEloHistoryForDate(eloDate);
                             saveProfileSafe();
-                            RpgDiagLog.log("ELO_RECALC", "restoreDefault date=" + curDate);
-                            Toast.makeText(this, "已恢复 " + curDate + " 的默认 Elo、段位与奖金", Toast.LENGTH_SHORT).show();
+                            RpgDiagLog.log("ELO_RECALC", "restoreDefault date=" + curDate + " eloDate=" + eloDate);
+                            Toast.makeText(this, "已恢复 " + eloDate + " 的默认 Elo、段位与奖金", Toast.LENGTH_SHORT).show();
                             refreshAll();
                         })
                         .setNegativeButton("取消", null)
@@ -2172,15 +2181,15 @@ public class RpgHomeActivity extends AppCompatActivity {
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(40), 1f);
         eloTrendBtn.setLayoutParams(clp);
         eloTrendBtn.setOnClickListener(v -> {
-            RpgDiagLog.log("ELO_CHART", "click Elo trend button date=" + curDate);
+            RpgDiagLog.log("ELO_CHART", "click Elo trend button date=" + curDate + " eloDate=" + eloDate);
             RpgAiEloTrendDialog.show(this, catalog, curDate);
         });
         topActionRow.addView(eloTrendBtn);
         layoutContent.addView(topActionRow);
 
-        // Unified daily leaderboard (AI opponents + any player decks that dueled on curDate)
+        // Unified leaderboard for current Elo epoch (AI opponents + player decks on eloDate)
         final List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating> leaderboard =
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getDailyLeaderboard(curDate);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getDailyLeaderboard(eloDate);
         final Map<String, cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating> rankById = new HashMap<>();
         final List<cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating> playerRanked = new ArrayList<>();
         for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating rr : leaderboard) {
@@ -2191,7 +2200,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         }
         if (!playerRanked.isEmpty()) {
             final RpgProfile.PlayerDeckIdentity activeDeckId = profile.resolveActivePlayerDeckIdentity();
-            final Map<String, RpgProfile.PlayerDeckDailyEloHistory> histMap = profile.getPlayerEloHistoryForDate(curDate);
+            final Map<String, RpgProfile.PlayerDeckDailyEloHistory> histMap = profile.getPlayerEloHistoryForDate(eloDate);
 
             LinearLayout playerCard = new LinearLayout(this);
             playerCard.setOrientation(LinearLayout.VERTICAL);
@@ -2209,7 +2218,10 @@ public class RpgHomeActivity extends AppCompatActivity {
             LinearLayout pHeadRow = new LinearLayout(this);
             pHeadRow.setOrientation(LinearLayout.HORIZONTAL);
             pHeadRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView pTitle = makeTitleText("🏅 当日玩家牌组 Elo 排名（" + playerRanked.size() + " 套已入榜）");
+            String playerCardTitle = isBoundToPrevElo
+                    ? ("🏅 玩家牌组 Elo 排名（绑定 " + eloDate + " · " + playerRanked.size() + " 套）")
+                    : ("🏅 当日玩家牌组 Elo 排名（" + playerRanked.size() + " 套已入榜）");
+            TextView pTitle = makeTitleText(playerCardTitle);
             pTitle.setTextColor(Color.parseColor("#93C5FD"));
             pTitle.setTextSize(13f);
             pTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -2991,20 +3003,22 @@ public class RpgHomeActivity extends AppCompatActivity {
                     Toast.makeText(this, "ocgcore 引擎未就绪，请稍后再试", Toast.LENGTH_LONG).show();
                     return;
                 }
+                final String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
                 DuelRewardEngine.RewardSettlement settlement =
                         DuelRewardEngine.settle(profile, opponent, report.sideAWon, report.isDraw);
                 profile.recordDailyBattleOutcome(curDate, report.sideAWon, report.isDraw);
                 profile.recordPlayerDeckEloMatch(
-                        curDate, deckId.key, deckId.displayName, opponent.id, report.sideAWon, report.isDraw);
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(curDate, profile);
+                        eloDate, deckId.key, deckId.displayName, opponent.id, report.sideAWon, report.isDraw);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
-                int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, curDate);
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+                int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
                 if (afterDeckCal != null) {
-                    RpgDiagLog.log("PLAYER_ELO", "quickDuel date=" + curDate + " deck=" + deckId.key
-                            + " opp=" + opponent.id + " outcome=" + (report.isDraw ? "D" : (report.sideAWon ? "W" : "L"))
+                    RpgDiagLog.log("PLAYER_ELO", "quickDuel date=" + curDate + " eloDate=" + eloDate
+                            + " deck=" + deckId.key + " opp=" + opponent.id
+                            + " outcome=" + (report.isDraw ? "D" : (report.sideAWon ? "W" : "L"))
                             + " elo=" + afterDeckCal.benchmarkElo + " tier=" + afterDeckCal.getTierLabel()
                             + (rankInfo != null ? (" rank=" + rankInfo[0] + "/" + rankInfo[1]) : ""));
                 }
@@ -3029,9 +3043,10 @@ public class RpgHomeActivity extends AppCompatActivity {
                         else if (diff < 0) deltaStr = " (" + diff + ")";
                     }
                     String rankStr = rankInfo != null ? (" · 排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
-                    sb.append("🏅 牌组「").append(deckId.displayName).append("」当日 Elo：")
+                    String bindStr = !eloDate.equals(curDate) ? ("（同步绑定 " + eloDate + "）") : "";
+                    sb.append("🏅 牌组「").append(deckId.displayName).append("」Elo：")
                             .append(afterDeckCal.benchmarkElo).append(deltaStr)
-                            .append(" [").append(afterDeckCal.getTierLabel()).append("级]").append(rankStr).append("\n");
+                            .append(" [").append(afterDeckCal.getTierLabel()).append("级]").append(rankStr).append(bindStr).append("\n");
                 }
                 sb.append("\n--- 真实 ocgcore 战报摘录 ---\n");
                 int limit = Math.min(report.logs.size(), 18);
@@ -3168,8 +3183,9 @@ public class RpgHomeActivity extends AppCompatActivity {
                     Toast.makeText(this, "ocgcore 引擎未就绪，请稍后再试", Toast.LENGTH_LONG).show();
                     return;
                 }
+                final String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
                 int totalEarned = 0;
                 int totalW = 0;
                 int totalL = 0;
@@ -3181,23 +3197,24 @@ public class RpgHomeActivity extends AppCompatActivity {
                     DuelRewardEngine.RewardSettlement st =
                             DuelRewardEngine.settle(profile, sOpp, w, d);
                     profile.recordDailyBattleOutcome(curDate, w, d);
-                    profile.recordPlayerDeckEloMatch(curDate, deckId.key, deckId.displayName, sOpp.id, w, d);
+                    profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, sOpp.id, w, d);
                     totalEarned += st.tokensEarned;
                     if (d) totalD++;
                     else if (w) totalW++;
                     else totalL++;
                 }
                 if (!settledOpps.isEmpty()) {
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(curDate, profile);
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
                 }
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, curDate);
-                int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, curDate);
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+                int[] rankInfo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
                 saveProfileSafe();
                 refreshAll();
 
                 int totalPlayed = settledOpps.size();
-                RpgDiagLog.log("BatchDuel", "done opponents=" + opponents.size()
+                RpgDiagLog.log("BatchDuel", "done date=" + curDate + " eloDate=" + eloDate
+                        + " opponents=" + opponents.size()
                         + " played=" + totalPlayed + " W=" + totalW + " L=" + totalL + " D=" + totalD
                         + " earned=" + totalEarned + " stoppedEarly=" + stoppedEarly
                         + " deckKey=" + deckId.key
@@ -3219,12 +3236,15 @@ public class RpgHomeActivity extends AppCompatActivity {
                         if (diff > 0) deltaStr = " (+" + diff + ")";
                         else if (diff < 0) deltaStr = " (" + diff + ")";
                     }
-                    String rankStr = rankInfo != null ? (" · 当日排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
-                    sb.append("\n🏅 当日 Elo 重算结果：\n")
+                    String rankStr = rankInfo != null ? (" · 排名 #" + rankInfo[0] + "/" + rankInfo[1]) : "";
+                    String bindNote = !eloDate.equals(curDate)
+                            ? ("• 当前日期无新卡/规则/勘误/限表变更，已同步更新绑定节点 " + eloDate + " 的全员 Elo、段位与奖金！\n")
+                            : "• 已按当日历史+本轮对局重算全员 Elo、段位、奖金并重新排序 AI 对手！\n";
+                    sb.append("\n🏅 Elo 重算结果：\n")
                             .append("• 牌组「").append(deckId.displayName).append("」：Elo ")
                             .append(afterDeckCal.benchmarkElo).append(deltaStr)
                             .append(" [").append(afterDeckCal.getTierLabel()).append("级]").append(rankStr).append("\n")
-                            .append("• 已按当日历史+本轮对局重算全员 Elo、段位、奖金并重新排序 AI 对手！\n");
+                            .append(bindNote);
                 }
                 sb.append("\n--- 各对手明细 ---\n");
                 for (int oi = 0; oi < opponents.size(); oi++) {
@@ -3387,19 +3407,21 @@ public class RpgHomeActivity extends AppCompatActivity {
             final String curDate,
             final RoundRobinLeagueEngine.LeagueResult result,
             final Map<String, cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple> beforeMap) {
+        final String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
+        final boolean isBound = !eloDate.equals(curDate);
         Map<String, RpgProfile.CustomEloEntry> customEntries =
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.applyLeagueResult(curDate, result);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.applyLeagueResult(eloDate, result);
         if (customEntries.isEmpty()) {
             Toast.makeText(this, "未生成有效 Elo 数据", Toast.LENGTH_SHORT).show();
             return;
         }
-        // Reset player-deck Elo history on curDate so pure-AI round-robin becomes the clean new baseline
-        boolean resetPlayerHistory = profile.clearPlayerEloHistoryForDate(curDate);
-        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeDailyLiveSnapshot(curDate);
+        // Reset player-deck Elo history on canonical eloDate so pure-AI round-robin becomes the clean new baseline
+        boolean resetPlayerHistory = profile.clearPlayerEloHistoryForDate(eloDate);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.removeDailyLiveSnapshot(eloDate);
         Map<String, int[]> aiPairMatrix =
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.extractAiPairMatrixFromLeague(result);
-        profile.putCustomEloSnapshot(curDate, customEntries);
-        profile.putCustomAiPairMatrix(curDate, aiPairMatrix);
+        profile.putCustomEloSnapshot(eloDate, customEntries);
+        profile.putCustomAiPairMatrix(eloDate, aiPairMatrix);
         saveProfileSafe();
         refreshAll();
 
@@ -3412,11 +3434,12 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         StringBuilder logSummary = new StringBuilder();
         StringBuilder sb = new StringBuilder();
+        String nodeLabel = isBound ? (curDate + "（绑定节点 " + eloDate + "）") : eloDate;
         sb.append(String.format(Locale.US,
                 "时间节点：%s · 完成 %d / %d 局（每对 %d 局 · 耗时 %.1fs）\n",
-                curDate, result.completedGames, result.totalGames, result.gamesPerPair, result.elapsedMs / 1000.0));
+                nodeLabel, result.completedGames, result.totalGames, result.gamesPerPair, result.elapsedMs / 1000.0));
         if (resetPlayerHistory) {
-            sb.append("已重置当日玩家 Elo 历史对局，并按纯 AI 循环赛重算：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
+            sb.append("已重置该环境节点玩家 Elo 历史对局，并按纯 AI 循环赛同步重算：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
         } else {
             sb.append("已同步更新：AI 列表排序、段位、Elo 分数、胜平负奖金与 Elo 趋势图！\n\n");
         }
@@ -3424,7 +3447,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         for (int i = 0; i < sorted.size(); i++) {
             RoundRobinLeagueEngine.Participant p = sorted.get(i);
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterCal =
-                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(p.id, curDate);
+                    cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(p.id, eloDate);
             cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeCal = beforeMap.get(p.id);
 
             String tierNow = afterCal != null ? afterCal.getTierLabel() : p.getTierLabel();
@@ -3456,7 +3479,8 @@ public class RpgHomeActivity extends AppCompatActivity {
             }
         }
 
-        RpgDiagLog.log("ELO_RECALC", "applied date=" + curDate + " games=" + result.completedGames
+        RpgDiagLog.log("ELO_RECALC", "applied date=" + curDate + " eloDate=" + eloDate
+                + " games=" + result.completedGames
                 + " elapsedMs=" + result.elapsedMs
                 + " resetPlayerHistory=" + resetPlayerHistory
                 + " aiPairs=" + aiPairMatrix.size()
@@ -3473,7 +3497,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         sv.addView(resTv);
 
         new AlertDialog.Builder(this)
-                .setTitle("🏆 Elo 与段位重算完成（" + curDate + "）")
+                .setTitle("🏆 Elo 与段位重算完成（" + eloDate + "）")
                 .setView(sv)
                 .setNeutralButton("📈 查看 Elo 趋势图", (d, w) ->
                         RpgAiEloTrendDialog.show(this, catalog, curDate))

@@ -438,6 +438,100 @@ public final class TimelineEngine {
         out.add(date);
     }
 
+    /**
+     * Returns sorted distinct dates within {@code [minTimelineDate, maxTimelineDate]} where the
+     * playable OCG competitive environment actually changes:
+     * <ul>
+     *   <li>At least one brand-new card has its earliest release on that date (pure reprint packs
+     *       and reprint promos with 0 new cards are excluded);</li>
+     *   <li>An OCG rule revision takes effect;</li>
+     *   <li>An OCG banlist takes effect;</li>
+     *   <li>An OCG card errata revision ({@code versionIndex >= 2}) takes effect; or</li>
+     *   <li>The active AI opponent roster or an AI opponent's era deck changes (unlock, retirement
+     *       day-after, or deck evolution).</li>
+     * </ul>
+     * Any other timeline date (reprint-only packs/events, anime episode dates, filler dates) binds
+     * its Elo (including player decks) directly to the latest preceding anchor date.
+     */
+    public static TreeSet<String> getEloMetaAnchorDates(RpgCatalog catalog, List<AiOpponent> opponents) {
+        TreeSet<String> dates = new TreeSet<>();
+        String minD = (catalog != null && catalog.minTimelineDate != null) ? catalog.minTimelineDate : "1999-02-04";
+        String maxD = (catalog != null && catalog.maxTimelineDate != null) ? catalog.maxTimelineDate : "2000-12-31";
+        addIfInRange(dates, minD, minD, maxD);
+        if (catalog != null) {
+            for (Integer cardId : catalog.getAllCardsMap().keySet()) {
+                if (cardId != null) {
+                    addIfInRange(dates, catalog.getEarliestReleaseDate(cardId), minD, maxD);
+                }
+            }
+            if (catalog.rules != null) {
+                for (OcgRuleSet r : catalog.rules) {
+                    addIfInRange(dates, r != null ? r.effectiveDate : null, minD, maxD);
+                }
+            }
+            if (catalog.banlists != null) {
+                for (OcgBanlist b : catalog.banlists) {
+                    addIfInRange(dates, b != null ? b.effectiveDate : null, minD, maxD);
+                }
+            }
+            for (String ed : CardErrataEngine.getErrataMilestonesInRange(catalog)) {
+                addIfInRange(dates, ed, minD, maxD);
+            }
+        }
+        if (opponents != null) {
+            for (AiOpponent opp : opponents) {
+                if (opp == null) continue;
+                addIfInRange(dates, opp.unlockDate, minD, maxD);
+                if (opp.activeWindows != null) {
+                    for (AiOpponent.ActiveWindow w : opp.activeWindows) {
+                        if (w == null) continue;
+                        addIfInRange(dates, w.startDate, minD, maxD);
+                        if (w.endDate != null && !w.endDate.trim().isEmpty()) {
+                            addIfInRange(dates, nextIsoDate(w.endDate.trim()), minD, maxD);
+                        }
+                    }
+                }
+                if (opp.deckEvolutions != null) {
+                    for (AiOpponent.EraDeckProfile ep : opp.deckEvolutions) {
+                        if (ep != null) addIfInRange(dates, ep.effectiveDate, minD, maxD);
+                    }
+                }
+            }
+        }
+        for (String builtIn : EraBountyCalibrator.getCalibratedMilestoneDates()) {
+            addIfInRange(dates, builtIn, minD, maxD);
+        }
+        return dates;
+    }
+
+    /** Resolves {@code currentDate} to its canonical Elo meta-anchor date (latest anchor {@code <= currentDate}). */
+    public static String resolveEloAnchorDate(RpgCatalog catalog, List<AiOpponent> opponents, String currentDate) {
+        String norm = (currentDate != null && !currentDate.trim().isEmpty()) ? currentDate.trim() : "1999-02-04";
+        TreeSet<String> anchors = getEloMetaAnchorDates(catalog, opponents);
+        if (anchors.isEmpty()) return norm;
+        String floor = anchors.floor(norm);
+        return floor != null ? floor : anchors.first();
+    }
+
+    private static String nextIsoDate(String isoDate) {
+        if (isoDate == null || isoDate.length() < 10) return null;
+        try {
+            int y = Integer.parseInt(isoDate.substring(0, 4));
+            int m = Integer.parseInt(isoDate.substring(5, 7));
+            int d = Integer.parseInt(isoDate.substring(8, 10));
+            java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+            cal.clear();
+            cal.set(y, m - 1, d);
+            cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
+            return String.format(java.util.Locale.US, "%04d-%02d-%02d",
+                    cal.get(java.util.Calendar.YEAR),
+                    cal.get(java.util.Calendar.MONTH) + 1,
+                    cal.get(java.util.Calendar.DAY_OF_MONTH));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     /** Returns the latest event date strictly earlier than {@code currentDate}, or {@code null} if none. */
     public static String getPreviousEventDate(List<String> eventDates, String currentDate) {
         if (eventDates == null || eventDates.isEmpty() || currentDate == null) return null;
