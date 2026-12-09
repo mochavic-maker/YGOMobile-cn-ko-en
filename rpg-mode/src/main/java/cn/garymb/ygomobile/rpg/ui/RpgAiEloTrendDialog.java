@@ -56,10 +56,11 @@ import cn.garymb.ygomobile.rpg.util.RpgDiagLog;
  */
 public final class RpgAiEloTrendDialog {
 
-    private static final String PRESET_TOP5 = "TOP5";
-    private static final String PRESET_TOP10 = "TOP10";
-    private static final String PRESET_CANON = "CANON";
-    private static final String PRESET_ALL = "ALL";
+    static final String PRESET_TOP5 = "TOP5";
+    static final String PRESET_TOP10 = "TOP10";
+    static final String PRESET_PLAYER = "PLAYER";
+    static final String PRESET_CANON = "CANON";
+    static final String PRESET_ALL = "ALL";
 
     private static final Set<String> CANON_CHARACTER_OPPONENTS = new HashSet<>(Arrays.asList(
             "ai_vol1_yugi",
@@ -204,13 +205,15 @@ public final class RpgAiEloTrendDialog {
             }
         }
         state.scrubIndex = initialScrub;
-        state.selectedIds = new LinkedHashSet<>(resolvePresetIds(state.snapshots, state.activePreset));
+        state.selectedIds = new LinkedHashSet<>(resolvePresetIds(state.snapshots, state.scrubIndex, state.activePreset));
         state.focusedId = null;
 
+        final boolean hasAnyPlayerDecksInTimeline = !collectPlayerDeckIds(allSnapshots).isEmpty();
         RpgDiagLog.log("ELO_CHART", "show curDate=" + safeCurDate
                 + " fullTimeline=" + state.fullTimeline
                 + " snapshots=" + state.snapshots.size()
                 + " preset=" + state.activePreset
+                + " hasPlayerDecks=" + hasAnyPlayerDecksInTimeline
                 + " selected=" + state.selectedIds.size());
 
         // Root modal container
@@ -239,7 +242,9 @@ public final class RpgAiEloTrendDialog {
         titleCol.addView(tvTitle);
 
         TextView tvSub = new TextView(activity);
-        tvSub.setText("实测循环赛 Bradley-Terry Elo · 滑动图表查看任意历史节点");
+        tvSub.setText(hasAnyPlayerDecksInTimeline
+                ? "AI 循环赛 + ⭐玩家牌组 Bradley-Terry Elo · 滑动查看任意节点"
+                : "实测循环赛 Bradley-Terry Elo · 滑动图表查看任意历史节点");
         tvSub.setTextColor(Color.parseColor("#94A3B8"));
         tvSub.setTextSize(11.5f);
         tvSub.setPadding(0, dp(activity, 2), 0, 0);
@@ -446,8 +451,10 @@ public final class RpgAiEloTrendDialog {
                 int color = getOpponentColor(oppId);
                 String name = getShortName(oppId, fullOpponentNames);
                 String deltaStr = "";
-                if (prevSnap != null && prevSnap.ratings.containsKey(oppId)) {
-                    int diff = rt.benchmarkElo - prevSnap.ratings.get(oppId).benchmarkElo;
+                EraBountyCalibrator.EloTimelineSnapshot refPrev = findPreviousSnapshotForParticipant(
+                        state.snapshots, idx, oppId);
+                if (refPrev != null && refPrev.ratings.containsKey(oppId)) {
+                    int diff = rt.benchmarkElo - refPrev.ratings.get(oppId).benchmarkElo;
                     if (diff > 0) deltaStr = " +" + diff;
                     else if (diff < 0) deltaStr = " " + diff;
                 }
@@ -523,7 +530,7 @@ public final class RpgAiEloTrendDialog {
                             state.focusedId = null;
                             if (state.activePreset != null) {
                                 state.selectedIds = new LinkedHashSet<>(
-                                        resolvePresetIds(state.snapshots, state.activePreset));
+                                        resolvePresetIds(state.snapshots, state.scrubIndex, state.activePreset));
                             }
                             RpgDiagLog.log("ELO_CHART", "scope=CURRENT snapshots=" + state.snapshots.size());
                             refreshAll[0].run();
@@ -536,11 +543,18 @@ public final class RpgAiEloTrendDialog {
                             if (state.fullTimeline) return;
                             state.fullTimeline = true;
                             state.snapshots = allSnapshots;
-                            state.scrubIndex = state.snapshots.size() - 1;
+                            int targetIdx = state.snapshots.size() - 1;
+                            for (int i = state.snapshots.size() - 1; i >= 0; i--) {
+                                if (state.snapshots.get(i).date.compareTo(safeCurDate) <= 0) {
+                                    targetIdx = i;
+                                    break;
+                                }
+                            }
+                            state.scrubIndex = targetIdx;
                             state.focusedId = null;
                             if (state.activePreset != null) {
                                 state.selectedIds = new LinkedHashSet<>(
-                                        resolvePresetIds(state.snapshots, state.activePreset));
+                                        resolvePresetIds(state.snapshots, state.scrubIndex, state.activePreset));
                             }
                             RpgDiagLog.log("ELO_CHART", "scope=FULL snapshots=" + state.snapshots.size());
                             refreshAll[0].run();
@@ -549,23 +563,29 @@ public final class RpgAiEloTrendDialog {
                 scopeScroll.setVisibility(View.GONE);
             }
 
-            String[][] presets = {
-                    {PRESET_TOP5, "Top 5"},
-                    {PRESET_TOP10, "Top 10"},
-                    {PRESET_CANON, "原著角色"},
-                    {PRESET_ALL, "全部选手"}
-            };
+            List<String> playerDeckIdsInScope = collectPlayerDeckIds(state.snapshots);
+            List<String[]> presets = new ArrayList<>();
+            presets.add(new String[]{PRESET_TOP5, "Top 5"});
+            presets.add(new String[]{PRESET_TOP10, "Top 10"});
+            if (!playerDeckIdsInScope.isEmpty()) {
+                presets.add(new String[]{PRESET_PLAYER, "⭐ 我的牌组(" + playerDeckIdsInScope.size() + ")"});
+            }
+            presets.add(new String[]{PRESET_CANON, "原著角色"});
+            presets.add(new String[]{PRESET_ALL, "全部选手"});
+
             for (final String[] p : presets) {
                 final String key = p[0];
                 final String label = p[1];
+                String pillHex = PRESET_PLAYER.equals(key) ? "#059669" : "#0D9488";
                 presetRow.addView(makeFilterPill(activity,
                         label,
                         key.equals(state.activePreset),
-                        "#0D9488",
+                        pillHex,
                         v -> {
                             state.activePreset = key;
                             state.focusedId = null;
-                            state.selectedIds = new LinkedHashSet<>(resolvePresetIds(state.snapshots, key));
+                            state.selectedIds = new LinkedHashSet<>(
+                                    resolvePresetIds(state.snapshots, state.scrubIndex, key));
                             RpgDiagLog.log("ELO_CHART", "preset=" + key + " selected=" + state.selectedIds.size());
                             refreshAll[0].run();
                         }));
@@ -642,6 +662,7 @@ public final class RpgAiEloTrendDialog {
                 div.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
                 legendTableCard.addView(div);
 
+                final boolean isPlayerDeck = cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(row.id);
                 final boolean selected = state.selectedIds.contains(row.id);
                 final boolean focused = row.id.equals(state.focusedId);
                 final int color = getOpponentColor(row.id);
@@ -654,6 +675,12 @@ public final class RpgAiEloTrendDialog {
 
                 if (focused) {
                     tr.setBackgroundColor(blendAlpha(color, 0x30));
+                } else if (isPlayerDeck && selected) {
+                    tr.setBackgroundColor(row.activeAtScrub
+                            ? Color.parseColor("#0F2A2E")
+                            : Color.parseColor("#0D2126"));
+                } else if (isPlayerDeck) {
+                    tr.setBackgroundColor(Color.parseColor("#0B1C22"));
                 } else if (selected && row.activeAtScrub) {
                     tr.setBackgroundColor((activeRowIdx % 2 == 0)
                             ? Color.parseColor("#111C31")
@@ -749,9 +776,15 @@ public final class RpgAiEloTrendDialog {
 
                 TextView tvName = new TextView(activity);
                 tvName.setText(getShortName(row.id, fullOpponentNames));
-                tvName.setTextColor(selected
-                        ? (row.activeAtScrub ? Color.parseColor("#F8FAFC") : Color.parseColor("#94A3B8"))
-                        : Color.parseColor("#64748B"));
+                if (isPlayerDeck && selected) {
+                    tvName.setTextColor(row.activeAtScrub
+                            ? Color.parseColor("#6EE7B7")
+                            : Color.parseColor("#34D399"));
+                } else {
+                    tvName.setTextColor(selected
+                            ? (row.activeAtScrub ? Color.parseColor("#F8FAFC") : Color.parseColor("#94A3B8"))
+                            : Color.parseColor("#64748B"));
+                }
                 tvName.setTextSize(12f);
                 tvName.setTypeface(null, (selected || focused) ? Typeface.BOLD : Typeface.NORMAL);
                 tvName.setSingleLine(true);
@@ -975,8 +1008,9 @@ public final class RpgAiEloTrendDialog {
 
     /**
      * Computes sorted 1-based ranking rows at {@code scrubIndex}, including rank delta
-     * ({@code prevRank - curRank}, positive = moved up) and Elo delta vs the previous milestone.
-     * Inactive opponents (not present at {@code scrubIndex}) are appended below in peak-Elo order
+     * ({@code prevRank - curRank}, positive = moved up) and Elo delta vs the previous milestone
+     * (or for player decks, vs the most recent earlier date on which that deck participated).
+     * Inactive participants (not present at {@code scrubIndex}) are appended below in peak-Elo order
      * so users can still toggle their historical curves on the chart.
      */
     static List<OpponentRow> buildRankingRows(
@@ -1001,6 +1035,10 @@ public final class RpgAiEloTrendDialog {
 
         Map<String, Integer> curRankMap = computeRankMap(curSnap);
         Map<String, Integer> prevRankMap = prevSnap != null ? computeRankMap(prevSnap) : Collections.<String, Integer>emptyMap();
+        Map<Integer, Map<String, Integer>> cachedRankMaps = new HashMap<>();
+        if (prevSnap != null) {
+            cachedRankMaps.put(idx - 1, prevRankMap);
+        }
 
         List<OpponentRow> activeList = new ArrayList<>();
         List<OpponentRow> inactiveList = new ArrayList<>();
@@ -1014,12 +1052,21 @@ public final class RpgAiEloTrendDialog {
                 Integer rankDelta = null;
                 Integer eloDelta = null;
                 boolean newlyEntered = false;
-                if (prevSnap != null) {
-                    EraBountyCalibrator.RewardTriple prevRt = prevSnap.ratings.get(id);
-                    Integer prevRank = prevRankMap.get(id);
-                    if (prevRt != null && prevRank != null) {
-                        rankDelta = prevRank - curRank;
-                        eloDelta = curElo - prevRt.benchmarkElo;
+                if (idx > 0) {
+                    int refIdx = findPreviousSnapshotIndexForParticipant(snapshots, idx, id);
+                    if (refIdx >= 0) {
+                        EraBountyCalibrator.EloTimelineSnapshot refSnap = snapshots.get(refIdx);
+                        EraBountyCalibrator.RewardTriple refRt = refSnap.ratings.get(id);
+                        Map<String, Integer> refRanks = cachedRankMaps.get(refIdx);
+                        if (refRanks == null) {
+                            refRanks = computeRankMap(refSnap);
+                            cachedRankMaps.put(refIdx, refRanks);
+                        }
+                        Integer refRank = refRanks.get(id);
+                        if (refRt != null && refRank != null) {
+                            rankDelta = refRank - curRank;
+                            eloDelta = curElo - refRt.benchmarkElo;
+                        }
                     } else {
                         newlyEntered = true;
                     }
@@ -1045,6 +1092,32 @@ public final class RpgAiEloTrendDialog {
         return merged;
     }
 
+    private static int findPreviousSnapshotIndexForParticipant(
+            List<EraBountyCalibrator.EloTimelineSnapshot> snapshots,
+            int curIdx,
+            String id) {
+        if (snapshots == null || curIdx <= 0 || id == null) return -1;
+        // For standard AI opponents, compare strictly against the immediately preceding milestone (curIdx - 1)
+        if (!cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(id)) {
+            return snapshots.get(curIdx - 1).ratings.containsKey(id) ? (curIdx - 1) : -1;
+        }
+        // For player decks, players may skip intermediate milestone dates; find the latest prior date played
+        for (int i = curIdx - 1; i >= 0; i--) {
+            if (snapshots.get(i).ratings.containsKey(id)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static EraBountyCalibrator.EloTimelineSnapshot findPreviousSnapshotForParticipant(
+            List<EraBountyCalibrator.EloTimelineSnapshot> snapshots,
+            int curIdx,
+            String id) {
+        int refIdx = findPreviousSnapshotIndexForParticipant(snapshots, curIdx, id);
+        return refIdx >= 0 ? snapshots.get(refIdx) : null;
+    }
+
     private static Map<String, Integer> computeRankMap(EraBountyCalibrator.EloTimelineSnapshot snap) {
         if (snap == null || snap.ratings == null || snap.ratings.isEmpty()) {
             return Collections.emptyMap();
@@ -1065,16 +1138,54 @@ public final class RpgAiEloTrendDialog {
         return ranks;
     }
 
-    private static List<String> resolvePresetIds(
+    /** Collects all distinct player deck IDs present in {@code snapshots}, sorted by peak Elo descending. */
+    static List<String> collectPlayerDeckIds(List<EraBountyCalibrator.EloTimelineSnapshot> snapshots) {
+        if (snapshots == null || snapshots.isEmpty()) return Collections.emptyList();
+        Map<String, Integer> peakElo = new LinkedHashMap<>();
+        for (EraBountyCalibrator.EloTimelineSnapshot snap : snapshots) {
+            if (snap == null || snap.ratings == null) continue;
+            for (Map.Entry<String, EraBountyCalibrator.RewardTriple> e : snap.ratings.entrySet()) {
+                if (cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(e.getKey())) {
+                    int elo = e.getValue().benchmarkElo;
+                    Integer cur = peakElo.get(e.getKey());
+                    if (cur == null || elo > cur) {
+                        peakElo.put(e.getKey(), elo);
+                    }
+                }
+            }
+        }
+        List<String> ids = new ArrayList<>(peakElo.keySet());
+        Collections.sort(ids, (a, b) -> {
+            int cmp = Integer.compare(peakElo.get(b), peakElo.get(a));
+            return cmp != 0 ? cmp : a.compareTo(b);
+        });
+        return ids;
+    }
+
+    static List<String> resolvePresetIds(
             List<EraBountyCalibrator.EloTimelineSnapshot> snapshots,
+            int scrubIndex,
             String preset) {
         if (snapshots == null || snapshots.isEmpty()) return Collections.emptyList();
-        EraBountyCalibrator.EloTimelineSnapshot last = snapshots.get(snapshots.size() - 1);
+        int safeIdx = Math.max(0, Math.min(scrubIndex, snapshots.size() - 1));
+        EraBountyCalibrator.EloTimelineSnapshot anchor = snapshots.get(safeIdx);
+        List<String> playerDecks = collectPlayerDeckIds(snapshots);
+        if (PRESET_PLAYER.equals(preset)) {
+            return !playerDecks.isEmpty()
+                    ? new ArrayList<>(playerDecks)
+                    : EraBountyCalibrator.getTopOpponentIdsAt(anchor, 5);
+        }
         if (PRESET_TOP5.equals(preset)) {
-            return EraBountyCalibrator.getTopOpponentIdsAt(last, 5);
+            LinkedHashSet<String> merged = new LinkedHashSet<>(
+                    EraBountyCalibrator.getTopOpponentIdsAt(anchor, 5));
+            merged.addAll(playerDecks);
+            return new ArrayList<>(merged);
         }
         if (PRESET_TOP10.equals(preset)) {
-            return EraBountyCalibrator.getTopOpponentIdsAt(last, 10);
+            LinkedHashSet<String> merged = new LinkedHashSet<>(
+                    EraBountyCalibrator.getTopOpponentIdsAt(anchor, 10));
+            merged.addAll(playerDecks);
+            return new ArrayList<>(merged);
         }
         Set<String> present = new LinkedHashSet<>();
         for (EraBountyCalibrator.EloTimelineSnapshot snap : snapshots) {
@@ -1085,7 +1196,7 @@ public final class RpgAiEloTrendDialog {
             for (String id : present) {
                 if (CANON_CHARACTER_OPPONENTS.contains(id)) out.add(id);
             }
-            return out.isEmpty() ? EraBountyCalibrator.getTopOpponentIdsAt(last, 5) : out;
+            return out.isEmpty() ? EraBountyCalibrator.getTopOpponentIdsAt(anchor, 5) : out;
         }
         return new ArrayList<>(present);
     }
@@ -1471,21 +1582,32 @@ public final class RpgAiEloTrendDialog {
             }
 
             List<String> drawOrder = new ArrayList<>();
+            List<String> playerOrder = new ArrayList<>();
             for (String id : selectedIds) {
-                if (!id.equals(highlightId)) drawOrder.add(id);
+                if (id.equals(highlightId)) continue;
+                if (cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(id)) {
+                    playerOrder.add(id);
+                } else {
+                    drawOrder.add(id);
+                }
             }
+            // Layer player decks above regular AI lines so player trajectories stay unmistakable
+            drawOrder.addAll(playerOrder);
             if (highlightId != null && selectedIds.contains(highlightId)) {
                 drawOrder.add(highlightId);
             }
 
             // 6. Draw smooth monotone cubic spline for each selected series
             for (String oppId : drawOrder) {
+                boolean isPlayerDeck = cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(oppId);
                 boolean isFocused = focusedId != null && focusedId.equals(oppId);
                 boolean isDimmed = focusedId != null && !isFocused;
                 boolean isHighlightArea = oppId.equals(highlightId);
                 int baseColor = getOpponentColor(oppId);
                 int strokeColor = isDimmed ? blendAlpha(baseColor, 0x30) : baseColor;
-                float strokeWidth = isFocused ? 3.1f * density : (isDimmed ? 1.3f * density : 2.2f * density);
+                float strokeWidth = isFocused
+                        ? (isPlayerDeck ? 3.4f : 3.1f) * density
+                        : (isDimmed ? 1.3f * density : (isPlayerDeck ? 2.7f : 2.2f) * density);
 
                 drawSeries(canvas, oppId, strokeColor, baseColor, strokeWidth, isHighlightArea && !isDimmed, plotTop, plotBottom);
             }
@@ -1564,8 +1686,30 @@ public final class RpgAiEloTrendDialog {
                                 float plotTop,
                                 float plotBottom) {
             int n = snapshots.size();
+            boolean isPlayerDeck = cn.garymb.ygomobile.rpg.model.RpgProfile.isPlayerDeckId(oppId);
             List<Float> runX = new ArrayList<>();
             List<Float> runY = new ArrayList<>();
+
+            if (isPlayerDeck) {
+                // Connect all dates on which this player deck dueled continuously across unplayed milestones,
+                // and mark each actual recorded date with a crisp glowing diamond node.
+                for (int i = 0; i < n; i++) {
+                    EraBountyCalibrator.RewardTriple rt = snapshots.get(i).ratings.get(oppId);
+                    if (rt != null) {
+                        runX.add(xForIndex(i));
+                        runY.add(yForElo(rt.benchmarkElo));
+                    }
+                }
+                if (runX.isEmpty()) return;
+                if (runX.size() >= 2) {
+                    flushRun(canvas, runX, runY, strokeColor, baseColor, strokeWidth, drawAreaFill, plotTop, plotBottom);
+                }
+                float r = (runX.size() == 1 ? 5.6f : 4.2f) * density;
+                for (int i = 0; i < runX.size(); i++) {
+                    drawDiamondNode(canvas, runX.get(i), runY.get(i), r, strokeColor, baseColor);
+                }
+                return;
+            }
 
             for (int i = 0; i < n; i++) {
                 EraBountyCalibrator.RewardTriple rt = snapshots.get(i).ratings.get(oppId);
@@ -1583,6 +1727,24 @@ public final class RpgAiEloTrendDialog {
             }
         }
 
+        private void drawDiamondNode(Canvas canvas,
+                                     float cx,
+                                     float cy,
+                                     float r,
+                                     int strokeColor,
+                                     int baseColor) {
+            dotFillPaint.setColor(blendAlpha(baseColor, 0x38));
+            canvas.drawCircle(cx, cy, r * 1.65f, dotFillPaint);
+            diamondPath.reset();
+            diamondPath.moveTo(cx, cy - r);
+            diamondPath.lineTo(cx + r, cy);
+            diamondPath.lineTo(cx, cy + r);
+            diamondPath.lineTo(cx - r, cy);
+            diamondPath.close();
+            dotFillPaint.setColor(strokeColor);
+            canvas.drawPath(diamondPath, dotFillPaint);
+        }
+
         private void flushRun(Canvas canvas,
                               List<Float> xs,
                               List<Float> ys,
@@ -1597,19 +1759,7 @@ public final class RpgAiEloTrendDialog {
 
             if (m == 1) {
                 // Single-day limited opponent (e.g. Tokyo Dome / Asia Champ 2000): render crisp diamond
-                float cx = xs.get(0);
-                float cy = ys.get(0);
-                float r = 5.2f * density;
-                dotFillPaint.setColor(blendAlpha(baseColor, 0x38));
-                canvas.drawCircle(cx, cy, r * 1.65f, dotFillPaint);
-                diamondPath.reset();
-                diamondPath.moveTo(cx, cy - r);
-                diamondPath.lineTo(cx + r, cy);
-                diamondPath.lineTo(cx, cy + r);
-                diamondPath.lineTo(cx - r, cy);
-                diamondPath.close();
-                dotFillPaint.setColor(strokeColor);
-                canvas.drawPath(diamondPath, dotFillPaint);
+                drawDiamondNode(canvas, xs.get(0), ys.get(0), 5.2f * density, strokeColor, baseColor);
                 return;
             }
 
