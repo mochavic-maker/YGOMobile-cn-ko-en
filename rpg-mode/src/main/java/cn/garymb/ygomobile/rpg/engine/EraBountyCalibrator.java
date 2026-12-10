@@ -1,6 +1,7 @@
 package cn.garymb.ygomobile.rpg.engine;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1509,13 +1510,19 @@ public final class EraBountyCalibrator {
         });
     }
 
-    /** Gaussian spread (in Elo points) controlling how tightly random matchmaking clusters around player Elo. */
+    /** Gaussian spread (in Elo points) controlling how tightly the Elo-proximity channel clusters around player Elo. */
     public static final double MATCHMAKING_ELO_SIGMA = 150.0;
+    /** Gaussian spread (in ordinal rank steps) controlling how tightly the rank-proximity channel clusters around player rank. */
+    public static final double MATCHMAKING_RANK_SIGMA = 1.8;
+    /** Mixture weight of the normalized Elo-proximity distribution. */
+    public static final double MATCHMAKING_ELO_MIX_WEIGHT = 0.50;
+    /** Mixture weight of the normalized Rank-proximity distribution. */
+    public static final double MATCHMAKING_RANK_MIX_WEIGHT = 0.50;
     /** Small non-zero floor so even distant opponents retain a tiny upset-match probability. */
     public static final double MATCHMAKING_WEIGHT_FLOOR = 0.02;
 
     /**
-     * Computes the unnormalized matchmaking selection weight for an AI opponent at {@code opponentElo}
+     * Computes the unnormalized Elo-proximity kernel weight for an AI opponent at {@code opponentElo}
      * against a player deck at {@code playerElo}: strictly higher the closer the two Elos are.
      */
     public static double computeMatchmakingWeight(int playerElo, int opponentElo) {
@@ -1525,8 +1532,118 @@ public final class EraBountyCalibrator {
     }
 
     /**
-     * Picks one AI opponent from {@code candidates} at random weighted by Elo proximity to
-     * {@code playerElo} on {@code currentDate} (closer Elo => higher match probability).
+     * Computes the unnormalized Rank-proximity kernel weight for an AI opponent at ordinal distance
+     * {@code rankDistance} from the player's virtual position in the sorted opponent pool.
+     */
+    public static double computeRankMatchmakingWeight(double rankDistance) {
+        double d = Math.abs(rankDistance);
+        double gaussian = Math.exp(-(d * d) / (2.0 * MATCHMAKING_RANK_SIGMA * MATCHMAKING_RANK_SIGMA));
+        return gaussian + MATCHMAKING_WEIGHT_FLOOR;
+    }
+
+    /**
+     * Computes the normalized matchmaking probability distribution over {@code opponentElos} using a
+     * 50/50 additive mixture of two normalized Gaussian kernels:
+     * <ul>
+     *   <li><b>Elo-proximity channel</b> ({@code P_elo}): favors opponents close in rating (prevents
+     *       over-matching a much weaker punching bag that happens to sit one rank below).</li>
+     *   <li><b>Rank-proximity channel</b> ({@code P_rank}): uses tie-aware mid-ranks in descending Elo
+     *       order and the player's continuous insertion position {@code countAbove - 0.5 + 0.5 * countEqual},
+     *       guaranteeing that immediate rank neighbors (e.g. #1 when you are #2 across a 300+ Elo cliff)
+     *       always keep a healthy challenge probability (~13%–18%).</li>
+     * </ul>
+     * The result is order-invariant with respect to {@code opponentElos} and sums to 1.0.
+     */
+    public static double[] computeMatchmakingProbabilitiesForElos(int[] opponentElos, int playerElo) {
+        if (opponentElos == null || opponentElos.length == 0) {
+            return new double[0];
+        }
+        int n = opponentElos.length;
+        if (n == 1) {
+            return new double[]{1.0};
+        }
+
+        // Sort indices by Elo descending (order-invariant tie-aware mid-ranks)
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> Integer.compare(opponentElos[b], opponentElos[a]));
+
+        double[] midIdx = new double[n];
+        int i = 0;
+        while (i < n) {
+            int j = i;
+            int refElo = opponentElos[order[i]];
+            while (j + 1 < n && opponentElos[order[j + 1]] == refElo) {
+                j++;
+            }
+            double avgPos = (i + j) * 0.5;
+            for (int k = i; k <= j; k++) {
+                midIdx[order[k]] = avgPos;
+            }
+            i = j + 1;
+        }
+
+        int countAbove = 0;
+        int countEqual = 0;
+        for (int e : opponentElos) {
+            if (e > playerElo) countAbove++;
+            else if (e == playerElo) countEqual++;
+        }
+        double playerPos = countAbove - 0.5 + 0.5 * countEqual;
+
+        double[] eloWeights = new double[n];
+        double[] rankWeights = new double[n];
+        double eloSum = 0.0;
+        double rankSum = 0.0;
+        for (int idx = 0; idx < n; idx++) {
+            eloWeights[idx] = computeMatchmakingWeight(playerElo, opponentElos[idx]);
+            rankWeights[idx] = computeRankMatchmakingWeight(midIdx[idx] - playerPos);
+            eloSum += eloWeights[idx];
+            rankSum += rankWeights[idx];
+        }
+
+        double[] probs = new double[n];
+        double total = 0.0;
+        for (int idx = 0; idx < n; idx++) {
+            double pElo = eloSum > 0.0 ? (eloWeights[idx] / eloSum) : (1.0 / n);
+            double pRank = rankSum > 0.0 ? (rankWeights[idx] / rankSum) : (1.0 / n);
+            probs[idx] = MATCHMAKING_ELO_MIX_WEIGHT * pElo + MATCHMAKING_RANK_MIX_WEIGHT * pRank;
+            total += probs[idx];
+        }
+        if (total > 0.0) {
+            for (int idx = 0; idx < n; idx++) {
+                probs[idx] /= total;
+            }
+        }
+        return probs;
+    }
+
+    /**
+     * Computes normalized hybrid (Elo-proximity + Rank-proximity) matchmaking probabilities
+     * aligned 1-to-1 with {@code candidates} on {@code currentDate}.
+     */
+    public static double[] computeMatchmakingProbabilities(
+            List<cn.garymb.ygomobile.rpg.model.AiOpponent> candidates,
+            int playerElo,
+            String currentDate) {
+        if (candidates == null || candidates.isEmpty()) {
+            return new double[0];
+        }
+        int n = candidates.size();
+        int[] elos = new int[n];
+        for (int i = 0; i < n; i++) {
+            cn.garymb.ygomobile.rpg.model.AiOpponent opp = candidates.get(i);
+            RewardTriple cal = opp != null ? resolve(opp.id, currentDate) : null;
+            elos[i] = cal != null ? cal.benchmarkElo : 1500;
+        }
+        return computeMatchmakingProbabilitiesForElos(elos, playerElo);
+    }
+
+    /**
+     * Picks one AI opponent from {@code candidates} at random using the hybrid Elo-proximity +
+     * Rank-proximity mixture distribution on {@code currentDate}.
      */
     public static cn.garymb.ygomobile.rpg.model.AiOpponent pickRandomMatchedOpponent(
             List<cn.garymb.ygomobile.rpg.model.AiOpponent> candidates,
@@ -1536,23 +1653,11 @@ public final class EraBountyCalibrator {
         if (candidates == null || candidates.isEmpty()) return null;
         if (candidates.size() == 1) return candidates.get(0);
         java.util.Random random = rng != null ? rng : new java.util.Random();
-        double[] weights = new double[candidates.size()];
-        double totalWeight = 0.0;
-        for (int i = 0; i < candidates.size(); i++) {
-            cn.garymb.ygomobile.rpg.model.AiOpponent opp = candidates.get(i);
-            RewardTriple cal = opp != null ? resolve(opp.id, currentDate) : null;
-            int oppElo = cal != null ? cal.benchmarkElo : 1500;
-            double w = opp != null ? computeMatchmakingWeight(playerElo, oppElo) : 0.0;
-            weights[i] = w;
-            totalWeight += w;
-        }
-        if (totalWeight <= 0.0) {
-            return candidates.get(random.nextInt(candidates.size()));
-        }
-        double roll = random.nextDouble() * totalWeight;
+        double[] probs = computeMatchmakingProbabilities(candidates, playerElo, currentDate);
+        double roll = random.nextDouble();
         double acc = 0.0;
         for (int i = 0; i < candidates.size(); i++) {
-            acc += weights[i];
+            acc += probs[i];
             if (roll <= acc) {
                 return candidates.get(i);
             }

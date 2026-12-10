@@ -2831,4 +2831,44 @@ public class RpgEnginesTest {
             cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.cancelActiveRpgDuel();
         }
     }
+
+    @Test
+    public void testHybridRankEloMatchmakingHandlesLargeEloCliffsAndOrderInvariance() {
+        // 1. Upward +450 Elo cliff: #2 player (1565) chasing runaway #1 (2015) must still get >= 12% match chance
+        int[] runawayTopPool = {2015, 1560, 1550, 1540, 1520, 1500, 1480, 1450, 1420, 1380, 1320, 1200};
+        double[] probsTop = EraBountyCalibrator.computeMatchmakingProbabilitiesForElos(runawayTopPool, 1565);
+        double sum = 0.0;
+        for (double p : probsTop) {
+            assertTrue(p > 0.0);
+            sum += p;
+        }
+        assertEquals(1.0, sum, 1e-9);
+        assertTrue("Immediate rank #1 across +450 Elo cliff should keep >= 12% probability, got " + probsTop[0],
+                probsTop[0] >= 0.12);
+        assertTrue("Immediate close-Elo peer #2 should remain highest", probsTop[1] > probsTop[0]);
+        assertTrue("Distant #12 should stay < 2%", probsTop[11] < 0.02);
+
+        // 2. Downward -646 Elo cliff (real 1999-06-01 distribution): 914 punching bag stays well below true peers
+        int[] cliffBelowPool = {1668, 1597, 1597, 1583, 1583, 1555, 914};
+        double[] probsBelow = EraBountyCalibrator.computeMatchmakingProbabilitiesForElos(cliffBelowPool, 1560);
+        assertEquals("Tied opponents must receive identical probabilities", probsBelow[1], probsBelow[2], 1e-12);
+        assertEquals("Tied opponents must receive identical probabilities", probsBelow[3], probsBelow[4], 1e-12);
+        assertTrue("Punching bag 646 Elo below must be matched far less often than close peer #6",
+                probsBelow[6] < probsBelow[5] * 0.55);
+        assertTrue("Punching bag 646 Elo below must be matched far less often than close peers #4/#5",
+                probsBelow[6] < probsBelow[4] * 0.60);
+
+        // 3. Top-of-ladder defending crown (+300 Elo above #1 AI): strictly prioritizes #1 > #2 > #3 > #12
+        double[] probsCrown = EraBountyCalibrator.computeMatchmakingProbabilitiesForElos(runawayTopPool, 2315);
+        assertTrue("#1 AI must be highest challenger", probsCrown[0] > probsCrown[1]);
+        assertTrue("#2 AI must beat #3 AI", probsCrown[1] > probsCrown[2]);
+        assertTrue("#2 AI must be much more frequent than #12 AI", probsCrown[1] > probsCrown[11] * 4.0);
+
+        // 4. Order-invariance: permuting input array preserves exact per-opponent probabilities
+        int[] shuffled = {1200, 1550, 2015, 1480, 1560, 1320, 1520, 1450, 1540, 1380, 1500, 1420};
+        double[] probsShuffled = EraBountyCalibrator.computeMatchmakingProbabilitiesForElos(shuffled, 1565);
+        assertEquals(probsTop[0], probsShuffled[2], 1e-12);  // 2015
+        assertEquals(probsTop[1], probsShuffled[4], 1e-12);  // 1560
+        assertEquals(probsTop[11], probsShuffled[0], 1e-12); // 1200
+    }
 }

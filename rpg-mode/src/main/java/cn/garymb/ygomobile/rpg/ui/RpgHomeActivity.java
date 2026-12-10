@@ -4756,6 +4756,8 @@ public class RpgHomeActivity extends AppCompatActivity {
         int playerElo = playerCal != null ? playerCal.benchmarkElo : 1500;
 
         Random rng = new Random();
+        double[] matchProbs = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator
+                .computeMatchmakingProbabilities(opponents, playerElo, eloDate);
         AiOpponent matched = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator
                 .pickRandomMatchedOpponent(opponents, playerElo, eloDate, rng);
         if (matched == null) {
@@ -4763,12 +4765,20 @@ public class RpgHomeActivity extends AppCompatActivity {
             return;
         }
 
+        double matchedProb = 0.0;
+        for (int i = 0; i < opponents.size() && i < matchProbs.length; i++) {
+            if (matched.id.equals(opponents.get(i).id)) {
+                matchedProb = matchProbs[i];
+                break;
+            }
+        }
         cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple oppCal =
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(matched.id, eloDate);
         int oppElo = oppCal != null ? oppCal.benchmarkElo : 1500;
         RpgDiagLog.log("RANDOM_DUEL", "match date=" + curDate + " eloDate=" + eloDate
                 + " deck=" + deckId.key + " playerElo=" + playerElo
                 + " matched=" + matched.id + " matchedElo=" + oppElo
+                + " hybridProb=" + String.format(java.util.Locale.US, "%.1f%%", matchedProb * 100.0)
                 + " pool=" + opponents.size());
 
         OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, curDate);
