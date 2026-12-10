@@ -2871,4 +2871,105 @@ public class RpgEnginesTest {
         assertEquals(probsTop[1], probsShuffled[4], 1e-12);  // 1560
         assertEquals(probsTop[11], probsShuffled[0], 1e-12); // 1200
     }
+
+    @Test
+    public void testConcurrentAiRandomRoundPairingCoversEveryAiWithoutSelfOrPlayerMatch() {
+        // Case A: 9 active AIs (1999-08-27) -> 1 played vs player, 8 remaining -> 4 clean disjoint pairs
+        String evenDate = "1999-08-27";
+        List<AiOpponent> opps9 = TimelineEngine.getAvailableOpponents(AiDeckGenerator.getDemoOpponents(), evenDate);
+        assertEquals(9, opps9.size());
+        String playerOpp9 = opps9.get(0).id;
+        List<EraBountyCalibrator.AiPairing> pairsEven = EraBountyCalibrator.pairRandomAiConcurrentRound(
+                opps9, playerOpp9, evenDate, new Random(101L));
+        assertEquals(4, pairsEven.size());
+        java.util.Set<String> seenEven = new java.util.HashSet<>();
+        for (EraBountyCalibrator.AiPairing p : pairsEven) {
+            assertFalse("No bonus match needed when remaining count is even", p.isBonusMatch);
+            assertNotEquals("AI must never pair with itself", p.sideA.id, p.sideB.id);
+            assertNotEquals(playerOpp9, p.sideA.id);
+            assertNotEquals(playerOpp9, p.sideB.id);
+            assertTrue("Disjoint pairing must not duplicate AI " + p.sideA.id, seenEven.add(p.sideA.id));
+            assertTrue("Disjoint pairing must not duplicate AI " + p.sideB.id, seenEven.add(p.sideB.id));
+        }
+        assertEquals(8, seenEven.size());
+
+        // Case B: 10 active AIs (1999-11-18) -> 1 played vs player, 9 remaining -> 4 disjoint + 1 bonus match
+        String oddDate = "1999-11-18";
+        List<AiOpponent> opps10 = TimelineEngine.getAvailableOpponents(AiDeckGenerator.getDemoOpponents(), oddDate);
+        assertEquals(10, opps10.size());
+        String playerOpp10 = opps10.get(0).id;
+        List<EraBountyCalibrator.AiPairing> pairsOdd = EraBountyCalibrator.pairRandomAiConcurrentRound(
+                opps10, playerOpp10, oddDate, new Random(202L));
+        assertEquals(5, pairsOdd.size());
+        int bonusCount = 0;
+        java.util.Set<String> seenOdd = new java.util.HashSet<>();
+        for (EraBountyCalibrator.AiPairing p : pairsOdd) {
+            assertNotEquals("AI must never pair with itself", p.sideA.id, p.sideB.id);
+            if (p.isBonusMatch) bonusCount++;
+            seenOdd.add(p.sideA.id);
+            seenOdd.add(p.sideB.id);
+        }
+        assertEquals(1, bonusCount);
+        for (AiOpponent opp : opps10) {
+            if (!opp.id.equals(playerOpp10)) {
+                assertTrue("Every remaining AI must be paired: missing " + opp.id, seenOdd.contains(opp.id));
+            }
+        }
+
+        // Case C: Minimal 2-AI pool -> 1 pairing between the 2 AIs
+        List<AiOpponent> twoOpps = opps9.subList(0, 2);
+        List<EraBountyCalibrator.AiPairing> pairsTwo = EraBountyCalibrator.pairRandomAiConcurrentRound(
+                twoOpps, twoOpps.get(0).id, evenDate, new Random(303L));
+        assertEquals(1, pairsTwo.size());
+        assertNotEquals(pairsTwo.get(0).sideA.id, pairsTwo.get(0).sideB.id);
+    }
+
+    @Test
+    public void testDailyAiRandomMatchesFoldIntoEloBountySortAndResetCleanly() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            final String day = "2000-07-13";
+            List<AiOpponent> opps = new ArrayList<>(
+                    TimelineEngine.getAvailableOpponents(AiDeckGenerator.getDemoOpponents(), day));
+            EraBountyCalibrator.sortOpponentsByEloDesc(opps, day);
+            AiOpponent topAi = opps.get(0);
+            AiOpponent bottomAi = opps.get(opps.size() - 1);
+
+            int topBefore = EraBountyCalibrator.resolve(topAi.id, day).benchmarkElo;
+            int botBefore = EraBountyCalibrator.resolve(bottomAi.id, day).benchmarkElo;
+
+            RpgProfile profile = new RpgProfile();
+            profile.currentTimelineDate = day;
+            // Record upset AI-vs-AI random-round wins for bottomAi over topAi
+            for (int i = 0; i < 6; i++) {
+                profile.recordDailyAiRandomMatch(day, bottomAi.id, topAi.id, true, false);
+            }
+            assertTrue(profile.hasDailyAiRandomMatchesForDate(day));
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            assertTrue(EraBountyCalibrator.hasDailyLiveSnapshot(day));
+
+            int topAfter = EraBountyCalibrator.resolve(topAi.id, day).benchmarkElo;
+            int botAfter = EraBountyCalibrator.resolve(bottomAi.id, day).benchmarkElo;
+            assertTrue("Underdog AI winning random-round matches must gain Elo (" + botBefore + " -> " + botAfter + ")",
+                    botAfter > botBefore + 15);
+            assertTrue("Favorite AI losing random-round matches must lose Elo (" + topBefore + " -> " + topAfter + ")",
+                    topAfter < topBefore - 15);
+
+            // Gson persistence + syncProfileSnapshots restores exact live Elo
+            com.google.gson.Gson gson = new com.google.gson.Gson();
+            RpgProfile restored = gson.fromJson(gson.toJson(profile), RpgProfile.class);
+            EraBountyCalibrator.clearCustomSnapshots();
+            EraBountyCalibrator.syncProfileSnapshots(restored);
+            assertEquals(botAfter, EraBountyCalibrator.resolve(bottomAi.id, day).benchmarkElo);
+            assertEquals(topAfter, EraBountyCalibrator.resolve(topAi.id, day).benchmarkElo);
+
+            // Clearing AI random matches cleanly reverts Elo back to baseline
+            assertTrue(restored.clearDailyAiRandomMatchesForDate(day));
+            assertFalse(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, restored));
+            assertEquals(botBefore, EraBountyCalibrator.resolve(bottomAi.id, day).benchmarkElo);
+            assertEquals(topBefore, EraBountyCalibrator.resolve(topAi.id, day).benchmarkElo);
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+        }
+    }
 }

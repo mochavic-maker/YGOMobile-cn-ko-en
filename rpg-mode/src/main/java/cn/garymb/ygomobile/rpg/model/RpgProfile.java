@@ -725,6 +725,98 @@ public class RpgProfile {
         return customAiPairMatrices.remove(date.trim()) != null;
     }
 
+    /**
+     * AI-vs-AI head-to-head matches played during concurrent random-duel rounds,
+     * keyed by Elo anchor date (YYYY-MM-DD) -> ("aiA|aiB" with aiA < aiB -> [winsA, winsB, draws]).
+     */
+    public Map<String, Map<String, int[]>> dailyAiRandomMatches = new LinkedHashMap<>();
+
+    public void recordDailyAiRandomMatch(String timelineDate,
+                                         String aiIdA,
+                                         String aiIdB,
+                                         boolean aWon,
+                                         boolean isDraw) {
+        if (aiIdA == null || aiIdA.trim().isEmpty()
+                || aiIdB == null || aiIdB.trim().isEmpty()
+                || aiIdA.equals(aiIdB)) {
+            return;
+        }
+        String date = normalizeTimelineDate(timelineDate);
+        if (dailyAiRandomMatches == null) {
+            dailyAiRandomMatches = new LinkedHashMap<>();
+        }
+        Map<String, int[]> byPair = dailyAiRandomMatches.get(date);
+        if (byPair == null) {
+            byPair = new LinkedHashMap<>();
+            dailyAiRandomMatches.put(date, byPair);
+        }
+        boolean aFirst = aiIdA.compareTo(aiIdB) < 0;
+        String pairKey = aFirst ? (aiIdA + "|" + aiIdB) : (aiIdB + "|" + aiIdA);
+        int[] rec = byPair.get(pairKey);
+        if (rec == null || rec.length < 3) {
+            rec = new int[3];
+            byPair.put(pairKey, rec);
+        }
+        if (isDraw) {
+            rec[2]++;
+        } else if (aWon) {
+            if (aFirst) rec[0]++;
+            else rec[1]++;
+        } else {
+            if (aFirst) rec[1]++;
+            else rec[0]++;
+        }
+    }
+
+    public Map<String, int[]> getDailyAiRandomMatchesForDate(String timelineDate) {
+        if (dailyAiRandomMatches == null) return java.util.Collections.emptyMap();
+        Map<String, int[]> map = dailyAiRandomMatches.get(normalizeTimelineDate(timelineDate));
+        return map != null ? map : java.util.Collections.emptyMap();
+    }
+
+    public boolean hasDailyAiRandomMatchesForDate(String timelineDate) {
+        Map<String, int[]> map = getDailyAiRandomMatchesForDate(timelineDate);
+        for (int[] rec : map.values()) {
+            if (rec != null && rec.length >= 3 && (rec[0] + rec[1] + rec[2]) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean clearDailyAiRandomMatchesForDate(String timelineDate) {
+        if (dailyAiRandomMatches == null) return false;
+        return dailyAiRandomMatches.remove(normalizeTimelineDate(timelineDate)) != null;
+    }
+
+    public boolean mergeDailyAiRandomMatchesDate(String fromDate, String toDate) {
+        if (dailyAiRandomMatches == null || fromDate == null || toDate == null) return false;
+        String src = normalizeTimelineDate(fromDate);
+        String dst = normalizeTimelineDate(toDate);
+        if (src.equals(dst)) return false;
+        Map<String, int[]> srcMap = dailyAiRandomMatches.remove(src);
+        if (srcMap == null || srcMap.isEmpty()) return false;
+        Map<String, int[]> dstMap = dailyAiRandomMatches.get(dst);
+        if (dstMap == null) {
+            dstMap = new LinkedHashMap<>();
+            dailyAiRandomMatches.put(dst, dstMap);
+        }
+        for (Map.Entry<String, int[]> e : srcMap.entrySet()) {
+            String pairKey = e.getKey();
+            int[] sRec = e.getValue();
+            if (pairKey == null || pairKey.isEmpty() || sRec == null || sRec.length < 3) continue;
+            int[] dRec = dstMap.get(pairKey);
+            if (dRec == null || dRec.length < 3) {
+                dRec = new int[3];
+                dstMap.put(pairKey, dRec);
+            }
+            dRec[0] += Math.max(0, sRec[0]);
+            dRec[1] += Math.max(0, sRec[1]);
+            dRec[2] += Math.max(0, sRec[2]);
+        }
+        return true;
+    }
+
     private static String normalizeTimelineDate(String timelineDate) {
         return (timelineDate != null && !timelineDate.trim().isEmpty())
                 ? timelineDate.trim()

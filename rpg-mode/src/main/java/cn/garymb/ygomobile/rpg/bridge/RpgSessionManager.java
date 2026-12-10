@@ -167,6 +167,14 @@ public final class RpgSessionManager {
             if (wasRandomMatch) {
                 String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
                 RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
+                java.util.Map<String, RatingSnapshot> beforeRatings = new java.util.LinkedHashMap<>();
+                for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating rr :
+                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getDailyLeaderboard(eloDate)) {
+                    if (rr != null && rr.id != null && !rr.id.isEmpty() && rr.triple != null) {
+                        beforeRatings.put(rr.id, new RatingSnapshot(
+                                rr.triple.benchmarkElo, rr.triple.getTierLabel(), rr.rank));
+                    }
+                }
                 cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
                         cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
                 int[] beforeDeckRank =
@@ -210,6 +218,7 @@ public final class RpgSessionManager {
                         opp.name,
                         opp.title,
                         oppDeckName,
+                        deckId.key,
                         deckId.displayName,
                         beforeDeckCal != null ? Integer.valueOf(beforeDeckCal.benchmarkElo) : null,
                         pAfterElo,
@@ -223,7 +232,8 @@ public final class RpgSessionManager {
                         oAfterTier,
                         beforeOppRank != null ? Integer.valueOf(beforeOppRank[0]) : null,
                         afterOppRank != null ? Integer.valueOf(afterOppRank[0]) : null,
-                        totalRanked
+                        totalRanked,
+                        beforeRatings
                 );
 
                 if (afterDeckCal != null) {
@@ -267,6 +277,18 @@ public final class RpgSessionManager {
         return settlement;
     }
 
+    public static class RatingSnapshot {
+        public final int elo;
+        public final String tier;
+        public final int rank;
+
+        public RatingSnapshot(int elo, String tier, int rank) {
+            this.elo = elo;
+            this.tier = tier;
+            this.rank = rank;
+        }
+    }
+
     public static class RandomDuelReveal {
         public final String timelineDate;
         public final String eloDate;
@@ -276,6 +298,7 @@ public final class RpgSessionManager {
         public final String opponentName;
         public final String opponentTitle;
         public final String opponentDeckName;
+        public final String playerDeckKey;
         public final String playerDeckName;
         public final Integer playerBeforeElo;
         public final int playerAfterElo;
@@ -290,6 +313,7 @@ public final class RpgSessionManager {
         public final Integer oppBeforeRank;
         public final Integer oppAfterRank;
         public final int totalRanked;
+        public final java.util.Map<String, RatingSnapshot> beforeRatings;
 
         public RandomDuelReveal(String timelineDate,
                                 String eloDate,
@@ -299,6 +323,7 @@ public final class RpgSessionManager {
                                 String opponentName,
                                 String opponentTitle,
                                 String opponentDeckName,
+                                String playerDeckKey,
                                 String playerDeckName,
                                 Integer playerBeforeElo,
                                 int playerAfterElo,
@@ -312,7 +337,8 @@ public final class RpgSessionManager {
                                 String oppAfterTier,
                                 Integer oppBeforeRank,
                                 Integer oppAfterRank,
-                                int totalRanked) {
+                                int totalRanked,
+                                java.util.Map<String, RatingSnapshot> beforeRatings) {
             this.timelineDate = timelineDate;
             this.eloDate = eloDate;
             this.playerWon = playerWon;
@@ -321,6 +347,7 @@ public final class RpgSessionManager {
             this.opponentName = opponentName;
             this.opponentTitle = opponentTitle;
             this.opponentDeckName = opponentDeckName;
+            this.playerDeckKey = playerDeckKey;
             this.playerDeckName = playerDeckName;
             this.playerBeforeElo = playerBeforeElo;
             this.playerAfterElo = playerAfterElo;
@@ -335,6 +362,29 @@ public final class RpgSessionManager {
             this.oppBeforeRank = oppBeforeRank;
             this.oppAfterRank = oppAfterRank;
             this.totalRanked = totalRanked;
+            this.beforeRatings = beforeRatings != null
+                    ? java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(beforeRatings))
+                    : java.util.Collections.emptyMap();
+        }
+
+        public RandomDuelReveal withUpdatedAfterRatings(int newPlayerAfterElo,
+                                                        String newPlayerAfterTier,
+                                                        Integer newPlayerAfterRank,
+                                                        int newOppAfterElo,
+                                                        String newOppAfterTier,
+                                                        Integer newOppAfterRank,
+                                                        int newTotalRanked) {
+            return new RandomDuelReveal(
+                    timelineDate, eloDate, playerWon, isDraw,
+                    opponentId, opponentName, opponentTitle, opponentDeckName,
+                    playerDeckKey, playerDeckName,
+                    playerBeforeElo, newPlayerAfterElo,
+                    playerBeforeTier, newPlayerAfterTier,
+                    playerBeforeRank, newPlayerAfterRank,
+                    oppBeforeElo, newOppAfterElo,
+                    oppBeforeTier, newOppAfterTier,
+                    oppBeforeRank, newOppAfterRank,
+                    newTotalRanked, beforeRatings);
         }
     }
 

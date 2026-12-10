@@ -969,17 +969,30 @@ public final class EraBountyCalibrator {
                 }
             }
         }
+        if (profile.dailyAiRandomMatches != null && !profile.dailyAiRandomMatches.isEmpty()) {
+            List<String> keys = new ArrayList<>(profile.dailyAiRandomMatches.keySet());
+            for (String rawDate : keys) {
+                String anchor = resolveEloAnchorDate(rawDate);
+                if (!anchor.equals(rawDate)) {
+                    profile.mergeDailyAiRandomMatchesDate(rawDate, anchor);
+                }
+            }
+        }
 
         loadCustomSnapshots(profile.customEloSnapshots);
         synchronized (CUSTOM_SNAPSHOTS) {
             DAILY_LIVE_SNAPSHOTS.clear();
             PLAYER_DECK_DISPLAY_NAMES.clear();
         }
+        java.util.Set<String> liveDates = new java.util.LinkedHashSet<>();
         if (profile.dailyPlayerEloHistory != null && !profile.dailyPlayerEloHistory.isEmpty()) {
-            List<String> dates = new ArrayList<>(profile.dailyPlayerEloHistory.keySet());
-            for (String date : dates) {
-                recomputeDailyEloWithPlayerHistory(date, profile);
-            }
+            liveDates.addAll(profile.dailyPlayerEloHistory.keySet());
+        }
+        if (profile.dailyAiRandomMatches != null && !profile.dailyAiRandomMatches.isEmpty()) {
+            liveDates.addAll(profile.dailyAiRandomMatches.keySet());
+        }
+        for (String date : liveDates) {
+            recomputeDailyEloWithPlayerHistory(date, profile);
         }
     }
 
@@ -1087,6 +1100,7 @@ public final class EraBountyCalibrator {
         }
         if (!rawDate.equals(date)) {
             profile.mergePlayerEloHistoryDate(rawDate, date);
+            profile.mergeDailyAiRandomMatchesDate(rawDate, date);
         }
         Map<String, RpgProfile.PlayerDeckDailyEloHistory> deckHistMap =
                 profile.getPlayerEloHistoryForDate(date);
@@ -1096,7 +1110,9 @@ public final class EraBountyCalibrator {
                 activePlayerDecks.add(h);
             }
         }
-        if (activePlayerDecks.isEmpty()) {
+        Map<String, int[]> aiRandomMatches = profile.getDailyAiRandomMatchesForDate(date);
+        boolean hasAiRandom = profile.hasDailyAiRandomMatchesForDate(date);
+        if (activePlayerDecks.isEmpty() && !hasAiRandom) {
             removeDailyLiveSnapshot(date);
             return false;
         }
@@ -1202,6 +1218,29 @@ public final class EraBountyCalibrator {
                 games[aiIdx][pIdx] += g;
                 rawWins[pIdx] += pw + 0.5 * pd;
                 rawWins[aiIdx] += pl + 0.5 * pd;
+            }
+        }
+
+        // 2b. Additively fold in AI-vs-AI concurrent random-round duels recorded on this anchor date
+        if (aiRandomMatches != null && !aiRandomMatches.isEmpty()) {
+            for (Map.Entry<String, int[]> e : aiRandomMatches.entrySet()) {
+                String pairKey = e.getKey();
+                int[] rec = e.getValue();
+                if (pairKey == null || rec == null || rec.length < 3) continue;
+                int sep = pairKey.indexOf('|');
+                if (sep <= 0 || sep >= pairKey.length() - 1) continue;
+                Integer idxA = idxById.get(pairKey.substring(0, sep));
+                Integer idxB = idxById.get(pairKey.substring(sep + 1));
+                if (idxA == null || idxB == null || idxA.equals(idxB)) continue;
+                int wa = Math.max(0, rec[0]);
+                int wb = Math.max(0, rec[1]);
+                int d = Math.max(0, rec[2]);
+                int g = wa + wb + d;
+                if (g <= 0) continue;
+                games[idxA][idxB] += g;
+                games[idxB][idxA] += g;
+                rawWins[idxA] += wa + 0.5 * d;
+                rawWins[idxB] += wb + 0.5 * d;
             }
         }
 
@@ -1663,6 +1702,108 @@ public final class EraBountyCalibrator {
             }
         }
         return candidates.get(candidates.size() - 1);
+    }
+
+    /** Represents one AI-vs-AI pairing in a concurrent random-duel league round. */
+    public static class AiPairing {
+        public final cn.garymb.ygomobile.rpg.model.AiOpponent sideA;
+        public final cn.garymb.ygomobile.rpg.model.AiOpponent sideB;
+        public final boolean isBonusMatch;
+
+        public AiPairing(cn.garymb.ygomobile.rpg.model.AiOpponent sideA,
+                         cn.garymb.ygomobile.rpg.model.AiOpponent sideB,
+                         boolean isBonusMatch) {
+            this.sideA = sideA;
+            this.sideB = sideB;
+            this.isBonusMatch = isBonusMatch;
+        }
+    }
+
+    /**
+     * Pairs all active AI opponents who did not face the player in this round into 1v1 non-player
+     * matches using the exact same hybrid Elo+Rank random matchmaking distribution
+     * ({@link #pickRandomMatchedOpponent}). When an odd number of AIs remain, the final AI is
+     * paired with a random non-player AI opponent from the full active pool ({@code isBonusMatch=true})
+     * so every active AI participates in the round.
+     */
+    public static List<AiPairing> pairRandomAiConcurrentRound(
+            List<cn.garymb.ygomobile.rpg.model.AiOpponent> activeOpponents,
+            String playerOpponentId,
+            String currentDate,
+            java.util.Random rng) {
+        List<AiPairing> pairings = new ArrayList<>();
+        if (activeOpponents == null || activeOpponents.size() < 2) {
+            return pairings;
+        }
+        java.util.Random random = rng != null ? rng : new java.util.Random();
+        List<cn.garymb.ygomobile.rpg.model.AiOpponent> allValid = new ArrayList<>();
+        List<cn.garymb.ygomobile.rpg.model.AiOpponent> pool = new ArrayList<>();
+        for (cn.garymb.ygomobile.rpg.model.AiOpponent opp : activeOpponents) {
+            if (opp == null || opp.id == null || opp.id.isEmpty()) continue;
+            allValid.add(opp);
+            if (playerOpponentId == null || !playerOpponentId.equals(opp.id)) {
+                pool.add(opp);
+            }
+        }
+        if (allValid.size() < 2) {
+            return pairings;
+        }
+        Collections.shuffle(pool, random);
+
+        while (pool.size() >= 2) {
+            cn.garymb.ygomobile.rpg.model.AiOpponent a = pool.remove(0);
+            RewardTriple calA = resolve(a.id, currentDate);
+            int eloA = calA != null ? calA.benchmarkElo : 1500;
+            cn.garymb.ygomobile.rpg.model.AiOpponent b = pickRandomMatchedOpponent(pool, eloA, currentDate, random);
+            if (b == null) {
+                b = pool.remove(0);
+            } else {
+                pool.remove(b);
+            }
+            RewardTriple calB = resolve(b.id, currentDate);
+            int eloB = calB != null ? calB.benchmarkElo : 1500;
+            if (eloB > eloA) {
+                pairings.add(new AiPairing(b, a, false));
+            } else {
+                pairings.add(new AiPairing(a, b, false));
+            }
+        }
+
+        if (pool.size() == 1) {
+            cn.garymb.ygomobile.rpg.model.AiOpponent leftover = pool.remove(0);
+            List<cn.garymb.ygomobile.rpg.model.AiOpponent> others = new ArrayList<>();
+            for (cn.garymb.ygomobile.rpg.model.AiOpponent opp : allValid) {
+                if (!opp.id.equals(leftover.id)) {
+                    others.add(opp);
+                }
+            }
+            if (!others.isEmpty()) {
+                RewardTriple calL = resolve(leftover.id, currentDate);
+                int eloL = calL != null ? calL.benchmarkElo : 1500;
+                cn.garymb.ygomobile.rpg.model.AiOpponent partner =
+                        pickRandomMatchedOpponent(others, eloL, currentDate, random);
+                if (partner != null) {
+                    RewardTriple calP = resolve(partner.id, currentDate);
+                    int eloP = calP != null ? calP.benchmarkElo : 1500;
+                    if (eloP > eloL) {
+                        pairings.add(new AiPairing(partner, leftover, true));
+                    } else {
+                        pairings.add(new AiPairing(leftover, partner, true));
+                    }
+                }
+            }
+        }
+
+        Collections.sort(pairings, (p1, p2) -> {
+            RewardTriple a1 = resolve(p1.sideA.id, currentDate);
+            RewardTriple b1 = resolve(p1.sideB.id, currentDate);
+            RewardTriple a2 = resolve(p2.sideA.id, currentDate);
+            RewardTriple b2 = resolve(p2.sideB.id, currentDate);
+            int max1 = Math.max(a1 != null ? a1.benchmarkElo : 1500, b1 != null ? b1.benchmarkElo : 1500);
+            int max2 = Math.max(a2 != null ? a2.benchmarkElo : 1500, b2 != null ? b2.benchmarkElo : 1500);
+            return Integer.compare(max2, max1);
+        });
+        return pairings;
     }
 
     private static int roundTo5(double value) {
