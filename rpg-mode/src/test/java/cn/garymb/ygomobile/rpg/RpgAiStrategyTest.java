@@ -4242,6 +4242,173 @@ public class RpgAiStrategyTest {
                 7, dlStrat.chooseIdleCmd(dlPrompt) & 0xFFFF);
     }
 
+    @Test
+    public void tornadoWallCounterplayManEaterBugTimingAndDarkHoleWallGuards() {
+        final int RAINBOW_FISH = 97687912;
+        final int AQUA_MADOOR = 85639257;
+        final int CURSE_OF_DRAGON = 28279543;
+        final int NEO_THE_MAGIC_SWORDSMAN = 50930991;
+        final int DARK_ASSAILANT_LIKE = 86988864; // 1600/1500 beater stand-in
+
+        // 1) Exact T32 replay: At 750 LP with Summoned Skull (2500) + Curse of Dragon (2000) + face-down
+        //    Man-Eater Bug (450/600) vs opponent's lone face-down Magician of Faith (no Tribute in hand),
+        //    MUST NOT Flip-Summon Man-Eater Bug into a lethal 450 ATK Attack-Position target!
+        RpgAiDuelState meb = new RpgAiDuelState(catalog, tributeRule, "2000-05-30");
+        meb.myProtocolPlayer = 1;
+        meb.turnPlayer = 0;
+        meb.turnCount = 32;
+        meb.phase = RpgAiDuelState.PHASE_MAIN1;
+        meb.lp[0] = 750;
+        meb.lp[1] = 22000;
+        placeMonster(meb, 0, 1, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(meb, 0, 2, CURSE_OF_DRAGON, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 1500);
+        placeMonster(meb, 0, 4, RpgAiCardKnowledge.MAN_EATER_BUG, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 450, 600);
+        placeMonster(meb, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        RpgAiStrategy mebStrat = new RpgAiStrategy(meb, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt mebPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        mebPrompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MAN_EATER_BUG, 1, 0, RpgAiDuelState.LOC_MZONE, 4, 0, 0, 0));
+        mebPrompt.canBattle = true;
+        mebPrompt.canEnd = true;
+        assertEquals("At 750 LP with strong beaters and only 1 opp Set monster, MUST NOT flip Man-Eater Bug (go BP = 6)!",
+                6, mebStrat.chooseIdleCmd(mebPrompt) & 0xFFFF);
+
+        // Contrast 1b: When opponent controls an unbeatable face-up 3000 ATK Blue-Eyes, MUST flip Man-Eater Bug even at 750 LP!
+        placeMonster(meb, 1, 2, RpgAiCardKnowledge.BLUE_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 2500);
+        assertEquals("Against unbeatable 3000 ATK Blue-Eyes, MUST flip Man-Eater Bug (opcode 2) to survive!",
+                2, mebStrat.chooseIdleCmd(mebPrompt) & 0xFFFF);
+
+        // 2) Exact T2 M2 replay: AI controls 1600/1500 beater, opponent controls lone face-up DEF Aqua Madoor (1200/2000)
+        //    in Main Phase 2 -> MUST NOT 2-for-1 self-nuke with Dark Hole!
+        RpgAiDuelState dh = new RpgAiDuelState(catalog, tributeRule, "2000-05-30");
+        dh.myProtocolPlayer = 1;
+        dh.turnPlayer = 0;
+        dh.turnCount = 2;
+        dh.phase = RpgAiDuelState.PHASE_MAIN2;
+        dh.lp[0] = 6600;
+        dh.lp[1] = 8000;
+        placeMonster(dh, 0, 2, DARK_ASSAILANT_LIKE, RpgAiDuelState.POS_FACEUP_ATTACK, 1600, 1500);
+        placeMonster(dh, 1, 2, AQUA_MADOOR, RpgAiDuelState.POS_FACEUP_DEFENSE, 1200, 2000);
+        addHandCard(dh, RpgAiCardKnowledge.DARK_HOLE);
+        RpgAiStrategy dhStrat = new RpgAiStrategy(dh, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt dhPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        dhPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.DARK_HOLE, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        dhPrompt.canBattle = false;
+        dhPrompt.canEnd = true;
+        assertEquals("In Main Phase 2 vs lone passive 1200/2000 DEF Aqua Madoor, MUST NOT self-nuke own 1600 beater with Dark Hole (End = 7)!",
+                7, dhStrat.chooseIdleCmd(dhPrompt) & 0xFFFF);
+
+        // 3) Active opponent Tornado Wall + Umi:
+        //    - Skip 0-damage empty-board direct attacks (End Phase = 7, not Battle Phase = 6)
+        //    - Skip Monster Reborn & Raigeki & vanilla/bluff over-extension when already controlling >=2 strong monsters
+        //    - Skip Snatch Steal against a weaker face-up monster we can already beat in battle
+        RpgAiDuelState tw = new RpgAiDuelState(catalog, tributeRule, "2000-05-30");
+        tw.myProtocolPlayer = 1;
+        tw.turnPlayer = 0;
+        tw.turnCount = 22;
+        tw.phase = RpgAiDuelState.PHASE_MAIN1;
+        tw.lp[0] = 1600;
+        tw.lp[1] = 17000;
+        // Opponent has face-up Umi (field slot 5) + face-up Tornado Wall (slot 2)
+        RpgAiDuelState.CardSlot oppUmi = new RpgAiDuelState.CardSlot();
+        oppUmi.code = RpgAiCardKnowledge.UMI;
+        oppUmi.controller = 1;
+        oppUmi.location = RpgAiDuelState.LOC_SZONE;
+        oppUmi.sequence = 5;
+        oppUmi.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        oppUmi.type = RpgAiDuelState.TYPE_SPELL;
+        tw.szone[1][5] = oppUmi;
+        RpgAiDuelState.CardSlot oppTw = new RpgAiDuelState.CardSlot();
+        oppTw.code = RpgAiCardKnowledge.TORNADO_WALL;
+        oppTw.controller = 1;
+        oppTw.location = RpgAiDuelState.LOC_SZONE;
+        oppTw.sequence = 2;
+        oppTw.position = RpgAiDuelState.POS_FACEUP_ATTACK;
+        oppTw.type = RpgAiDuelState.TYPE_TRAP;
+        tw.szone[1][2] = oppTw;
+        placeMonster(tw, 0, 1, RpgAiCardKnowledge.SUMMONED_SKULL, RpgAiDuelState.POS_FACEUP_ATTACK, 2500, 1200);
+        placeMonster(tw, 0, 2, CURSE_OF_DRAGON, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 1500);
+        addGraveCard(tw, 0, RpgAiCardKnowledge.SUMMONED_SKULL);
+        addHandCard(tw, RpgAiCardKnowledge.MONSTER_REBORN);
+        addHandCard(tw, RpgAiCardKnowledge.MYSTICAL_MOON);
+        addHandCard(tw, NEO_THE_MAGIC_SWORDSMAN);
+        RpgAiStrategy twStrat = new RpgAiStrategy(tw, null, "GOOD_STUFF");
+        assertTrue("hasOpponentActiveTornadoWall() MUST detect face-up Tornado Wall + Umi!",
+                twStrat.hasOpponentActiveTornadoWall());
+
+        RpgAiStrategy.IdleCmdPrompt twEmptyPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        twEmptyPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MONSTER_REBORN, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        twEmptyPrompt.ssetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MYSTICAL_MOON, 1, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        twEmptyPrompt.summonable.add(new RpgAiStrategy.CmdEntry(
+                NEO_THE_MAGIC_SWORDSMAN, 1, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 0));
+        twEmptyPrompt.canBattle = true;
+        twEmptyPrompt.canEnd = true;
+        assertEquals("Under active Tornado Wall with 2 strong monsters vs empty board, MUST hold Reborn/Neo/bluff and skip 0-dmg BP (End = 7)!",
+                7, twStrat.chooseIdleCmd(twEmptyPrompt) & 0xFFFF);
+
+        // Even if already in Battle Phase against an empty board under Tornado Wall, skip direct attack -> End (3)!
+        RpgAiStrategy.BattleCmdPrompt twBp = new RpgAiStrategy.BattleCmdPrompt();
+        twBp.attackable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SUMMONED_SKULL, 1, 0, RpgAiDuelState.LOC_MZONE, 1, 1, 0, 0));
+        twBp.canMain2 = false;
+        twBp.canEnd = true;
+        assertEquals("In Battle Phase vs empty board under active Tornado Wall, MUST skip 0-dmg direct attack (End = 3)!",
+                3, twStrat.chooseBattleCmd(twBp));
+
+        // Against opponent's weaker Rainbow Fish (2000 ATK) under Tornado Wall when we already control 2500 Summoned Skull:
+        // MUST NOT fire Snatch Steal (would feed +1000 LP/turn for 0 damage) — enter Battle Phase (6) to destroy it instead!
+        placeMonster(tw, 1, 2, RAINBOW_FISH, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 800);
+        RpgAiStrategy.IdleCmdPrompt twSnatchPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        twSnatchPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SNATCH_STEAL, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        twSnatchPrompt.canBattle = true;
+        twSnatchPrompt.canEnd = true;
+        assertEquals("Under Tornado Wall when Summoned Skull (2500) beats Rainbow Fish (2000), MUST hold Snatch Steal and enter BP (6)!",
+                6, twStrat.chooseIdleCmd(twSnatchPrompt) & 0xFFFF);
+
+        // Against opponent's lone face-down monster under Tornado Wall with 2 strong beaters: MUST hold Raigeki and enter BP (6)!
+        placeMonster(tw, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        RpgAiStrategy.IdleCmdPrompt twRaigekiPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        twRaigekiPrompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.RAIGEKI, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        twRaigekiPrompt.canBattle = true;
+        twRaigekiPrompt.canEnd = true;
+        assertEquals("Under Tornado Wall vs lone Set monster with 2 strong beaters, MUST conserve Raigeki and enter BP (6)!",
+                6, twStrat.chooseIdleCmd(twRaigekiPrompt) & 0xFFFF);
+
+        // 4) MST targeting under Tornado Wall: MUST snipe face-up Tornado Wall (idx 1) ahead of blind Set backrow (idx 0)!
+        RpgAiDuelState.CardSlot oppSetSt = new RpgAiDuelState.CardSlot();
+        oppSetSt.code = 0;
+        oppSetSt.controller = 1;
+        oppSetSt.location = RpgAiDuelState.LOC_SZONE;
+        oppSetSt.sequence = 0;
+        oppSetSt.position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        tw.szone[1][0] = oppSetSt;
+        tw.lastActivatingCode = RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON;
+        ByteBuffer mstSel = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        mstSel.put((byte) 1).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        mstSel.putInt(0).put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 0).put((byte) 0);
+        mstSel.putInt(RpgAiCardKnowledge.TORNADO_WALL).put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0);
+        mstSel.flip();
+        byte[] mstResp = twStrat.chooseSelectCard(mstSel);
+        assertEquals("MST MUST snipe face-up Tornado Wall (idx 1) ahead of random Set backrow (idx 0)!",
+                1, mstResp[1] & 0xFF);
+
+        // 5) Magician of Faith recovery under Tornado Wall: MUST recover Harpie's Feather Duster (idx 1) over Pot of Greed (idx 0)!
+        tw.lastActivatingCode = RpgAiCardKnowledge.MAGICIAN_OF_FAITH;
+        ByteBuffer mofSel = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        mofSel.put((byte) 1).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        mofSel.putInt(RpgAiCardKnowledge.POT_OF_GREED).put((byte) 1).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 0).put((byte) 0);
+        mofSel.putInt(RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER).put((byte) 1).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 1).put((byte) 0);
+        mofSel.flip();
+        byte[] mofResp = twStrat.chooseSelectCard(mofSel);
+        assertEquals("Under active Tornado Wall, Magician of Faith MUST recover Harpie's Feather Duster (idx 1) over Pot of Greed (idx 0)!",
+                1, mofResp[1] & 0xFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

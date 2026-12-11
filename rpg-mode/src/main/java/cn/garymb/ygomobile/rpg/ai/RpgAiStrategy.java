@@ -790,7 +790,56 @@ public class RpgAiStrategy {
         return null;
     }
 
+    /**
+     * Returns true when opponent controls a face-up Tornado Wall (龙卷海流壁) while Umi (海)
+     * is face-up on either side of the field and Traps are not negated by Jinzo / Royal Decree.
+     * Under active Tornado Wall, all battle damage to the opponent is reduced to 0.
+     */
+    public boolean hasOpponentActiveTornadoWall() {
+        if (!state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.TORNADO_WALL)) {
+            return false;
+        }
+        boolean umiOnField = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.UMI)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.UMI);
+        if (!umiOnField) {
+            return false;
+        }
+        if (state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.JINZO)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.JINZO)
+                || state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.ROYAL_DECREE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.ROYAL_DECREE)) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isBackrowRemovalSpell(int code) {
+        return code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                || code == RpgAiCardKnowledge.HEAVY_STORM
+                || code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON
+                || code == RpgAiCardKnowledge.DE_SPELL
+                || code == RpgAiCardKnowledge.BURNING_LAND
+                || code == RpgAiCardKnowledge.SPELL_SHATTERING_ARROW
+                || code == RpgAiCardKnowledge.GIANT_TRUNADE;
+    }
+
+    private int countMyStrongFaceUpMonsters() {
+        int count = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m != null && m.isFaceUp()
+                    && !RpgAiCardKnowledge.isSearcherMonster(m.code)
+                    && !RpgAiCardKnowledge.isFlipMonster(m.code)) {
+                int atk = getSlotEffectiveAtk(m);
+                if (atk >= state.eraTypicalLowerAtk) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
     private boolean hasHighValueFaceUpSpellTrapForTrunade() {
+        boolean oppTornadoWall = hasOpponentActiveTornadoWall();
         for (RpgAiDuelState.CardSlot s : state.getSpellTraps(1)) {
             if (s != null && s.isFaceUp()) {
                 int c = s.code;
@@ -804,7 +853,9 @@ public class RpgAiStrategy {
                         || c == RpgAiCardKnowledge.TOON_WORLD
                         || c == RpgAiCardKnowledge.MIRROR_WALL
                         || c == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED
-                        || c == RpgAiCardKnowledge.PREMATURE_BURIAL) {
+                        || c == RpgAiCardKnowledge.PREMATURE_BURIAL
+                        || c == RpgAiCardKnowledge.TORNADO_WALL
+                        || (oppTornadoWall && c == RpgAiCardKnowledge.UMI)) {
                     return true;
                 }
             }
@@ -867,7 +918,8 @@ public class RpgAiStrategy {
         // First Flip monsters (Man-Eater Bug / Hane-Hane / Needle Worm) debuted in Vol.3 (1999-05-27)
         boolean flipMonstersExist = state.currentTimelineDate.compareTo("1999-05-27") >= 0;
         boolean canAttackThisTurn = canAttackInBattlePhase(p);
-        boolean clearForLethal = canAttackThisTurn
+        boolean oppTornadoWall = hasOpponentActiveTornadoWall();
+        boolean clearForLethal = canAttackThisTurn && !oppTornadoWall
                 && (state.getTotalFaceUpAtk(0) + myBestInHand >= state.lp[1]);
 
         // 0a) Nobleman of Crossout (抹杀之使徒, CA): banish opponent's face-down Flip/wall monster cleanly!
@@ -919,7 +971,7 @@ public class RpgAiStrategy {
                     if (m.atk > myStrongestFaceUpAttackAtk) myStrongestFaceUpAttackAtk = m.atk;
                 }
             }
-            boolean stealForLethal = canAttackThisTurn
+            boolean stealForLethal = canAttackThisTurn && !oppTornadoWall
                     && oppMons.size() == 1
                     && (!faceUpOnlySteal || oppHasFaceUp)
                     && (state.getTotalFaceUpAtk(0) + cohHandAtk + oppStrongestAtk >= state.lp[1]);
@@ -927,22 +979,33 @@ public class RpgAiStrategy {
             // attacker on board (if not, Normal Summon our attacker FIRST so we don't walk into Trap Hole /
             // Solemn Judgment and waste Change of Heart; also never count a face-up DEF monster as ready!),
             // and hasAttackAfterSteal confirms our attacker can cleanly clear/attack after the steal!
-            boolean stealFaceDown = !faceUpOnlySteal && canAttackThisTurn && oppHasFaceDown
+            boolean stealFaceDown = !faceUpOnlySteal && canAttackThisTurn && !oppTornadoWall && oppHasFaceDown
                     && myFaceUpAttackers > 0;
             boolean stolenCanActSolo = oppMons.size() == 1
-                    ? oppStrongestAtk > 0
+                    ? (oppStrongestAtk > 0 && !oppTornadoWall)
                     : canBestStealableMonsterActAgainstRemainingOpp(oppMons);
             int myAttackerAfterSteal = Math.max(myStrongestFaceUpAttackAtk, cohHandAtk);
             boolean hasAttackAfterSteal = canAttackAfterStealingLegalTarget(oppMons, myAttackerAfterSteal, faceUpOnlySteal);
             int effectiveOppThreatForSteal = faceUpOnlySteal
                     ? Math.max(oppStrongestAtk, state.getStrongestFaceUpDef(1))
                     : oppStrongestThreat;
-            boolean stealRealThreat = canAttackThisTurn
-                    && oppHasFaceUp
-                    && hasAttackAfterSteal
-                    && (effectiveOppThreatForSteal >= myEffectiveBest
-                    || oppStrongestAtk >= state.eraTypicalLowerAtk)
-                    && (myFaceUpAttackers > 0 || cohHandAtk > 0 || stolenCanActSolo);
+            boolean stealRealThreat;
+            if (oppTornadoWall && coh.code == RpgAiCardKnowledge.SNATCH_STEAL) {
+                // Under opponent's active Tornado Wall, Snatch Steal deals 0 face damage while healing
+                // opponent +1000 LP every Standby Phase! Only use it defensively against a real threat
+                // our board cannot beat (or when immediately consuming it via Tribute/Cannon).
+                stealRealThreat = oppHasFaceUp
+                        && (effectiveOppThreatForSteal >= myEffectiveBest
+                        || myMons.isEmpty()
+                        || (!canAttackThisTurn && oppStrongestAtk >= state.lp[0] && myBestOnField < oppStrongestAtk));
+            } else {
+                stealRealThreat = canAttackThisTurn
+                        && oppHasFaceUp
+                        && hasAttackAfterSteal
+                        && (effectiveOppThreatForSteal >= myEffectiveBest
+                        || (!oppTornadoWall && oppStrongestAtk >= state.eraTypicalLowerAtk))
+                        && (myFaceUpAttackers > 0 || cohHandAtk > 0 || stolenCanActSolo);
+            }
             boolean wantForBattle = (stealForLethal && hasAttackAfterSteal && (oppHasFaceUp || myFaceUpAttackers > 0))
                     || (stealFaceDown && hasAttackAfterSteal)
                     || stealRealThreat;
@@ -1005,20 +1068,25 @@ public class RpgAiStrategy {
         // 2) Raigeki: one-sided wipe — preserve unless it earns real value (multi-kill, answers a face-up
         //    threat we can't beat in battle, protects a Boss/big direct push from a lone Set monster, or
         //    secures immediate lethal!). NEVER waste Limited Raigeki on a lone Set monster when we have
-        //    NO real attack follow-up (e.g. only Set Sangan/Witch on board & in hand, or under Swords / M2)!
+        //    NO real attack follow-up (e.g. only Set Sangan/Witch on board & in hand, or under Swords / M2),
+        //    nor under active Tornado Wall when we already control strong beaters (0 face damage anyway)!
         boolean loneFaceDown = oppMons.size() == 1 && oppHasFaceDown && !oppHasFaceUp;
         int myFollowUpAtk = state.getTotalFaceUpAtk(0) + myBestInHand;
         CmdEntry raigeki = findActivatable(p, RpgAiCardKnowledge.RAIGEKI);
         if (raigeki != null) {
             boolean worthIt;
             if (loneFaceDown) {
-                worthIt = clearForLethal
-                        || (canAttackThisTurn && flipMonstersExist && myEffectiveBest >= state.eraBossAtk)
-                        || (canAttackThisTurn && myFollowUpAtk >= 2500);
+                if (oppTornadoWall && countMyStrongFaceUpMonsters() >= 2) {
+                    worthIt = false;
+                } else {
+                    worthIt = clearForLethal
+                            || (canAttackThisTurn && !oppTornadoWall && flipMonstersExist && myEffectiveBest >= state.eraBossAtk)
+                            || (canAttackThisTurn && !oppTornadoWall && myFollowUpAtk >= 2500);
+                }
             } else {
                 worthIt = oppMons.size() >= 2
                         || oppStrongestThreat >= myEffectiveBest
-                        || (flipMonstersExist && oppHasFaceDown && canAttackThisTurn && myEffectiveBest >= state.eraBossAtk)
+                        || (flipMonstersExist && oppHasFaceDown && canAttackThisTurn && !oppTornadoWall && myEffectiveBest >= state.eraBossAtk)
                         || clearForLethal
                         || ((isExodiaStyle() || isBurnStyle()) && oppStrongestAtk >= state.eraTypicalLowerAtk);
             }
@@ -1294,6 +1362,21 @@ public class RpgAiStrategy {
             int myBestBoardPresence = Math.max(myBestOnField, myBestDefWall);
             // If we have valuable monsters and are NOT strictly outclassed, hold Dark Hole!
             if (myValuableCount > 0) {
+                boolean oppLonePassiveDefWall = oppMons.size() == 1
+                        && oppMons.get(0).isFaceUp()
+                        && oppMons.get(0).isDefensePos()
+                        && oppStrongestAtk <= myBestBoardPresence;
+                // NEVER go 2-for-1 blowing up our own valuable beater + Dark Hole just to clear a lone
+                // passive DEF wall (e.g. Aqua Madoor 1200/2000) that cannot even attack over our monster!
+                if (oppLonePassiveDefWall && !clearForLethal) {
+                    return false;
+                }
+                // In Main Phase 2, we cannot follow up with attacks: never self-nuke our own board if
+                // opponent's face-up ATK cannot threaten our monster and opponent isn't swarming us!
+                if (state.isMain2() && oppStrongestAtk <= myBestBoardPresence
+                        && oppMons.size() < myMons.size() + 2) {
+                    return false;
+                }
                 boolean strictlyOutclassed = oppStrongestThreat > myBestBoardPresence;
                 boolean heavilyOutnumbered = oppMons.size() >= myMons.size() + 2;
                 if (!strictlyOutclassed && !heavilyOutnumbered) {
@@ -1319,7 +1402,10 @@ public class RpgAiStrategy {
         if (oppMons.size() >= 2) return true;
         if (oppStrongestThreat >= myBestInHand) return true;
         if (clearForLethal) return true;
-        if (flipMonstersExist && hasFaceDownMonster(1) && myBestInHand >= state.eraBossAtk) return true;
+        if (flipMonstersExist && hasFaceDownMonster(1) && !hasOpponentActiveTornadoWall()
+                && myBestInHand >= state.eraBossAtk) {
+            return true;
+        }
         if ((isExodiaStyle() || isBurnStyle()) && oppStrongestThreat >= state.eraTypicalLowerAtk) return true;
         return false;
     }
@@ -1482,13 +1568,14 @@ public class RpgAiStrategy {
         if (p.reposable.isEmpty()) return null;
         int oppMons = state.getMonsters(1).size();
         int oppBackrow = state.getSpellTraps(1).size();
+        boolean oppTornadoWall = hasOpponentActiveTornadoWall();
 
         // Check whether flipping face-down positive-ATK monsters secures immediate lethal or low-LP open-board closeout
         // (e.g. face-down Cyber-Stein 700 / Sangan 1000 / Witch 1100 vs opponent empty board & 300 LP,
         // or 1-blocker overkill lethal like Dark Elf 2000 over 1200 + Cyber-Stein 700 >= 1100 LP!).
         boolean canAttackNow = canAttackInBattlePhase(p) && !state.isMain2()
                 && !state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
-        if (canAttackNow) {
+        if (canAttackNow && !oppTornadoWall) {
             int faceUpAtkTotal = state.getTotalFaceUpAtk(0);
             int safeFlipAtkSum = 0;
             CmdEntry firstSafeFlip = null;
@@ -1529,13 +1616,27 @@ public class RpgAiStrategy {
             }
         }
 
+        boolean canDisposeFlipped = hasUsableTributeSummonCandidate(p)
+                || hasFaceUpMonsterOnField(0, RpgAiCardKnowledge.CANNON_SOLDIER)
+                || hasFaceUpMonsterOnField(0, RpgAiCardKnowledge.CATAPULT_TURTLE);
+
         for (CmdEntry e : p.reposable) {
             RpgAiDuelState.CardSlot slot = state.getCard(0, e.location, e.sequence);
             if (slot == null || !slot.isFaceDown()) continue;
             int code = slot.code != 0 ? slot.code : e.code;
 
             if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH) {
-                if (state.hasGoodSpellInMyGrave()) return reposIdle(e);
+                boolean hasWallBreakerInGy = oppTornadoWall && hasBackrowRemovalSpellInMyGrave();
+                if (hasWallBreakerInGy) return reposIdle(e);
+                if (state.hasGoodSpellInMyGrave()) {
+                    // At critical low LP without immediate Tribute disposal, only expose 300 ATK
+                    // Magician of Faith to recover a truly high-impact Spell (score >= 80).
+                    if (state.lp[0] <= 1500 && !canDisposeFlipped
+                            && getBestSpellRecoveryScoreInMyGrave() < 80) {
+                        continue;
+                    }
+                    return reposIdle(e);
+                }
                 continue;
             }
             if (code == RpgAiCardKnowledge.MASK_OF_DARKNESS) {
@@ -1545,8 +1646,9 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.MAN_EATER_BUG
                     || code == RpgAiCardKnowledge.HANE_HANE
                     || code == RpgAiCardKnowledge.PENGUIN_SOLDIER) {
-                // CRITICAL: NEVER flip Man-Eater Bug on an empty opponent board!
-                if (oppMons >= 1) return reposIdle(e);
+                if (shouldFlipRemovalMonster(code, p, canAttackNow, oppTornadoWall, canDisposeFlipped)) {
+                    return reposIdle(e);
+                }
                 continue;
             }
             if (code == RpgAiCardKnowledge.ARMED_NINJA
@@ -1584,13 +1686,13 @@ public class RpgAiStrategy {
             int atk = state.getCardBaseAtk(code);
             int def = state.getCardBaseDef(code);
             boolean isStolen = slot.isStolenFromOpponent();
-            if (canAttackNow && oppMons == 0 && !isExodiaStyle() && !isMillStyle()
+            if (canAttackNow && !oppTornadoWall && oppMons == 0 && !isExodiaStyle() && !isMillStyle()
                     && atk >= 700 && (state.lp[1] <= 1500 || atk * 2 >= state.lp[1])) {
                 return reposIdle(e);
             }
             // Flip-summon Sangan (1000) / Witch of the Black Forest (1100) to push free direct damage
             // when dominating a board with 0 face-up enemy threats and 0 enemy backrow!
-            if (canAttackNow && !isExodiaStyle() && !isMillStyle() && !isBurnStyle()
+            if (canAttackNow && !oppTornadoWall && !isExodiaStyle() && !isMillStyle() && !isBurnStyle()
                     && state.lp[0] >= 3500
                     && (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST)
                     && (oppBackrow == 0 || state.lp[1] <= 3000)) {
@@ -1614,6 +1716,80 @@ public class RpgAiStrategy {
             }
         }
         return null;
+    }
+
+    /**
+     * Evaluates whether Flip-Summoning Man-Eater Bug (450/600), Hane-Hane (450/500), or
+     * Penguin Soldier (750/500) into face-up Attack Position is tactically safe and worthwhile.
+     * Prevents:
+     * <ul>
+     *   <li>Self-destructing/self-bouncing on an empty opponent board.</li>
+     *   <li>Exposing a 450–750 ATK Attack-Position target at critical low LP (e.g. 750 LP) when we
+     *       cannot Tribute/dispose of it or win this turn and opponent has no unbeatable face-up threat.</li>
+     *   <li>Wasting Flip removal on a lone Set monster under opponent's active Tornado Wall when we
+     *       already control strong beaters (save it for actual boss threats like Fortress Whale!).</li>
+     * </ul>
+     */
+    private boolean shouldFlipRemovalMonster(int code, IdleCmdPrompt p, boolean canAttackNow,
+                                             boolean oppTornadoWall, boolean canDisposeFlipped) {
+        List<RpgAiDuelState.CardSlot> oppList = state.getMonsters(1);
+        if (oppList.isEmpty()) {
+            return false; // CRITICAL: NEVER flip Man-Eater Bug on an empty opponent board!
+        }
+        int myAtk = state.getCardBaseAtk(code);
+        int removableCount = (code == RpgAiCardKnowledge.PENGUIN_SOLDIER) ? 2 : 1;
+        boolean canLethalThisTurn = !oppTornadoWall && canAttackNow
+                && oppList.size() <= removableCount
+                && (state.getTotalFaceUpAtk(0) + getBestPlayableSummonAtk(p) + myAtk >= state.lp[1]);
+        if (canLethalThisTurn) {
+            return true;
+        }
+
+        int myBestOtherCombat = Math.max(state.getStrongestAtk(0),
+                Math.max(getBestPlayableSummonAtk(p), getBestPlayableReviveOrSpSummonAtk(p)));
+        boolean oppHasFaceUp = false;
+        int oppStrongestFaceUpThreat = 0;
+        for (RpgAiDuelState.CardSlot om : oppList) {
+            if (om != null && om.isFaceUp()) {
+                oppHasFaceUp = true;
+                int v = om.effectiveCombatValue(state.eraEstimatedFaceDownDef);
+                if (v > oppStrongestFaceUpThreat) {
+                    oppStrongestFaceUpThreat = v;
+                }
+            }
+        }
+        boolean oppHasUnbeatableFaceUp = oppHasFaceUp
+                && oppStrongestFaceUpThreat >= state.eraTypicalLowerAtk
+                && oppStrongestFaceUpThreat >= myBestOtherCombat;
+        boolean oppThreatensLethal = state.getTotalFaceUpAtk(1) >= state.lp[0];
+        if (oppHasUnbeatableFaceUp || oppThreatensLethal) {
+            return true;
+        }
+
+        // Low-LP exposure guard: Flip Summoning leaves this monster in Attack Position for the entire
+        // opponent turn (cannot manually switch to DEF on the same turn). If LP is low enough that a
+        // standard Lv4 beater attacking our 450–750 ATK monster would kill us, hold it safely in Set DEF!
+        int lowLpThreshold = Math.max(1800, state.eraTopLowerAtk - myAtk + 300);
+        if (!canDisposeFlipped && myAtk <= 800 && state.lp[0] <= lowLpThreshold) {
+            return false;
+        }
+
+        // Under active Tornado Wall (0 battle damage to opponent), don't waste a Set Man-Eater Bug /
+        // Hane-Hane on a lone face-down monster when we already have strong beaters on board!
+        if (oppTornadoWall && !oppHasFaceUp && !canDisposeFlipped
+                && state.getStrongestAtk(0) >= state.eraTypicalLowerAtk) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean hasBackrowRemovalSpellInMyGrave() {
+        for (RpgAiDuelState.CardSlot c : state.grave[0]) {
+            if (c != null && isBackrowRemovalSpell(c.code)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1756,6 +1932,19 @@ public class RpgAiStrategy {
                     || (bestGraveAtk >= state.eraTypicalLowerAtk && state.getMonsters(0).isEmpty())
                     || hasSteinInGrave
                     || ((isExodiaStyle() || isDarkVirusStyle() || isBurnStyle()) && hasSearcherInGrave);
+            // Under opponent's active Tornado Wall, battle damage to opponent is 0: don't burn
+            // Monster Reborn just to over-extend a 3rd/4th beater into Dark Hole when we already
+            // dominate the board with >=2 strong face-up monsters (unless reviving Jinzo to shut off
+            // Tornado Wall itself, or reviving Cyber-Stein / Exodia/Burn/Virus searchers)!
+            boolean hasJinzoInGrave = hasCodeInMyGrave(RpgAiCardKnowledge.JINZO)
+                    || (!isPremature && hasCodeInOppGrave(RpgAiCardKnowledge.JINZO));
+            if (worthIt && hasOpponentActiveTornadoWall()
+                    && !hasJinzoInGrave && !hasSteinInGrave
+                    && !((isExodiaStyle() || isDarkVirusStyle() || isBurnStyle()) && hasSearcherInGrave)
+                    && countMyStrongFaceUpMonsters() >= 2
+                    && state.getStrongestAtk(0) >= state.getStrongestThreatValue(1)) {
+                worthIt = false;
+            }
             if (worthIt) {
                 return activateIdle(reborn);
             }
@@ -1905,7 +2094,8 @@ public class RpgAiStrategy {
             }
         }
         boolean canAttackThisTurn = canAttackInBattlePhase(p);
-        boolean bossWouldBeLethal = oppBoardEmpty && canAttackThisTurn
+        boolean oppTornadoWall = hasOpponentActiveTornadoWall();
+        boolean bossWouldBeLethal = oppBoardEmpty && canAttackThisTurn && !oppTornadoWall
                 && (state.getTotalFaceUpAtk(0) + bestBossAtk >= state.lp[1]);
         boolean preferTrapHoleBait = oppHasSetBackrow
                 && hasBossOrTribute
@@ -1919,6 +2109,13 @@ public class RpgAiStrategy {
         // (keeps the slot open for Flip/utility monsters, Change of Heart / Monster Reborn, and plays around board wipes).
         int freeMzone = state.getFreeMainMzoneCount(0);
         boolean reserveLastMonsterZone = (freeMzone == 1) && hasBoardAdvantage;
+        // Under opponent's active Tornado Wall (0 battle damage), once we already control >=2 strong
+        // face-up monsters dominating the board, avoid over-extending extra vanillas/walls into Dark Hole!
+        // Still allow Jinzo, burn outlets, Tribute upgrades, and wall-breaker search/recovery engines.
+        boolean holdOverextensionVsTornadoWall = oppTornadoWall && hasBoardAdvantage
+                && countMyStrongFaceUpMonsters() >= 2
+                && !hasStolen
+                && state.hand[0].size() <= 6;
         boolean hasSettableFlipOrUtility = false;
         if (reserveLastMonsterZone) {
             for (CmdEntry e : p.msetable) {
@@ -1950,20 +2147,22 @@ public class RpgAiStrategy {
                     score += 450;
                 }
             }
-            if (reserveLastMonsterZone && score >= 0) {
+            if ((reserveLastMonsterZone || holdOverextensionVsTornadoWall) && score >= 0) {
                 int atk = state.getCardBaseAtk(e.code);
                 int tributes = state.tributesNeededForLevel(state.getCardLevel(e.code));
-                boolean isLethalSummon = oppBoardEmpty && canAttackThisTurn
+                boolean isLethalSummon = oppBoardEmpty && canAttackThisTurn && !oppTornadoWall
                         && (state.getTotalFaceUpAtk(0) + atk >= state.lp[1]);
                 boolean isKeyEffectMonster = e.code == RpgAiCardKnowledge.CYBER_STEIN
                         || e.code == RpgAiCardKnowledge.LORD_OF_D
                         || e.code == RpgAiCardKnowledge.CANNON_SOLDIER
+                        || e.code == RpgAiCardKnowledge.CATAPULT_TURTLE
+                        || e.code == RpgAiCardKnowledge.JINZO
                         || e.code == RpgAiCardKnowledge.BARREL_DRAGON
                         || e.code == RpgAiCardKnowledge.TIME_WIZARD;
                 if (tributes == 0 && !isLethalSummon && !isKeyEffectMonster
                         && !RpgAiCardKnowledge.isFlipMonster(e.code)
                         && !RpgAiCardKnowledge.isSearcherMonster(e.code)) {
-                    if (hasSettableFlipOrUtility || atk <= myStrongestOnField) {
+                    if (holdOverextensionVsTornadoWall || hasSettableFlipOrUtility || atk <= myStrongestOnField) {
                         score = -200;
                     }
                 }
@@ -1980,7 +2179,19 @@ public class RpgAiStrategy {
         for (CmdEntry e : p.msetable) {
             int score = scoreMonsterSet(e, oppStrongest, oppStrongestFaceUpAtk, myStrongestOnField,
                     myBoardEmpty, oppBoardEmpty, hasBoardAdvantage, canAttackThisTurn);
-            if (reserveLastMonsterZone && score >= 0) {
+            if (holdOverextensionVsTornadoWall && score >= 0) {
+                boolean isWallBreakEngine = e.code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH
+                        || e.code == RpgAiCardKnowledge.SANGAN
+                        || e.code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST
+                        || e.code == RpgAiCardKnowledge.MORPHING_JAR
+                        || e.code == RpgAiCardKnowledge.SKELENGEL
+                        || e.code == RpgAiCardKnowledge.ARMED_NINJA
+                        || e.code == RpgAiCardKnowledge.TRAP_MASTER
+                        || e.code == RpgAiCardKnowledge.REAPER_OF_THE_CARDS;
+                if (!isWallBreakEngine) {
+                    score = -200;
+                }
+            } else if (reserveLastMonsterZone && score >= 0) {
                 boolean isUsefulSet = RpgAiCardKnowledge.isFlipMonster(e.code)
                         || RpgAiCardKnowledge.isSearcherMonster(e.code)
                         || e.code == RpgAiCardKnowledge.WALL_OF_ILLUSION
@@ -2025,6 +2236,7 @@ public class RpgAiStrategy {
         if (tributeEntry == null || tributesNeeded <= 0) return false;
         if (state.isMain2() || state.turnCount <= 1) return false;
         if (state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)) return false;
+        if (hasOpponentActiveTornadoWall()) return false;
 
         List<RpgAiDuelState.CardSlot> myMons = new ArrayList<>(state.getMonsters(0));
         if (myMons.size() < tributesNeeded) return false;
@@ -2178,11 +2390,12 @@ public class RpgAiStrategy {
         int equipBonusEarly = getBestHandEquipBonusFor(code);
         int effectiveAtkEarly = atk + equipBonusEarly;
         boolean oppSwordsActive = state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
+        boolean battleDmgBlocked = oppSwordsActive || hasOpponentActiveTornadoWall();
         // UNIVERSAL IMMEDIATE OPEN-BOARD LETHAL CHECK:
         // If Normal Summoning ANY non-tribute positive-ATK monster (Sangan, Witch, Cyber-Stein, Flip monster,
         // Kuriboh, Wall of Illusion, etc.) on an empty opponent board wins the game right now in Battle Phase,
         // ALWAYS Normal Summon it in Attack Position instead of Setting it face-down!
-        if (tributes == 0 && oppBoardEmpty && !state.isMain2() && canBattle && !oppSwordsActive
+        if (tributes == 0 && oppBoardEmpty && !state.isMain2() && canBattle && !battleDmgBlocked
                 && effectiveAtkEarly > 0
                 && (state.getTotalFaceUpAtk(0) + effectiveAtkEarly) >= state.lp[1]) {
             return 5500 + effectiveAtkEarly;
@@ -2275,7 +2488,7 @@ public class RpgAiStrategy {
         int score = effectiveAtk;
         // Open-board low-LP closeout: when opponent's board is empty and their LP is low (<= 2000 or <= 2x ATK),
         // push direct damage with Sangan / Witch / Cyber-Stein / beaters instead of passively Setting face-down!
-        if (tributes == 0 && oppBoardEmpty && !state.isMain2() && canBattle && !oppSwordsActive
+        if (tributes == 0 && oppBoardEmpty && !state.isMain2() && canBattle && !battleDmgBlocked
                 && !isExodiaStyle() && !isMillStyle()
                 && effectiveAtk >= 700 && (state.lp[1] <= 2000 || effectiveAtk * 2 >= state.lp[1])) {
             score += 1300;
@@ -2334,6 +2547,7 @@ public class RpgAiStrategy {
         // NEVER Set a monster face-down when Normal Summoning it in Attack Position wins immediately!
         if (tributes == 0 && oppBoardEmpty && !state.isMain2() && canBattle
                 && !state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                && !hasOpponentActiveTornadoWall()
                 && atk > 0 && (state.getTotalFaceUpAtk(0) + atk) >= state.lp[1]) {
             return -500;
         }
@@ -3171,7 +3385,8 @@ public class RpgAiStrategy {
         if (freeSzone >= 2
                 && countFaceDownBackrow(0) == 0
                 && !isExodiaStyle()
-                && !state.hasCardInHand(RpgAiCardKnowledge.HEAVY_STORM)) {
+                && !state.hasCardInHand(RpgAiCardKnowledge.HEAVY_STORM)
+                && !(hasOpponentActiveTornadoWall() && countMyStrongFaceUpMonsters() >= 1)) {
             CmdEntry bestBluff = null;
             int bestBluffScore = 0;
             for (CmdEntry e : p.ssetable) {
@@ -3437,64 +3652,71 @@ public class RpgAiStrategy {
     }
 
     public int chooseBattleCmd(BattleCmdPrompt p) {
+        boolean oppTornadoWall = hasOpponentActiveTornadoWall();
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         // Optional battle-phase trap / Quick-Play activations (Metalmorph / Reinforcements / Rush Recklessly / Limiter Removal)
         // before attacking ONLY if we control a face-up Attack-Position monster AND the buff wins combat or secures lethal!
-        for (CmdEntry e : p.activatable) {
-            if (e.code == RpgAiCardKnowledge.METALMORPH
-                    || e.code == RpgAiCardKnowledge.REINFORCEMENTS
-                    || e.code == RpgAiCardKnowledge.RUSH_RECKLESSLY) {
-                if (!p.attackable.isEmpty() && shouldActivateBattleBuffTrap(e.code, true)) {
-                    pendingActivatingCode = e.code;
-                    return e.index << 16; // BATTLECMD activate opcode = 0
-                }
-            } else if (e.code == RpgAiCardKnowledge.LIMITER_REMOVAL) {
-                if (!p.attackable.isEmpty() && shouldActivateLimiterRemoval()) {
-                    pendingActivatingCode = e.code;
-                    return e.index << 16;
+        if (!(oppTornadoWall && oppMons.isEmpty())) {
+            for (CmdEntry e : p.activatable) {
+                if (e.code == RpgAiCardKnowledge.METALMORPH
+                        || e.code == RpgAiCardKnowledge.REINFORCEMENTS
+                        || e.code == RpgAiCardKnowledge.RUSH_RECKLESSLY) {
+                    if (!p.attackable.isEmpty() && shouldActivateBattleBuffTrap(e.code, true)) {
+                        pendingActivatingCode = e.code;
+                        return e.index << 16; // BATTLECMD activate opcode = 0
+                    }
+                } else if (e.code == RpgAiCardKnowledge.LIMITER_REMOVAL) {
+                    if (!p.attackable.isEmpty() && shouldActivateLimiterRemoval()) {
+                        pendingActivatingCode = e.code;
+                        return e.index << 16;
+                    }
                 }
             }
         }
 
         if (!p.attackable.isEmpty()) {
-            List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
             if (oppMons.isEmpty()) {
-                // Direct attack! Attack with smallest FREE attacker first (classic Mirror Force / Waboku
-                // discipline AND avoids paying Dark Elf's 1000 LP when free monsters already secure lethal).
-                // NEVER declare a Dark Elf attack at LP <= 1000 (instant self-suicide before damage calc)!
-                CmdEntry smallestFree = null;
-                int minFreeAtk = Integer.MAX_VALUE;
-                CmdEntry smallestDarkElf = null;
-                int minDarkElfAtk = Integer.MAX_VALUE;
-                for (CmdEntry a : p.attackable) {
-                    int atk = getFieldMonsterAtk(0, a.sequence, a.code);
-                    if (a.code == RpgAiCardKnowledge.PANTHER_WARRIOR
-                            && !canPantherWarriorAttackProfitably(a.sequence, atk, true)) {
-                        continue;
-                    }
-                    if (a.code == RpgAiCardKnowledge.DARK_ELF) {
-                        if (state.lp[0] <= 1000) {
+                // Under opponent's active Tornado Wall, direct attacks deal 0 damage and only risk
+                // running into Mirror Force / Magic Cylinder / Waboku — skip direct attacks cleanly!
+                if (!oppTornadoWall) {
+                    // Direct attack! Attack with smallest FREE attacker first (classic Mirror Force / Waboku
+                    // discipline AND avoids paying Dark Elf's 1000 LP when free monsters already secure lethal).
+                    // NEVER declare a Dark Elf attack at LP <= 1000 (instant self-suicide before damage calc)!
+                    CmdEntry smallestFree = null;
+                    int minFreeAtk = Integer.MAX_VALUE;
+                    CmdEntry smallestDarkElf = null;
+                    int minDarkElfAtk = Integer.MAX_VALUE;
+                    for (CmdEntry a : p.attackable) {
+                        int atk = getFieldMonsterAtk(0, a.sequence, a.code);
+                        if (a.code == RpgAiCardKnowledge.PANTHER_WARRIOR
+                                && !canPantherWarriorAttackProfitably(a.sequence, atk, true)) {
                             continue;
                         }
-                        boolean isImmediateLethal = atk >= state.lp[1];
-                        if (state.lp[0] <= 2000 && !isImmediateLethal) {
+                        if (a.code == RpgAiCardKnowledge.DARK_ELF) {
+                            if (state.lp[0] <= 1000) {
+                                continue;
+                            }
+                            boolean isImmediateLethal = atk >= state.lp[1];
+                            if (state.lp[0] <= 2000 && !isImmediateLethal) {
+                                continue;
+                            }
+                            if (atk < minDarkElfAtk) {
+                                minDarkElfAtk = atk;
+                                smallestDarkElf = a;
+                            }
                             continue;
                         }
-                        if (atk < minDarkElfAtk) {
-                            minDarkElfAtk = atk;
-                            smallestDarkElf = a;
+                        if (atk < minFreeAtk) {
+                            minFreeAtk = atk;
+                            smallestFree = a;
                         }
-                        continue;
                     }
-                    if (atk < minFreeAtk) {
-                        minFreeAtk = atk;
-                        smallestFree = a;
+                    CmdEntry chosen = smallestFree != null ? smallestFree : smallestDarkElf;
+                    if (chosen != null) {
+                        pendingAttackerSeq = chosen.sequence;
+                        pendingAttackTargetSeq = -1;
+                        return (chosen.index << 16) + 1;
                     }
-                }
-                CmdEntry chosen = smallestFree != null ? smallestFree : smallestDarkElf;
-                if (chosen != null) {
-                    pendingAttackerSeq = chosen.sequence;
-                    pendingAttackTargetSeq = -1;
-                    return (chosen.index << 16) + 1;
                 }
             } else {
                 // Find best profitable (attacker, target) pairing among attackable monsters.
@@ -6555,6 +6777,15 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.POLYMERIZATION && !hasUsableFusionMaterialsForPoly()) {
                 return 10; // Dead Polymerization with zero fusion materials — recover Pot of Greed / Raigeki / Charity instead!
             }
+            if (hasOpponentActiveTornadoWall() && isBackrowRemovalSpell(code)) {
+                // Breaking Tornado Wall / Umi is the #1 win condition while battle damage is locked to 0!
+                if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER) return 140;
+                if (code == RpgAiCardKnowledge.HEAVY_STORM) return 135;
+                if (code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON) return 130;
+                if (code == RpgAiCardKnowledge.DE_SPELL || code == RpgAiCardKnowledge.BURNING_LAND
+                        || code == RpgAiCardKnowledge.SPELL_SHATTERING_ARROW) return 128;
+                return 125; // Giant Trunade
+            }
             return RpgAiCardKnowledge.getSpellRecoveryScore(code, style, state.lp[1]);
         }
         if (activeCode == RpgAiCardKnowledge.MASK_OF_DARKNESS || isTrapItem) {
@@ -6721,6 +6952,28 @@ public class RpgAiStrategy {
                 || activeCode == RpgAiCardKnowledge.HANE_HANE
                 || hint == 505;
         if (slot != null && slot.isFaceUp()) {
+            if (item.location == RpgAiDuelState.LOC_SZONE) {
+                int sc = slot.code != 0 ? slot.code : item.code;
+                if (sc == RpgAiCardKnowledge.TORNADO_WALL) return 22500;
+                if (sc == RpgAiCardKnowledge.UMI && state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.TORNADO_WALL)) {
+                    return 22000; // Destroying Umi automatically self-destructs Tornado Wall too!
+                }
+                if (sc == RpgAiCardKnowledge.IMPERIAL_ORDER) return 21000;
+                if (sc == RpgAiCardKnowledge.SNATCH_STEAL) return 20500;
+                if (sc == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT
+                        || sc == RpgAiCardKnowledge.NIGHTMARES_STEELCAGE) return 20000;
+                if (sc == RpgAiCardKnowledge.GRAVITY_BIND
+                        || sc == RpgAiCardKnowledge.MESSENGER_OF_PEACE
+                        || sc == RpgAiCardKnowledge.ROYAL_DECREE) return 19500;
+                if (sc == RpgAiCardKnowledge.MIRROR_WALL
+                        || sc == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED
+                        || sc == RpgAiCardKnowledge.PREMATURE_BURIAL
+                        || sc == RpgAiCardKnowledge.TOON_WORLD
+                        || sc == RpgAiCardKnowledge.SHADOW_SPELL
+                        || sc == RpgAiCardKnowledge.SPELLBINDING_CIRCLE) return 18000;
+                if (RpgAiCardKnowledge.isEquipSpell(sc)) return 14000;
+                return 11000; // Any other face-up continuous/field Spell/Trap
+            }
             int atk = Math.max(0, slot.atk > 0 ? slot.atk : state.getCardBaseAtk(slot.code));
             int def = Math.max(0, slot.def > 0 ? slot.def : state.getCardBaseDef(slot.code));
             int threat = Math.max(atk, def);
@@ -7588,6 +7841,13 @@ public class RpgAiStrategy {
         return false;
     }
 
+    private boolean hasCodeInOppGrave(int code) {
+        for (RpgAiDuelState.CardSlot c : state.grave[1]) {
+            if (c != null && c.code == code) return true;
+        }
+        return false;
+    }
+
     private boolean hasSearcherInHand() {
         for (RpgAiDuelState.CardSlot c : state.hand[0]) {
             if (c != null && RpgAiCardKnowledge.isSearcherMonster(c.code)) return true;
@@ -7672,7 +7932,7 @@ public class RpgAiStrategy {
     private boolean canMonsterAttackProfitably(int myAtk, boolean isStolen) {
         if (myAtk <= 0) return false;
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
-        if (oppMons.isEmpty()) return true;
+        if (oppMons.isEmpty()) return !hasOpponentActiveTornadoWall();
         int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
         for (RpgAiDuelState.CardSlot opp : oppMons) {
             if (opp.isFaceUp() && opp.isAttackPos()) {
