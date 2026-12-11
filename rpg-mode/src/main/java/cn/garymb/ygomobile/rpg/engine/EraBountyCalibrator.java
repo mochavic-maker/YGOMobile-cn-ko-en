@@ -853,6 +853,31 @@ public final class EraBountyCalibrator {
         return !norm.equals(resolveEloAnchorDate(norm));
     }
 
+    /**
+     * Aggregates the player's AI-battle record across all timeline dates belonging to the same
+     * canonical Elo/meta anchor period as {@code currentDate} (i.e. all battles since the latest
+     * card-pool, rule, errata, banlist, or AI-roster change). Preserves per-date granularity in
+     * {@link RpgProfile#dailyBattleRecords} without mutating historical entries.
+     */
+    public static RpgProfile.DailyBattleRecord getEraBattleRecord(RpgProfile profile, String currentDate) {
+        if (profile == null || profile.dailyBattleRecords == null || profile.dailyBattleRecords.isEmpty()) {
+            return new RpgProfile.DailyBattleRecord(0, 0, 0);
+        }
+        String anchor = resolveEloAnchorDate(currentDate);
+        int wins = 0;
+        int losses = 0;
+        int draws = 0;
+        for (Map.Entry<String, RpgProfile.DailyBattleRecord> entry : profile.dailyBattleRecords.entrySet()) {
+            if (entry == null || entry.getValue() == null) continue;
+            if (anchor.equals(resolveEloAnchorDate(entry.getKey()))) {
+                wins += entry.getValue().wins;
+                losses += entry.getValue().losses;
+                draws += entry.getValue().draws;
+            }
+        }
+        return new RpgProfile.DailyBattleRecord(wins, losses, draws);
+    }
+
     /** Unified leaderboard entry for both AI opponents and player decks on a specific date. */
     public static final class RankedRating {
         public final String id;

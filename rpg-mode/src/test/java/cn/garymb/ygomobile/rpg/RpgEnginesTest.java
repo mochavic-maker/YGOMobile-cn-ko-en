@@ -2672,6 +2672,58 @@ public class RpgEnginesTest {
     }
 
     @Test
+    public void testEraBattleRecordAggregatesAcrossUnchangedMetaDates() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        EraBountyCalibrator.configureEloAnchorDates(catalog);
+        try {
+            // 2000-08-27 is a real meta anchor; 2000-09-09 (Booster R2 reprint, 0 new cards) binds to 2000-08-27.
+            // 2000-09-28 is the next real meta anchor (new cards), and 2000-10-26 (Dark Revival reprint) binds to 2000-09-28.
+            final String anchor1 = "2000-08-27";
+            final String bound1 = "2000-09-09";
+            final String anchor2 = "2000-09-28";
+            final String bound2 = "2000-10-26";
+            assertEquals(anchor1, EraBountyCalibrator.resolveEloAnchorDate(bound1));
+            assertEquals(anchor2, EraBountyCalibrator.resolveEloAnchorDate(bound2));
+
+            RpgProfile profile = new RpgProfile();
+            profile.recordDailyBattleOutcome(anchor1, true, false);
+            profile.recordDailyBattleOutcome(anchor1, true, false);
+            profile.recordDailyBattleOutcome(anchor1, false, false);
+            profile.recordDailyBattleOutcome(bound1, true, false);
+            profile.recordDailyBattleOutcome(bound1, false, true);
+            profile.recordDailyBattleOutcome(anchor2, false, false);
+            profile.recordDailyBattleOutcome(bound2, true, false);
+
+            // Both anchor1 and bound1 report the full combined record since anchor1: 3W 1L 1D
+            RpgProfile.DailyBattleRecord era1AtAnchor = EraBountyCalibrator.getEraBattleRecord(profile, anchor1);
+            RpgProfile.DailyBattleRecord era1AtBound = EraBountyCalibrator.getEraBattleRecord(profile, bound1);
+            assertEquals(3, era1AtAnchor.wins);
+            assertEquals(1, era1AtAnchor.losses);
+            assertEquals(1, era1AtAnchor.draws);
+            assertEquals(3, era1AtBound.wins);
+            assertEquals(1, era1AtBound.losses);
+            assertEquals(1, era1AtBound.draws);
+
+            // Next meta era (anchor2 / bound2) is completely isolated: 1W 1L 0D
+            RpgProfile.DailyBattleRecord era2AtAnchor = EraBountyCalibrator.getEraBattleRecord(profile, anchor2);
+            RpgProfile.DailyBattleRecord era2AtBound = EraBountyCalibrator.getEraBattleRecord(profile, bound2);
+            assertEquals(1, era2AtAnchor.wins);
+            assertEquals(1, era2AtAnchor.losses);
+            assertEquals(0, era2AtAnchor.draws);
+            assertEquals(1, era2AtBound.wins);
+            assertEquals(1, era2AtBound.losses);
+            assertEquals(0, era2AtBound.draws);
+
+            // Raw per-day records remain non-destructively preserved
+            assertEquals(2, profile.getDailyBattleRecord(anchor1).wins);
+            assertEquals(1, profile.getDailyBattleRecord(bound1).wins);
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+            EraBountyCalibrator.configureEloAnchorDates(null);
+        }
+    }
+
+    @Test
     public void testRecalculateEloResetsPlayerHistoryAndUsesPureAiBaseline() {
         EraBountyCalibrator.clearCustomSnapshots();
         try {

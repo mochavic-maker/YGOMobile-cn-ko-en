@@ -2112,18 +2112,20 @@ public class RpgHomeActivity extends AppCompatActivity {
         }
         final boolean isCustomElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.isEffectiveSnapshotCustom(eloDate);
         final boolean hasPlayerLiveElo = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasDailyLiveSnapshot(eloDate);
-        final RpgProfile.DailyBattleRecord dailyRec = profile.getDailyBattleRecord(curDate);
+        final RpgProfile.DailyBattleRecord eraRec =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getEraBattleRecord(profile, curDate);
         RpgDiagLog.log("AI_ROSTER", "renderAiDuelTab date=" + curDate + " eloDate=" + eloDate
                 + " activeCount=" + opponents.size()
                 + " customElo=" + isCustomElo + " playerLiveElo=" + hasPlayerLiveElo
-                + " daily=" + dailyRec.wins + "W-" + dailyRec.losses + "L-" + dailyRec.draws + "D"
+                + " eraRecord=" + eraRec.wins + "W-" + eraRec.losses + "L-" + eraRec.draws + "D"
                 + " ids=[" + activeLog + "]");
         String bindTag = isBoundToPrevElo ? (" · Elo绑定 " + eloDate) : "";
         String eloTag = hasPlayerLiveElo
                 ? " · ★含玩家实时Elo"
                 : (isCustomElo ? " · ★已重算" : "");
-        layoutTabActions.addView(makeSubtleText("当日战绩：" + dailyRec.wins + " 胜 " + dailyRec.losses + " 负 "
-                + dailyRec.draws + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序"
+        String recPrefix = isBoundToPrevElo ? ("当期战绩（自 " + eloDate + "）：") : "当期战绩：";
+        layoutTabActions.addView(makeSubtleText(recPrefix + eraRec.wins + " 胜 " + eraRec.losses + " 负 "
+                + eraRec.draws + " 平 · 当前活跃 " + opponents.size() + " 位对手（按实测 Elo 降序"
                 + bindTag + eloTag + " · 仅🎲随机决斗与⚡全员快战更新Elo）"));
 
         LinearLayout topActionContainer = new LinearLayout(this);
