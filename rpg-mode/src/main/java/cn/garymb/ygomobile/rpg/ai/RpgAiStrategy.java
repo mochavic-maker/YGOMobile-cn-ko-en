@@ -1629,10 +1629,20 @@ public class RpgAiStrategy {
                 boolean hasWallBreakerInGy = oppTornadoWall && hasBackrowRemovalSpellInMyGrave();
                 if (hasWallBreakerInGy) return reposIdle(e);
                 if (state.hasGoodSpellInMyGrave()) {
+                    int bestGySpellScore = getBestSpellRecoveryScoreInMyGrave();
                     // At critical low LP without immediate Tribute disposal, only expose 300 ATK
                     // Magician of Faith to recover a truly high-impact Spell (score >= 80).
-                    if (state.lp[0] <= 1500 && !canDisposeFlipped
-                            && getBestSpellRecoveryScoreInMyGrave() < 80) {
+                    if (state.lp[0] <= 1500 && !canDisposeFlipped && bestGySpellScore < 80) {
+                        continue;
+                    }
+                    // Against a stronger face-up opponent attacker (e.g. 2000 ATK Dark Elf), don't
+                    // flip-summon 300 ATK Magician of Faith into 1700+ free battle damage just to
+                    // grab a currently dead/low-value Spell (e.g. Delinquent Duo vs 0-1 opp hand):
+                    // keeping it face-down absorbs the attack for 0 LP damage and STILL flips!
+                    int oppFaceUpAtk = state.getStrongestAtk(1);
+                    if (!canDisposeFlipped && oppFaceUpAtk >= 1500
+                            && state.getStrongestAtk(0) < oppFaceUpAtk
+                            && bestGySpellScore < 60) {
                         continue;
                     }
                     return reposIdle(e);
@@ -1924,14 +1934,16 @@ public class RpgAiStrategy {
         }
         if (reborn != null && state.getFreeMainMzoneCount(0) > 0) {
             int bestGraveAtk = isPremature ? getBestMyGraveMonsterAtk() : state.getBestGraveMonsterAtk();
+            int bestGraveDef = getBestGraveMonsterDef(!isPremature);
             boolean hasSearcherInGrave = hasCodeInMyGrave(RpgAiCardKnowledge.SANGAN)
                     || hasCodeInMyGrave(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
             boolean hasSteinInGrave = isFusionStyle() && state.lp[0] > 5000
                     && hasCodeInMyGrave(RpgAiCardKnowledge.CYBER_STEIN);
+            boolean styleSearcherNeed = (isExodiaStyle() || isDarkVirusStyle() || isBurnStyle()) && hasSearcherInGrave;
             boolean worthIt = bestGraveAtk >= state.eraTopLowerAtk
                     || (bestGraveAtk >= state.eraTypicalLowerAtk && state.getMonsters(0).isEmpty())
                     || hasSteinInGrave
-                    || ((isExodiaStyle() || isDarkVirusStyle() || isBurnStyle()) && hasSearcherInGrave);
+                    || styleSearcherNeed;
             // Under opponent's active Tornado Wall, battle damage to opponent is 0: don't burn
             // Monster Reborn just to over-extend a 3rd/4th beater into Dark Hole when we already
             // dominate the board with >=2 strong face-up monsters (unless reviving Jinzo to shut off
@@ -1939,11 +1951,32 @@ public class RpgAiStrategy {
             boolean hasJinzoInGrave = hasCodeInMyGrave(RpgAiCardKnowledge.JINZO)
                     || (!isPremature && hasCodeInOppGrave(RpgAiCardKnowledge.JINZO));
             if (worthIt && hasOpponentActiveTornadoWall()
-                    && !hasJinzoInGrave && !hasSteinInGrave
-                    && !((isExodiaStyle() || isDarkVirusStyle() || isBurnStyle()) && hasSearcherInGrave)
+                    && !hasJinzoInGrave && !hasSteinInGrave && !styleSearcherNeed
                     && countMyStrongFaceUpMonsters() >= 2
                     && state.getStrongestAtk(0) >= state.getStrongestThreatValue(1)) {
                 worthIt = false;
+            }
+            // Don't waste Monster Reborn / Premature Burial to revive a monster that loses in BOTH ATK
+            // and DEF to opponent's stronger face-up attacker (e.g. reviving 1800/1600 into 2000 Dark Elf)
+            // when we already have a monster or settable blocker, have no Tribute boss / Equip combo to
+            // overcome it, and cannot cleanly attack another opponent monster with the revived body!
+            int oppStrongestFaceUpAtk = state.getStrongestAtk(1);
+            if (worthIt && oppStrongestFaceUpAtk > 0
+                    && !hasJinzoInGrave && !hasSteinInGrave && !styleSearcherNeed
+                    && state.getStrongestAtk(0) < oppStrongestFaceUpAtk) {
+                int maxHandEquipBonus = getMaxGeneralHandEquipBonus();
+                boolean canBeatOrWallOpp = (bestGraveAtk + maxHandEquipBonus >= oppStrongestFaceUpAtk)
+                        || (bestGraveDef >= oppStrongestFaceUpAtk);
+                boolean canAttackAnotherTarget = canAttackInBattlePhase(p)
+                        && canMonsterWinAttackCleanly(bestGraveAtk);
+                boolean hasTributePayoff = hasTributeMonsterInMyHand();
+                boolean myBoardEmpty = state.getMonsters(0).isEmpty();
+                boolean survivalEmergency = myBoardEmpty
+                        && (state.getTotalFaceUpAtk(1) >= state.lp[0]
+                        || (p.msetable.isEmpty() && p.summonable.isEmpty()));
+                if (!canBeatOrWallOpp && !canAttackAnotherTarget && !hasTributePayoff && !survivalEmergency) {
+                    worthIt = false;
+                }
             }
             if (worthIt) {
                 return activateIdle(reborn);
@@ -1984,6 +2017,34 @@ public class RpgAiStrategy {
             if (card != null && card.isMonster() && !RpgAiCardKnowledge.isExodiaPiece(c.code)) {
                 int atk = Math.max(c.atk, card.atk);
                 if (atk > best) best = atk;
+            }
+        }
+        return best;
+    }
+
+    private int getBestGraveMonsterDef(boolean includeOpp) {
+        int best = 0;
+        int limit = includeOpp ? 2 : 1;
+        for (int p = 0; p < limit; p++) {
+            for (RpgAiDuelState.CardSlot c : state.grave[p]) {
+                if (c == null) continue;
+                RpgCard card = state.lookupCard(c.code);
+                if (card != null && card.isMonster() && !RpgAiCardKnowledge.isExodiaPiece(c.code)) {
+                    int def = Math.max(c.def, card.def);
+                    if (def > best) best = def;
+                }
+            }
+        }
+        return best;
+    }
+
+    private int getMaxGeneralHandEquipBonus() {
+        int best = 0;
+        for (RpgAiDuelState.CardSlot c : state.hand[0]) {
+            if (c == null) continue;
+            if (RpgAiCardKnowledge.isEquipSpell(c.code) && c.code != RpgAiCardKnowledge.SNATCH_STEAL) {
+                int b = RpgAiCardKnowledge.getEquipAtkBonus(c.code);
+                if (b > best) best = b;
             }
         }
         return best;
@@ -3029,7 +3090,12 @@ public class RpgAiStrategy {
                     if (slotAtk >= attackFloor
                             && !shouldKeepHighDefWallInDefense(slotAtk, slotDef, false)
                             && canMonsterAttackProfitably(slotAtk, false)) {
-                        return reposIdle(e);
+                        boolean suppressedByBoss = oppStrongestFaceUpAtk > slotAtk
+                                && myStrongestOnField <= oppStrongestFaceUpAtk
+                                && !hasLethalBattleTrickAgainst(slotAtk, oppStrongestFaceUpAtk);
+                        if (!suppressedByBoss || hasUncoveredAttackTargetWhileSuppressed(slotAtk)) {
+                            return reposIdle(e);
+                        }
                     }
                 }
             } else if (slot.isAttackPos()) {
@@ -3113,6 +3179,53 @@ public class RpgAiStrategy {
             if (opp.isFaceUp() && opp.isAttackPos() && myAtk > opp.atk) return true;
             if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) return true;
             if (opp.isFaceDown() && myAtk >= faceDownThreshold) return true;
+        }
+        return false;
+    }
+
+    /**
+     * When opponent controls a stronger face-up attacker that suppresses {@code candidateAtk}
+     * (preventing us from clearing the board to attack directly), checks whether opponent still
+     * has a beatable/probable monster NOT already covered by AI's existing face-up Attack-Position
+     * monsters. Prevents exposing a 2nd suppressed beater in Attack Position for 0 extra attacks.
+     */
+    private boolean hasUncoveredAttackTargetWhileSuppressed(int candidateAtk) {
+        if (candidateAtk <= 0) return false;
+        List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
+        if (oppMons.isEmpty()) return false;
+        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        List<Integer> targetThresholds = new ArrayList<>();
+        for (RpgAiDuelState.CardSlot opp : oppMons) {
+            if (opp.isFaceUp() && opp.isAttackPos() && candidateAtk > opp.atk) {
+                targetThresholds.add(opp.atk + 1);
+            } else if (opp.isFaceUp() && opp.isDefensePos() && candidateAtk > opp.def) {
+                targetThresholds.add(opp.def + 1);
+            } else if (opp.isFaceDown() && candidateAtk >= faceDownThreshold) {
+                targetThresholds.add(faceDownThreshold);
+            }
+        }
+        if (targetThresholds.isEmpty()) return false;
+        Collections.sort(targetThresholds);
+
+        List<Integer> readyAttackers = new ArrayList<>();
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(0)) {
+            if (m != null && m.isFaceUp() && m.isAttackPos() && !isMonsterAttackLocked(m)) {
+                int a = getSlotEffectiveAtk(m);
+                if (a > 0) readyAttackers.add(a);
+            }
+        }
+        Collections.sort(readyAttackers);
+
+        int attIdx = 0;
+        for (int req : targetThresholds) {
+            while (attIdx < readyAttackers.size() && readyAttackers.get(attIdx) < req) {
+                attIdx++;
+            }
+            if (attIdx < readyAttackers.size()) {
+                attIdx++; // covered by an existing Attack-Position monster
+            } else {
+                return true; // at least one target still needs another attacker!
+            }
         }
         return false;
     }
@@ -6774,19 +6887,7 @@ public class RpgAiStrategy {
         if (activeCode == RpgAiCardKnowledge.MAGICIAN_OF_FAITH
                 || activeCode == RpgAiCardKnowledge.GRAVEROBBER
                 || isSpellItem) {
-            if (code == RpgAiCardKnowledge.POLYMERIZATION && !hasUsableFusionMaterialsForPoly()) {
-                return 10; // Dead Polymerization with zero fusion materials — recover Pot of Greed / Raigeki / Charity instead!
-            }
-            if (hasOpponentActiveTornadoWall() && isBackrowRemovalSpell(code)) {
-                // Breaking Tornado Wall / Umi is the #1 win condition while battle damage is locked to 0!
-                if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER) return 140;
-                if (code == RpgAiCardKnowledge.HEAVY_STORM) return 135;
-                if (code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON) return 130;
-                if (code == RpgAiCardKnowledge.DE_SPELL || code == RpgAiCardKnowledge.BURNING_LAND
-                        || code == RpgAiCardKnowledge.SPELL_SHATTERING_ARROW) return 128;
-                return 125; // Giant Trunade
-            }
-            return RpgAiCardKnowledge.getSpellRecoveryScore(code, style, state.lp[1]);
+            return scoreSpellRecoveryContextual(code);
         }
         if (activeCode == RpgAiCardKnowledge.MASK_OF_DARKNESS || isTrapItem) {
             return RpgAiCardKnowledge.getTrapRecoveryScore(code, style);
@@ -7193,11 +7294,21 @@ public class RpgAiStrategy {
         int atk = state.getCardBaseAtk(code);
         int def = state.getCardBaseDef(code);
         int oppStrongest = state.getStrongestThreatValue(1);
+        int oppStrongestFaceUpAtk = state.getStrongestAtk(1);
+        int myStrongestOnField = state.getStrongestAtk(0);
+        int effectiveAtk = atk + getBestHandEquipBonusFor(code);
+        boolean canBattleNow = state.isMyTurn() && !state.isMain2() && state.turnCount > 1
+                && !state.oppWabokuActivatedThisTurn
+                && !state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
+        boolean suppressedByFaceUp = oppStrongestFaceUpAtk > effectiveAtk
+                && (!state.isMyTurn()
+                || isSuppressedByFaceUpAttacker(effectiveAtk, oppStrongestFaceUpAtk, myStrongestOnField, canBattleNow));
 
         boolean isHighAtkBeater = atk >= state.eraTopLowerAtk && atk >= oppStrongest
                 && state.isMyTurn() && !state.isMain2() && state.turnCount > 1;
         boolean preferDefense = RpgAiCardKnowledge.isFlipMonster(code)
                 || RpgAiCardKnowledge.isExodiaPiece(code)
+                || suppressedByFaceUp
                 || (!isHighAtkBeater && def > atk && (def >= state.eraWallDefThreshold || isExodiaStyle() || isBurnStyle() || oppStrongest > atk))
                 || (RpgAiCardKnowledge.isSearcherMonster(code) && oppStrongest > atk);
 
@@ -7406,6 +7517,102 @@ public class RpgAiStrategy {
         pendingActivatingCode = 0;
     }
 
+    /**
+     * Context-aware Spell recovery scoring for Magician of Faith / Graverobber / GY Spell checks.
+     * Prevents recovering dead hand-rip cards (e.g. Delinquent Duo vs 0-1 opp hand or duplicate in hand),
+     * unplayable Snatch Steal vs 0 face-up opp monsters, or dead backrow wipes over live power Spells
+     * such as Monster Reborn / Pot of Greed / Raigeki.
+     */
+    private int scoreSpellRecoveryContextual(int code) {
+        if (code == RpgAiCardKnowledge.POLYMERIZATION && !hasUsableFusionMaterialsForPoly()) {
+            return 10; // Dead Polymerization with zero fusion materials
+        }
+        boolean oppTornadoWall = hasOpponentActiveTornadoWall();
+        if (oppTornadoWall && isBackrowRemovalSpell(code)) {
+            // Breaking Tornado Wall / Umi is the #1 win condition while battle damage is locked to 0!
+            if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER) return 140;
+            if (code == RpgAiCardKnowledge.HEAVY_STORM) return 135;
+            if (code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON) return 130;
+            if (code == RpgAiCardKnowledge.DE_SPELL || code == RpgAiCardKnowledge.BURNING_LAND
+                    || code == RpgAiCardKnowledge.SPELL_SHATTERING_ARROW) return 128;
+            return 125; // Giant Trunade
+        }
+
+        int score = RpgAiCardKnowledge.getSpellRecoveryScore(code, style, state.lp[1]);
+        int oppHand = state.hand[1].size();
+
+        // Hand-rip Spells: heavily penalize when opponent has 0 cards (dead!), 1 card (poor Duo value),
+        // when we already hold a copy in hand, or when paying 1000 LP is unsafe.
+        if (code == RpgAiCardKnowledge.DELINQUENT_DUO
+                || code == RpgAiCardKnowledge.CONFISCATION
+                || code == RpgAiCardKnowledge.FORCEFUL_SENTRY) {
+            int lpCost = (code == RpgAiCardKnowledge.DELINQUENT_DUO || code == RpgAiCardKnowledge.CONFISCATION) ? 1000 : 0;
+            if (oppHand == 0) {
+                return state.hasCardInHand(code) ? 5 : 15;
+            }
+            if (lpCost > 0 && state.lp[0] <= lpCost + 800) {
+                return 15;
+            }
+            if (code == RpgAiCardKnowledge.DELINQUENT_DUO && oppHand == 1) {
+                score = Math.min(score, 35);
+            }
+            if (state.hasCardInHand(code) && oppHand <= 2) {
+                score -= 45;
+            }
+            return Math.max(5, score);
+        }
+
+        // Revival Spells: verify there is actually a revivable monster and boost when board is empty/weak!
+        if (code == RpgAiCardKnowledge.MONSTER_REBORN || code == RpgAiCardKnowledge.PREMATURE_BURIAL) {
+            if (code == RpgAiCardKnowledge.PREMATURE_BURIAL && state.lp[0] <= 1200) {
+                return 15;
+            }
+            int bestReviveAtk = (code == RpgAiCardKnowledge.MONSTER_REBORN)
+                    ? state.getBestGraveMonsterAtk()
+                    : getBestMyGraveMonsterAtk();
+            if (bestReviveAtk <= 0) {
+                return 20;
+            }
+            if (state.getStrongestAtk(0) < state.eraTypicalLowerAtk && bestReviveAtk >= state.eraTypicalLowerAtk) {
+                score += 6;
+            }
+            return score;
+        }
+
+        // Snatch Steal requires a face-up opponent monster and is weak under Tornado Wall
+        if (code == RpgAiCardKnowledge.SNATCH_STEAL) {
+            boolean oppHasFaceUp = state.getStrongestAtk(1) > 0 || state.getStrongestFaceUpDef(1) > 0;
+            if (!oppHasFaceUp) {
+                score -= 20;
+            }
+            if (oppTornadoWall) {
+                score -= 30;
+            }
+            return Math.max(10, score);
+        }
+
+        // Backrow removal: penalize when opponent has 0 Spell/Traps, boost when facing 2+ backrow
+        if (code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
+                || code == RpgAiCardKnowledge.HEAVY_STORM
+                || code == RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON) {
+            int oppBackrow = state.getSpellTraps(1).size();
+            if (oppBackrow == 0) {
+                score -= 25;
+            } else if (oppBackrow >= 2
+                    && (code != RpgAiCardKnowledge.HEAVY_STORM || oppBackrow > state.getSpellTraps(0).size())) {
+                score += 10;
+            }
+            return Math.max(10, score);
+        }
+
+        // Avoid redundant 2nd board wipe over live Monster Reborn / Pot of Greed
+        if ((code == RpgAiCardKnowledge.RAIGEKI || code == RpgAiCardKnowledge.DARK_HOLE)
+                && state.hasCardInHand(code)) {
+            score -= 15;
+        }
+        return score;
+    }
+
     private int getBestSpellRecoveryScoreInMyGrave() {
         int best = 0;
         for (RpgAiDuelState.CardSlot c : state.grave[0]) {
@@ -7413,8 +7620,7 @@ public class RpgAiStrategy {
             RpgCard rc = state.lookupCard(c.code);
             boolean isSpell = c.isSpell() || (rc != null && "spell".equalsIgnoreCase(rc.frameType));
             if (!isSpell) continue;
-            if (c.code == RpgAiCardKnowledge.POLYMERIZATION && !hasUsableFusionMaterialsForPoly()) continue;
-            int sc = RpgAiCardKnowledge.getSpellRecoveryScore(c.code, style, state.lp[1]);
+            int sc = scoreSpellRecoveryContextual(c.code);
             if (sc > best) best = sc;
         }
         return best;

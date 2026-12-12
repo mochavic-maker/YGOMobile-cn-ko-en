@@ -4409,6 +4409,100 @@ public class RpgAiStrategyTest {
                 1, mofResp[1] & 0xFF);
     }
 
+    @Test
+    public void keithDuelLogContextualRecoveryPositionRebornAndRepositionGuards() {
+        final int BUGROTH_LIKE_1800 = 69140098; // 1900/900 or set explicit 1800/1600 stats on slot
+
+        // 1) Exact T11 replay: Opponent has 0 cards in hand + 1 Set Witch; AI holds Delinquent Duo + Raigeki;
+        //    GY has {Delinquent Duo (0), Snatch Steal (1), Monster Reborn (2)} + 1800 beater in GY.
+        //    Magician of Faith MUST recover Monster Reborn (idx 2), NOT dead Duo or unplayable Snatch Steal!
+        RpgAiDuelState t11 = new RpgAiDuelState(catalog, tributeRule, "2000-05-30");
+        t11.myProtocolPlayer = 0;
+        t11.turnPlayer = 0;
+        t11.turnCount = 11;
+        t11.phase = RpgAiDuelState.PHASE_MAIN1;
+        t11.lp[0] = 2100;
+        t11.lp[1] = 4200;
+        // opp hand is EMPTY (0 cards!) and opp only has 1 face-down monster
+        placeMonster(t11, 0, 1, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_ATTACK, 300, 400);
+        placeMonster(t11, 1, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1100, 1200);
+        addHandCard(t11, RpgAiCardKnowledge.DELINQUENT_DUO);
+        addHandCard(t11, RpgAiCardKnowledge.RAIGEKI);
+        addGraveCard(t11, 0, BUGROTH_LIKE_1800);
+        t11.lastActivatingCode = RpgAiCardKnowledge.MAGICIAN_OF_FAITH;
+        RpgAiStrategy t11Strat = new RpgAiStrategy(t11, null, "KEITH_MACHINE_COIN");
+        ByteBuffer t11Sel = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        t11Sel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        t11Sel.putInt(RpgAiCardKnowledge.DELINQUENT_DUO).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 0).put((byte) 0);
+        t11Sel.putInt(RpgAiCardKnowledge.SNATCH_STEAL).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 1).put((byte) 0);
+        t11Sel.putInt(RpgAiCardKnowledge.MONSTER_REBORN).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) 2).put((byte) 0);
+        t11Sel.flip();
+        byte[] t11Resp = t11Strat.chooseSelectCard(t11Sel);
+        assertEquals("Against 0-card opp hand & only Set monster, Magician of Faith MUST recover Monster Reborn (idx 2)!",
+                2, t11Resp[1] & 0xFF);
+
+        // 2) Exact T3 replay (Magician of Faith exposure guard): Opponent controls face-up Dark Elf (2000 ATK),
+        //    1 card in hand, 0 backrow; AI GY only has Delinquent Duo + MST -> keep MoF Set in DEF (End = 7)!
+        RpgAiDuelState t3 = new RpgAiDuelState(catalog, tributeRule, "2000-05-30");
+        t3.myProtocolPlayer = 0;
+        t3.turnPlayer = 0;
+        t3.turnCount = 3;
+        t3.phase = RpgAiDuelState.PHASE_MAIN1;
+        t3.lp[0] = 7000;
+        t3.lp[1] = 7000;
+        t3.hand[1].add(new RpgAiDuelState.CardSlot()); // 1 card in opp hand
+        placeMonster(t3, 0, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        placeMonster(t3, 1, 2, RpgAiCardKnowledge.DARK_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 800);
+        addGraveCard(t3, 0, RpgAiCardKnowledge.DELINQUENT_DUO);
+        addGraveCard(t3, 0, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON);
+        addGraveCard(t3, 0, 58314394); // Ground Attacker Bugroth (1500/1000) or 1800/1600 monster
+        // Ensure GY monster is strictly weaker than 2000 Dark Elf in both ATK and DEF
+        t3.grave[0].get(t3.grave[0].size() - 1).atk = 1800;
+        t3.grave[0].get(t3.grave[0].size() - 1).def = 1600;
+        RpgAiStrategy t3Strat = new RpgAiStrategy(t3, null, "KEITH_MACHINE_COIN");
+        RpgAiStrategy.IdleCmdPrompt t3Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t3Prompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MAGICIAN_OF_FAITH, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        t3Prompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MONSTER_REBORN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t3Prompt.canBattle = true;
+        t3Prompt.canEnd = true;
+        assertEquals("Against 2000 Dark Elf with only Duo/MST in GY and 1800/1600 in GY, MUST hold both MoF flip and Monster Reborn (End = 7)!",
+                7, t3Strat.chooseIdleCmd(t3Prompt) & 0xFFFF);
+
+        // 3) Exact T3 choosePosition: Special Summoning an 1800/1600 monster (ATK < 2000 Dark Elf) MUST pick POS_FACEUP_DEFENSE!
+        ByteBuffer posBuf = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN);
+        posBuf.put((byte) 0)
+                .putInt(BUGROTH_LIKE_1800) // 1900 < 2000 Dark Elf
+                .put((byte) (RpgAiDuelState.POS_FACEUP_ATTACK | RpgAiDuelState.POS_FACEUP_DEFENSE));
+        posBuf.flip();
+        assertEquals("Special Summoning 1900 beater into opponent's 2000 ATK Dark Elf MUST choose POS_FACEUP_DEFENSE!",
+                RpgAiDuelState.POS_FACEUP_DEFENSE, t3Strat.choosePosition(posBuf));
+
+        // 4) Exact T7 replay (redundant DEF->ATK under 2000 Dark Elf):
+        //    Opp has Dark Elf (2000 ATK) + 1 face-down MoF; AI already controls 1 face-up ATK 1800 + 1 face-up DEF 1800/1600.
+        //    AI MUST NOT flip the 2nd 1800 from DEF to ATK (should enter BP = 6 directly)!
+        RpgAiDuelState t7 = new RpgAiDuelState(catalog, tributeRule, "2000-05-30");
+        t7.myProtocolPlayer = 0;
+        t7.turnPlayer = 0;
+        t7.turnCount = 7;
+        t7.phase = RpgAiDuelState.PHASE_MAIN1;
+        t7.lp[0] = 4300;
+        t7.lp[1] = 6000;
+        placeMonster(t7, 0, 2, BUGROTH_LIKE_1800, RpgAiDuelState.POS_FACEUP_ATTACK, 1800, 1600);
+        placeMonster(t7, 0, 1, BUGROTH_LIKE_1800, RpgAiDuelState.POS_FACEUP_DEFENSE, 1800, 1600);
+        placeMonster(t7, 1, 2, RpgAiCardKnowledge.DARK_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 2000, 800);
+        placeMonster(t7, 1, 1, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        RpgAiStrategy t7Strat = new RpgAiStrategy(t7, null, "KEITH_MACHINE_COIN");
+        RpgAiStrategy.IdleCmdPrompt t7Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t7Prompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                BUGROTH_LIKE_1800, 0, 0, RpgAiDuelState.LOC_MZONE, 1, 0, 0, 0));
+        t7Prompt.canBattle = true;
+        t7Prompt.canEnd = true;
+        assertEquals("With 1st 1800 ATK already covering opp's lone Set monster under 2000 Dark Elf, MUST keep 2nd 1800 in DEF and enter BP (6)!",
+                6, t7Strat.chooseIdleCmd(t7Prompt) & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
