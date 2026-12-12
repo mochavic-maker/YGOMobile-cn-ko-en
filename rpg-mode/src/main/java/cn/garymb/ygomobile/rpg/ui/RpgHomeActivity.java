@@ -917,7 +917,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         final List<String> yearLabels = new ArrayList<>();
         for (int y = finalMinYear; y <= finalMaxYear; y++) {
             yearValues.add(y);
-            yearLabels.add(y + "年 ▾");
+            yearLabels.add(y + "年▾");
         }
         android.widget.ArrayAdapter<String> yearAdapter = new android.widget.ArrayAdapter<String>(
                 this, android.R.layout.simple_spinner_item, yearLabels) {
@@ -925,9 +925,10 @@ public class RpgHomeActivity extends AppCompatActivity {
             public View getView(int position, View convertView, android.view.ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
                 tv.setTextColor(Color.parseColor("#F8FAFC"));
-                tv.setTextSize(13f);
+                tv.setTextSize(12.5f);
+                tv.setSingleLine(true);
                 tv.setGravity(Gravity.CENTER);
-                tv.setPadding(dp(6), dp(4), dp(6), dp(4));
+                tv.setPadding(dp(2), dp(4), dp(2), dp(4));
                 return tv;
             }
 
@@ -949,7 +950,7 @@ public class RpgHomeActivity extends AppCompatActivity {
         // Month dropdown labels dynamically mark months that contain OCG events & 🎬 Canon Duels
         final List<String> monthLabels = new ArrayList<>();
         for (int m = 1; m <= 12; m++) {
-            monthLabels.add(m + "月 ▾");
+            monthLabels.add(m + "月▾");
         }
         final android.widget.ArrayAdapter<String> monthAdapter = new android.widget.ArrayAdapter<String>(
                 this, android.R.layout.simple_spinner_item, monthLabels) {
@@ -957,9 +958,10 @@ public class RpgHomeActivity extends AppCompatActivity {
             public View getView(int position, View convertView, android.view.ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
                 tv.setTextColor(Color.parseColor("#F8FAFC"));
-                tv.setTextSize(13f);
+                tv.setTextSize(12.5f);
+                tv.setSingleLine(true);
                 tv.setGravity(Gravity.CENTER);
-                tv.setPadding(dp(6), dp(4), dp(6), dp(4));
+                tv.setPadding(dp(2), dp(4), dp(2), dp(4));
                 return tv;
             }
 
@@ -1065,7 +1067,14 @@ public class RpgHomeActivity extends AppCompatActivity {
 
             Calendar prevCal = (Calendar) cal.clone();
             prevCal.add(Calendar.MONTH, -1);
+            int prevYear = prevCal.get(Calendar.YEAR);
+            int prevMonth = prevCal.get(Calendar.MONTH) + 1;
             int prevMonthDays = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+            Calendar nextCal = (Calendar) cal.clone();
+            nextCal.add(Calendar.MONTH, 1);
+            int nextYear = nextCal.get(Calendar.YEAR);
+            int nextMonth = nextCal.get(Calendar.MONTH) + 1;
 
             int totalCells = ((leading + daysInMonth + 6) / 7) * 7;
             int rows = totalCells / 7;
@@ -1088,132 +1097,147 @@ public class RpgHomeActivity extends AppCompatActivity {
                     cellBox.setLayoutParams(new LinearLayout.LayoutParams(
                             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+                    final int cellYear;
+                    final int cellMonth;
+                    final int cellDay;
+                    final boolean isOverflow;
                     if (dayNum < 1) {
                         // Overflow day from previous month
-                        TextView dayTv = new TextView(this);
-                        dayTv.setGravity(Gravity.CENTER);
-                        dayTv.setLayoutParams(new LinearLayout.LayoutParams(cellSize, cellSize));
-                        dayTv.setTextSize(13f);
-                        dayTv.setText(String.valueOf(prevMonthDays + dayNum));
-                        dayTv.setTextColor(Color.parseColor("#334155"));
-                        cellBox.addView(dayTv);
+                        cellYear = prevYear;
+                        cellMonth = prevMonth;
+                        cellDay = prevMonthDays + dayNum;
+                        isOverflow = true;
                     } else if (dayNum > daysInMonth) {
                         // Overflow day from next month
+                        cellYear = nextYear;
+                        cellMonth = nextMonth;
+                        cellDay = dayNum - daysInMonth;
+                        isOverflow = true;
+                    } else {
+                        cellYear = year;
+                        cellMonth = month;
+                        cellDay = dayNum;
+                        isOverflow = false;
+                    }
+
+                    final String dateStr = String.format(Locale.US, "%04d-%02d-%02d", cellYear, cellMonth, cellDay);
+                    boolean hasEvent = eventDateSet.contains(dateStr);
+                    boolean hasCanonDuel = canonDateSet.contains(dateStr);
+                    boolean isCurrent = dateStr.equals(profile.currentTimelineDate);
+
+                    if (!isOverflow && hasEvent) {
+                        monthEvents.add(dateStr);
+                    }
+
+                    if (hasEvent && hasCanonDuel) {
+                        // Special rose-pink rounded badge with 🎬 icon for dates containing Canon Duels
+                        LinearLayout canonBadge = new LinearLayout(this);
+                        canonBadge.setOrientation(LinearLayout.VERTICAL);
+                        canonBadge.setGravity(Gravity.CENTER);
+                        canonBadge.setLayoutParams(new LinearLayout.LayoutParams(cellSize, cellSize));
+                        GradientDrawable badgeBg = new GradientDrawable();
+                        badgeBg.setShape(GradientDrawable.RECTANGLE);
+                        badgeBg.setCornerRadius(dp(10));
+                        if (isCurrent) {
+                            badgeBg.setColor(Color.parseColor("#FBCFE8"));
+                            badgeBg.setStroke(dp(2), Color.parseColor("#F59E0B"));
+                        } else {
+                            badgeBg.setColor(Color.parseColor("#FCE7F3"));
+                            badgeBg.setStroke(dp(2), Color.parseColor("#EC4899"));
+                        }
+                        canonBadge.setBackground(badgeBg);
+
+                        TextView numTv = new TextView(this);
+                        numTv.setText(String.valueOf(cellDay));
+                        numTv.setTextSize(12f);
+                        numTv.setTypeface(null, android.graphics.Typeface.BOLD);
+                        numTv.setTextColor(Color.parseColor("#831843"));
+                        numTv.setIncludeFontPadding(false);
+                        numTv.setGravity(Gravity.CENTER);
+                        canonBadge.addView(numTv);
+
+                        TextView iconTv = new TextView(this);
+                        iconTv.setText("🎬");
+                        iconTv.setTextSize(9.5f);
+                        iconTv.setIncludeFontPadding(false);
+                        iconTv.setGravity(Gravity.CENTER);
+                        canonBadge.addView(iconTv);
+
+                        cellBox.addView(canonBadge);
+                        cellBox.setClickable(true);
+                        cellBox.setFocusable(true);
+                        cellBox.setOnClickListener(v -> {
+                            RpgDiagLog.log("TimelineCalendar", "click date=" + dateStr
+                                    + " overflow=" + isOverflow + " canon=true");
+                            dialog.dismiss();
+                            selectTimelineDate(dateStr);
+                        });
+                    } else {
                         TextView dayTv = new TextView(this);
                         dayTv.setGravity(Gravity.CENTER);
                         dayTv.setLayoutParams(new LinearLayout.LayoutParams(cellSize, cellSize));
                         dayTv.setTextSize(13f);
-                        dayTv.setText(String.valueOf(dayNum - daysInMonth));
-                        dayTv.setTextColor(Color.parseColor("#334155"));
-                        cellBox.addView(dayTv);
-                    } else {
-                        final String dateStr = String.format(Locale.US, "%04d-%02d-%02d", year, month, dayNum);
-                        boolean hasEvent = eventDateSet.contains(dateStr);
-                        boolean hasCanonDuel = canonDateSet.contains(dateStr);
-                        boolean isCurrent = dateStr.equals(profile.currentTimelineDate);
-
-                        if (hasEvent && hasCanonDuel) {
-                            monthEvents.add(dateStr);
-                            // Special rose-pink rounded badge with 🎬 icon for dates containing Canon Duels
-                            LinearLayout canonBadge = new LinearLayout(this);
-                            canonBadge.setOrientation(LinearLayout.VERTICAL);
-                            canonBadge.setGravity(Gravity.CENTER);
-                            canonBadge.setLayoutParams(new LinearLayout.LayoutParams(cellSize, cellSize));
-                            GradientDrawable badgeBg = new GradientDrawable();
-                            badgeBg.setShape(GradientDrawable.RECTANGLE);
-                            badgeBg.setCornerRadius(dp(10));
+                        dayTv.setText(String.valueOf(cellDay));
+                        if (hasEvent) {
+                            GradientDrawable circle = new GradientDrawable();
+                            circle.setShape(GradientDrawable.OVAL);
                             if (isCurrent) {
-                                badgeBg.setColor(Color.parseColor("#FBCFE8"));
-                                badgeBg.setStroke(dp(2), Color.parseColor("#F59E0B"));
+                                // Current active date: bright light-green fill + amber gold ring
+                                circle.setColor(Color.parseColor("#86EFAC"));
+                                circle.setStroke(dp(2), Color.parseColor("#F59E0B"));
+                                dayTv.setTextColor(Color.parseColor("#052E16"));
                             } else {
-                                badgeBg.setColor(Color.parseColor("#FCE7F3"));
-                                badgeBg.setStroke(dp(2), Color.parseColor("#EC4899"));
+                                // Event date: light-green circle
+                                circle.setColor(Color.parseColor("#BBF7D0"));
+                                circle.setStroke(dp(1), Color.parseColor("#22C55E"));
+                                dayTv.setTextColor(Color.parseColor("#052E16"));
                             }
-                            canonBadge.setBackground(badgeBg);
-
-                            TextView numTv = new TextView(this);
-                            numTv.setText(String.valueOf(dayNum));
-                            numTv.setTextSize(12f);
-                            numTv.setTypeface(null, android.graphics.Typeface.BOLD);
-                            numTv.setTextColor(Color.parseColor("#831843"));
-                            numTv.setIncludeFontPadding(false);
-                            numTv.setGravity(Gravity.CENTER);
-                            canonBadge.addView(numTv);
-
-                            TextView iconTv = new TextView(this);
-                            iconTv.setText("🎬");
-                            iconTv.setTextSize(9.5f);
-                            iconTv.setIncludeFontPadding(false);
-                            iconTv.setGravity(Gravity.CENTER);
-                            canonBadge.addView(iconTv);
-
-                            cellBox.addView(canonBadge);
+                            dayTv.setTypeface(null, android.graphics.Typeface.BOLD);
+                            dayTv.setBackground(circle);
                             cellBox.setClickable(true);
                             cellBox.setFocusable(true);
                             cellBox.setOnClickListener(v -> {
+                                RpgDiagLog.log("TimelineCalendar", "click date=" + dateStr
+                                        + " overflow=" + isOverflow + " canon=false");
                                 dialog.dismiss();
                                 selectTimelineDate(dateStr);
                             });
+                        } else if (isCurrent) {
+                            // Legacy non-event saved date: faint amber outline only, non-clickable
+                            GradientDrawable ring = new GradientDrawable();
+                            ring.setShape(GradientDrawable.OVAL);
+                            ring.setColor(Color.TRANSPARENT);
+                            ring.setStroke(dp(1), Color.parseColor("#F59E0B"));
+                            dayTv.setBackground(ring);
+                            dayTv.setTextColor(Color.parseColor("#FDE68A"));
                         } else {
-                            TextView dayTv = new TextView(this);
-                            dayTv.setGravity(Gravity.CENTER);
-                            dayTv.setLayoutParams(new LinearLayout.LayoutParams(cellSize, cellSize));
-                            dayTv.setTextSize(13f);
-                            dayTv.setText(String.valueOf(dayNum));
-                            if (hasEvent) {
-                                monthEvents.add(dateStr);
-                                GradientDrawable circle = new GradientDrawable();
-                                circle.setShape(GradientDrawable.OVAL);
-                                if (isCurrent) {
-                                    // Current active date: bright light-green fill + amber gold ring
-                                    circle.setColor(Color.parseColor("#86EFAC"));
-                                    circle.setStroke(dp(2), Color.parseColor("#F59E0B"));
-                                    dayTv.setTextColor(Color.parseColor("#052E16"));
-                                } else {
-                                    // Event date: light-green circle
-                                    circle.setColor(Color.parseColor("#BBF7D0"));
-                                    circle.setStroke(dp(1), Color.parseColor("#22C55E"));
-                                    dayTv.setTextColor(Color.parseColor("#052E16"));
-                                }
-                                dayTv.setTypeface(null, android.graphics.Typeface.BOLD);
-                                dayTv.setBackground(circle);
-                                cellBox.setClickable(true);
-                                cellBox.setFocusable(true);
-                                cellBox.setOnClickListener(v -> {
-                                    dialog.dismiss();
-                                    selectTimelineDate(dateStr);
-                                });
-                            } else if (isCurrent) {
-                                // Legacy non-event saved date: faint amber outline only, non-clickable
-                                GradientDrawable ring = new GradientDrawable();
-                                ring.setShape(GradientDrawable.OVAL);
-                                ring.setColor(Color.TRANSPARENT);
-                                ring.setStroke(dp(1), Color.parseColor("#F59E0B"));
-                                dayTv.setBackground(ring);
-                                dayTv.setTextColor(Color.parseColor("#FDE68A"));
-                            } else {
-                                // Non-event date: muted gray, strictly non-clickable
-                                dayTv.setTextColor(Color.parseColor("#64748B"));
-                            }
-                            cellBox.addView(dayTv);
+                            // Non-event date: muted gray, strictly non-clickable (dimmer for overflow days)
+                            dayTv.setTextColor(Color.parseColor(isOverflow ? "#334155" : "#64748B"));
                         }
-
-                        // Subtle indicator dot under current date
-                        View dot = new View(this);
-                        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(4), dp(4));
-                        dotLp.topMargin = dp(2);
-                        dot.setLayoutParams(dotLp);
-                        if (isCurrent) {
-                            GradientDrawable dotBg = new GradientDrawable();
-                            dotBg.setShape(GradientDrawable.OVAL);
-                            dotBg.setColor(Color.parseColor("#F59E0B"));
-                            dot.setBackground(dotBg);
-                            dot.setVisibility(View.VISIBLE);
-                        } else {
-                            dot.setVisibility(View.INVISIBLE);
-                        }
-                        cellBox.addView(dot);
+                        cellBox.addView(dayTv);
                     }
+
+                    // Subtle indicator dot under current date
+                    View dot = new View(this);
+                    LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(4), dp(4));
+                    dotLp.topMargin = dp(2);
+                    dot.setLayoutParams(dotLp);
+                    if (isCurrent) {
+                        GradientDrawable dotBg = new GradientDrawable();
+                        dotBg.setShape(GradientDrawable.OVAL);
+                        dotBg.setColor(Color.parseColor("#F59E0B"));
+                        dot.setBackground(dotBg);
+                        dot.setVisibility(View.VISIBLE);
+                    } else {
+                        dot.setVisibility(View.INVISIBLE);
+                    }
+                    cellBox.addView(dot);
+
+                    if (isOverflow && (hasEvent || isCurrent)) {
+                        // Gently dim adjacent-month event/current cells to distinguish them from current-month days
+                        cellBox.setAlpha(0.65f);
+                    }
+
                     rowLayout.addView(cellBox);
                 }
                 gridContainer.addView(rowLayout);
