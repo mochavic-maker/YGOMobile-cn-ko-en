@@ -4643,6 +4643,98 @@ public class RpgAiStrategyTest {
                 0, mstStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON)));
     }
 
+    @Test
+    public void millMirrorSwordsMorphingJarAndSpearCretinGuardsFromLog() {
+        // 1) Exact T3 replay: Opponent has Messenger of Peace + ONLY 1 face-down monster (Needle Worm), 0 face-up ATK.
+        //    AI (MILL_MORPHING) has 2 monsters + Widespread Ruin Set + 8000 LP ->
+        //    MUST NOT fire Swords of Revealing Light to free-flip opponent's face-down Needle Worm!
+        RpgAiDuelState t3 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t3.myProtocolPlayer = 0;
+        t3.turnPlayer = 0;
+        t3.turnCount = 3;
+        t3.phase = RpgAiDuelState.PHASE_MAIN1;
+        t3.lp[0] = 8000;
+        t3.lp[1] = 8000;
+        placeMonster(t3, 0, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 600);
+        placeMonster(t3, 0, 1, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        placeSetBackrow(t3, 0, 2, RpgAiCardKnowledge.WIDESPREAD_RUIN);
+        placeMonster(t3, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 750, 600);
+        placeFaceUpSzone(t3, 1, 2, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        addHandCard(t3, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
+        RpgAiStrategy t3Strat = new RpgAiStrategy(t3, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt t3Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t3Prompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t3Prompt.canBattle = false;
+        t3Prompt.canEnd = true;
+        assertEquals("With 0 face-up opp ATK and only a Set monster, MUST NOT fire Swords of Revealing Light (End = 7)!",
+                7, t3Strat.chooseIdleCmd(t3Prompt) & 0xFFFF);
+
+        // 2) Exact T9 replay (Morphing Jar losing mill race): AI deck = 8, opp deck = 15, holding Needle Worm.
+        //    AI MUST NOT flip Morphing Jar (would drop to 3 cards vs opp's 10 and discard Needle Worm)!
+        RpgAiDuelState t9Jar = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t9Jar.myProtocolPlayer = 0;
+        t9Jar.turnPlayer = 0;
+        t9Jar.turnCount = 9;
+        t9Jar.phase = RpgAiDuelState.PHASE_MAIN1;
+        t9Jar.deckCount[0] = 8;
+        t9Jar.deckCount[1] = 15;
+        placeMonster(t9Jar, 0, 0, RpgAiCardKnowledge.MORPHING_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 700, 600);
+        addHandCard(t9Jar, RpgAiCardKnowledge.NEEDLE_WORM);
+        addHandCard(t9Jar, RpgAiCardKnowledge.CYBER_JAR);
+        addHandCard(t9Jar, RpgAiCardKnowledge.PENGUIN_SOLDIER);
+        addHandCard(t9Jar, RpgAiCardKnowledge.SINISTER_SERPENT);
+        t9Jar.hand[1].add(new RpgAiDuelState.CardSlot());
+        t9Jar.hand[1].add(new RpgAiDuelState.CardSlot());
+        t9Jar.hand[1].add(new RpgAiDuelState.CardSlot());
+        RpgAiStrategy t9JarStrat = new RpgAiStrategy(t9Jar, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt t9JarPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        t9JarPrompt.reposable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MORPHING_JAR, 0, 0, RpgAiDuelState.LOC_MZONE, 0, 0, 0, 0));
+        t9JarPrompt.canBattle = false;
+        t9JarPrompt.canEnd = true;
+        assertEquals("When losing deck race 8 vs 15, MUST NOT flip Morphing Jar to accelerate self-deck-out (End = 7)!",
+                7, t9JarStrat.chooseIdleCmd(t9JarPrompt) & 0xFFFF);
+
+        // Control: When AI deck = 7 and opp deck = 4 -> flipping Morphing Jar wins IMMEDIATELY (repos = 2)!
+        t9Jar.deckCount[0] = 7;
+        t9Jar.deckCount[1] = 4;
+        assertEquals("When myDeck >= 5 and oppDeck < 5, flipping Morphing Jar wins immediately (repos = 2)!",
+                2, t9JarStrat.chooseIdleCmd(t9JarPrompt) & 0xFFFF);
+
+        // 3) Exact T9 Battle replay: AI has 5/5 M-zones full, deck = 3, Morphing Jar (700 ATK) face-up;
+        //    Opponent has face-up Spear Cretin (500/500) + Needle Worm in GY + LP 8000 ->
+        //    MUST NOT attack Spear Cretin for 200 chip damage and hand opponent a free Needle Worm!
+        RpgAiDuelState t9Bp = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t9Bp.myProtocolPlayer = 0;
+        t9Bp.turnPlayer = 0;
+        t9Bp.turnCount = 9;
+        t9Bp.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        t9Bp.lp[0] = 9000;
+        t9Bp.lp[1] = 8000;
+        t9Bp.deckCount[0] = 3;
+        placeMonster(t9Bp, 0, 0, RpgAiCardKnowledge.MORPHING_JAR, RpgAiDuelState.POS_FACEUP_ATTACK, 700, 600);
+        placeMonster(t9Bp, 0, 1, RpgAiCardKnowledge.CYBER_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 900, 900);
+        placeMonster(t9Bp, 0, 2, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        placeMonster(t9Bp, 0, 3, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1000, 600);
+        placeMonster(t9Bp, 0, 4, RpgAiCardKnowledge.MORPHING_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 700, 600);
+        placeMonster(t9Bp, 1, 2, RpgAiCardKnowledge.SPEAR_CRETIN, RpgAiDuelState.POS_FACEUP_ATTACK, 500, 500);
+        addGraveCard(t9Bp, 1, RpgAiCardKnowledge.NEEDLE_WORM);
+        RpgAiStrategy t9BpStrat = new RpgAiStrategy(t9Bp, null, "MILL_MORPHING");
+        RpgAiStrategy.BattleCmdPrompt bpPrompt = new RpgAiStrategy.BattleCmdPrompt();
+        bpPrompt.attackable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MORPHING_JAR, 0, 0, RpgAiDuelState.LOC_MZONE, 0, 0, 0, 0));
+        bpPrompt.canMain2 = false;
+        bpPrompt.canEnd = true;
+        assertEquals("With 5/5 full M-zones and Needle Worm in opp GY, MUST NOT kill face-up Spear Cretin for 200 dmg (End BP = 3)!",
+                3, t9BpStrat.chooseBattleCmd(bpPrompt));
+
+        // Control: When killing face-up Spear Cretin is immediate lethal (200 dmg >= 200 LP), MUST attack and win!
+        t9Bp.lp[1] = 200;
+        assertEquals("Immediate lethal attack over face-up Spear Cretin MUST still attack and win (1)!",
+                1, t9BpStrat.chooseBattleCmd(bpPrompt) & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

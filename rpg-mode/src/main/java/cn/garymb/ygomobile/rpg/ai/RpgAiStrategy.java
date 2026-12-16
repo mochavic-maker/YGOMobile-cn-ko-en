@@ -1743,15 +1743,60 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.MORPHING_JAR) {
                 int myHand = state.hand[0].size();
                 int oppHand = state.hand[1].size();
+                int myDeck = state.deckCount[0];
+                int oppDeck = state.deckCount[1];
                 if (isExodiaStyle() && state.getUniqueExodiaPiecesInHand().size() >= 2) {
                     continue; // NEVER discard our Exodia pieces!
                 }
+                // Instant win: we survive the 5-card draw while opponent decks out during resolution!
+                if (myDeck >= 5 && oppDeck < 5) {
+                    return reposIdle(e);
+                }
+                // Hard self-deck-out guard: drawing 5 with <= 5 cards in deck kills us immediately or next turn!
+                if (myDeck <= 5) {
+                    continue;
+                }
+                boolean facingLethalNow = state.getTotalFaceUpAtk(1) >= state.lp[0]
+                        && state.getStrongestAtk(1) > state.getStrongestAtk(0);
+                // Losing a deck-out race (e.g. 8 vs 15 in a Mill mirror): flipping Morphing Jar accelerates
+                // our own deck-out (8->3 vs 15->10) and discards our asymmetric mill tools like Needle Worm!
+                if (myDeck <= 10 && myDeck < oppDeck && !(myHand == 0 && facingLethalNow)) {
+                    continue;
+                }
                 if (isMillStyle()) {
+                    // If holding Needle Worm with a free M-zone and not comfortably ahead in deck count,
+                    // don't discard Needle Worm to a symmetric Morphing Jar before setting Needle Worm!
+                    if (state.hasCardInHand(RpgAiCardKnowledge.NEEDLE_WORM)
+                            && !state.normalSummonedThisTurn
+                            && state.getFreeMainMzoneCount(0) > 0
+                            && myDeck <= oppDeck + 2) {
+                        continue;
+                    }
                     // Mill / Anti-Exodia Morphing Jar: flip whenever opponent holds cards or our hand is small!
                     if (oppHand >= 2 || myHand <= 3) return reposIdle(e);
                     continue;
                 }
                 if (myHand <= 2 || myHand < oppHand) {
+                    return reposIdle(e);
+                }
+                continue;
+            }
+            if (code == RpgAiCardKnowledge.CYBER_JAR) {
+                int myDeck = state.deckCount[0];
+                int oppDeck = state.deckCount[1];
+                if (myDeck <= 5) {
+                    continue; // Never self-deck-out on Cyber Jar's 5-card excavation!
+                }
+                if (isUnderMillPressure() && myDeck <= 10 && myDeck < oppDeck) {
+                    continue; // Never accelerate own deck-out while behind in a Mill race!
+                }
+                int oppStrongest = state.getStrongestThreatValue(1);
+                int myStrongest = state.getStrongestAtk(0);
+                boolean losingBoard = (oppStrongest > myStrongest && oppStrongest >= 1500)
+                        || (oppMons >= state.getMonsters(0).size() + 2);
+                boolean millAdvantageFlip = isMillStyle() && myDeck >= 10 && myDeck > oppDeck + 2
+                        && state.getMonsters(0).size() <= 2;
+                if (losingBoard || millAdvantageFlip || (state.hand[0].size() <= 1 && myDeck >= 12)) {
                     return reposIdle(e);
                 }
                 continue;
@@ -3426,27 +3471,56 @@ public class RpgAiStrategy {
             swords = findActivatable(p, RpgAiCardKnowledge.NIGHTMARES_STEELCAGE);
         }
         if (swords != null && !hasActiveStallBarrier) {
+            boolean isSwords = (swords.code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
             boolean myBoardEmpty = state.getMonsters(0).isEmpty();
             boolean oppHasMonsters = !state.getMonsters(1).isEmpty();
+            boolean oppHasFaceDown = hasFaceDownMonster(1);
+            int oppFaceUpTotalAtk = state.getTotalFaceUpAtk(1);
+            int oppStrongestFaceUpAtk = state.getStrongestAtk(1);
+            boolean oppHasRealAttackThreat = oppStrongestFaceUpAtk >= 1200
+                    || oppFaceUpTotalAtk >= 2000
+                    || oppFaceUpTotalAtk >= state.lp[0];
             boolean strictlyDominating = !myBoardEmpty
                     && state.getStrongestAtk(0) > state.getStrongestThreatValue(1)
                     && state.getMonsters(0).size() >= state.getMonsters(1).size()
                     && state.lp[0] > 3000;
-            boolean behind = state.getStrongestThreatValue(1) >= state.getStrongestAtk(0);
+            boolean behind = oppStrongestFaceUpAtk > 0
+                    && state.getStrongestThreatValue(1) >= state.getStrongestAtk(0);
             boolean needStall = isExodiaStyle() || isBurnStyle() || isMillStyle() || state.lp[0] <= 3000;
             boolean openAndDefenseless = myBoardEmpty && !hasProtectiveTrapReady(p);
             boolean lastZoneEmergency = state.lp[0] <= 2500
-                    || (oppHasMonsters && state.getTotalFaceUpAtk(1) >= state.lp[0])
-                    || (openAndDefenseless && state.getTotalFaceUpAtk(1) >= 1500)
-                    || (isExodiaStyle() && oppHasMonsters);
+                    || (oppHasMonsters && oppFaceUpTotalAtk >= state.lp[0])
+                    || (openAndDefenseless && oppFaceUpTotalAtk >= 1500)
+                    || (isExodiaStyle() && oppHasMonsters && oppFaceUpTotalAtk >= 1000);
             boolean deferSwordsUntilAfterBattle = canAttackInBattlePhase(p)
                     && hasProfitableAttackAvailable()
                     && (state.hasStolenMonsterOnMyField()
                     || (!isExodiaStyle() && !isBurnStyle() && !isMillStyle()
-                    && state.getStrongestAtk(0) > state.getStrongestAtk(1)));
-            if (!strictlyDominating && !deferSwordsUntilAfterBattle
+                    && state.getStrongestAtk(0) > oppStrongestFaceUpAtk));
+            // Swords of Revealing Light flips ALL opponent face-down monsters face-up (triggering Flip
+            // effects like Needle Worm, Morphing Jar, Cyber Jar, Spear Cretin, Man-Eater Bug!).
+            // NEVER fire Swords just to flip a passive Set monster when opponent has no real face-up
+            // attacking threat — and under Mill pressure / low deck, only flip Set monsters if facing
+            // genuine lethal/unblocked beatdown!
+            boolean avoidFreeFlipRisk = false;
+            if (isSwords && oppHasFaceDown) {
+                if (!oppHasRealAttackThreat) {
+                    avoidFreeFlipRisk = true;
+                } else if (isUnderMillPressure() || state.deckCount[0] <= 8) {
+                    boolean urgentDefense = oppFaceUpTotalAtk >= state.lp[0]
+                            || (myBoardEmpty && oppFaceUpTotalAtk >= 1500)
+                            || (oppStrongestFaceUpAtk >= 1500
+                            && oppStrongestFaceUpAtk > state.getStrongestAtk(0)
+                            && !hasProtectiveTrapReady(p));
+                    if (!urgentDefense) {
+                        avoidFreeFlipRisk = true;
+                    }
+                }
+            }
+            if (!strictlyDominating && !deferSwordsUntilAfterBattle && !avoidFreeFlipRisk
                     && (freeSzone >= 2 || lastZoneEmergency)
-                    && ((oppHasMonsters && (behind || hasFaceDownMonster(1) || needStall))
+                    && ((oppHasMonsters && (behind || (!isSwords && oppHasFaceDown)
+                            || (needStall && oppHasRealAttackThreat)))
                     || (needStall && myBoardEmpty)
                     || openAndDefenseless)) {
                 return activateIdle(swords);
@@ -4225,6 +4299,74 @@ public class RpgAiStrategy {
         return false;
     }
 
+    /**
+     * Prevents destroying a face-up Spear Cretin (暗黑使魔, 500/500) for non-lethal chip damage when
+     * its armed graveyard trigger would hand opponent a free Monster Reborn (e.g. reviving Needle Worm,
+     * Morphing Jar, Cyber Jar, or a superior beatstick) while giving us nothing (full Monster Zones)
+     * or a worse trade. Immediate lethal attacks ALWAYS bypass this guard!
+     */
+    private boolean shouldAvoidKillingFaceUpSpearCretin(RpgAiDuelState.CardSlot opp, int myAtk) {
+        if (opp == null || !opp.isFaceUp() || opp.code != RpgAiCardKnowledge.SPEAR_CRETIN) {
+            return false;
+        }
+        int battleDamage = (opp.isAttackPos() && myAtk > opp.atk) ? (myAtk - opp.atk) : 0;
+        if (battleDamage >= state.lp[1]) {
+            return false; // Immediate lethal wins before Spear Cretin resolves!
+        }
+        boolean oppHasAnyGyMonster = false;
+        boolean oppHasMillOrFlipRevive = false;
+        int oppBestGyThreat = 0;
+        for (RpgAiDuelState.CardSlot g : state.grave[1]) {
+            if (g == null) continue;
+            RpgCard card = state.lookupCard(g.code);
+            boolean isMon = (card != null && card.isMonster()) || g.atk > 0 || g.def > 0;
+            if (!isMon) continue;
+            oppHasAnyGyMonster = true;
+            int threat = Math.max(Math.max(g.atk, g.def),
+                    card != null ? Math.max(card.atk, card.def) : 0);
+            if (threat > oppBestGyThreat) oppBestGyThreat = threat;
+            if (g.code == RpgAiCardKnowledge.NEEDLE_WORM
+                    || g.code == RpgAiCardKnowledge.CYBER_JAR
+                    || g.code == RpgAiCardKnowledge.MORPHING_JAR
+                    || g.code == RpgAiCardKnowledge.SPEAR_CRETIN
+                    || g.code == RpgAiCardKnowledge.MAN_EATER_BUG
+                    || g.code == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                    || g.code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH) {
+                oppHasMillOrFlipRevive = true;
+            }
+        }
+        if (!oppHasAnyGyMonster) {
+            return false; // Nothing for opponent to revive!
+        }
+        int myBestGyThreat = 0;
+        if (state.getFreeMainMzoneCount(0) > 0) {
+            for (RpgAiDuelState.CardSlot g : state.grave[0]) {
+                if (g == null) continue;
+                RpgCard card = state.lookupCard(g.code);
+                boolean isMon = (card != null && card.isMonster()) || g.atk > 0 || g.def > 0;
+                if (!isMon) continue;
+                int threat = Math.max(Math.max(g.atk, g.def),
+                        card != null ? Math.max(card.atk, card.def) : 0);
+                if (threat > myBestGyThreat) myBestGyThreat = threat;
+            }
+        }
+        // Mill deck / full M-zone / low deck: never hand opponent a free Needle Worm / Jar / Flip revive!
+        if (oppHasMillOrFlipRevive && (state.getFreeMainMzoneCount(0) == 0
+                || state.deckCount[0] <= 12
+                || isMillStyle()
+                || battleDamage < 1500)) {
+            return true;
+        }
+        // Full M-zone (we get ZERO revive!) or opponent gets a much stronger monster than we do for tiny chip damage
+        if (state.getFreeMainMzoneCount(0) == 0 && (oppBestGyThreat >= 1200 || battleDamage < 1500)) {
+            return true;
+        }
+        if (oppBestGyThreat > myBestGyThreat + 300 && battleDamage < 1500) {
+            return true;
+        }
+        return false;
+    }
+
     private int evaluateBestAttackForMonster(CmdEntry attacker, int myAtk, List<RpgAiDuelState.CardSlot> oppMons) {
         return evaluateBestAttackForMonster(attacker, myAtk, oppMons, Collections.singletonList(attacker), null);
     }
@@ -4278,6 +4420,9 @@ public class RpgAiStrategy {
 
         for (RpgAiDuelState.CardSlot opp : legalTargets) {
             if (isAttackBlockedByMillDeckOut(attacker.sequence, myAtk, opp, allAttackable, false)) {
+                continue;
+            }
+            if (shouldAvoidKillingFaceUpSpearCretin(opp, myAtk)) {
                 continue;
             }
             int score = -1;
@@ -7323,6 +7468,10 @@ public class RpgAiStrategy {
             }
             if (slot.code == RpgAiCardKnowledge.JINZO) threat += 600;
             if (isBattleBanishRetaliation(slot.code)) threat += 400;
+            if (!isBounce && slot.code == RpgAiCardKnowledge.SPEAR_CRETIN
+                    && shouldAvoidKillingFaceUpSpearCretin(slot, 0)) {
+                return 1000 + threat; // Strongly prefer targeting other monsters over triggering Spear Cretin's GY revive!
+            }
             if (threat >= state.eraTypicalLowerAtk || (myBest > 0 && threat >= myBest)) {
                 return 10000 + threat;
             }
@@ -8376,6 +8525,9 @@ public class RpgAiStrategy {
             boolean isImmediateLethal = opp.isFaceUp() && opp.isAttackPos()
                     && myAtk > opp.atk && (myAtk - opp.atk) >= state.lp[1];
             if (!isImmediateLethal && millCost > 0 && deckLeft <= millCost) {
+                continue;
+            }
+            if (shouldAvoidKillingFaceUpSpearCretin(opp, myAtk)) {
                 continue;
             }
             if (opp.isFaceUp() && opp.isAttackPos()) {
