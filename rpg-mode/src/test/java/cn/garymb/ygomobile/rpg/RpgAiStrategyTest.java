@@ -4503,6 +4503,146 @@ public class RpgAiStrategyTest {
                 6, t7Strat.chooseIdleCmd(t7Prompt) & 0xFFFF);
     }
 
+    private void placeFaceUpSzone(RpgAiDuelState state, int localPlayer, int seq, int code) {
+        RpgAiDuelState.CardSlot slot = new RpgAiDuelState.CardSlot();
+        slot.code = code;
+        slot.controller = localPlayer;
+        slot.location = RpgAiDuelState.LOC_SZONE;
+        slot.sequence = seq;
+        slot.position = RpgAiDuelState.POS_FACEUP;
+        state.szone[localPlayer][seq] = slot;
+    }
+
+    @Test
+    public void millCounterplayGravekeepersServantAndBackrowDisciplineFromLog() {
+        final int RED_EYES = 74677422;
+        final int AXE_RAIDER = 48305365;
+
+        // 1) Exact T4 replay: Opponent controls Messenger of Peace + Needle Worm (750 ATK).
+        //    AI has Red-Eyes (2400) in GY and Monster Reborn in hand -> MUST conserve Monster Reborn (End = 7)
+        //    instead of reviving a paralyzed 2400 beatstick under Messenger of Peace!
+        RpgAiDuelState t4 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t4.myProtocolPlayer = 0;
+        t4.turnPlayer = 0;
+        t4.turnCount = 4;
+        t4.phase = RpgAiDuelState.PHASE_MAIN1;
+        t4.lp[0] = 8000;
+        t4.lp[1] = 8000;
+        placeMonster(t4, 0, 2, RpgAiCardKnowledge.SINISTER_SERPENT, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 250);
+        placeMonster(t4, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 600);
+        placeFaceUpSzone(t4, 1, 2, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        addGraveCard(t4, 0, RED_EYES);
+        t4.grave[0].get(0).atk = 2400;
+        t4.grave[0].get(0).def = 2000;
+        RpgAiStrategy t4Strat = new RpgAiStrategy(t4, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt t4Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t4Prompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MONSTER_REBORN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t4Prompt.canBattle = true;
+        t4Prompt.canEnd = true;
+        assertEquals("Under Messenger of Peace with only 750 ATK Needle Worm on opp board, MUST hold Monster Reborn (End = 7)!",
+                7, t4Strat.chooseIdleCmd(t4Prompt) & 0xFFFF);
+
+        // 2) Exact T6 replay: AI already has 1 Widespread Ruin Set -> MUST NOT set a 2nd duplicate Widespread Ruin!
+        //    And when AI already has 2 attack-reactive traps (Widespread Ruin + Kunai) + 1 other S/T (freeSzone=2),
+        //    MUST NOT clog the 4th S/T zone with a 3rd attack-reactive trap (Mirror Force) vs passive board!
+        RpgAiDuelState t6 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t6.myProtocolPlayer = 0;
+        t6.turnPlayer = 0;
+        t6.turnCount = 6;
+        t6.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeSetBackrow(t6, 0, 1, RpgAiCardKnowledge.WIDESPREAD_RUIN);
+        addHandCard(t6, RpgAiCardKnowledge.WIDESPREAD_RUIN);
+        addHandCard(t6, RpgAiCardKnowledge.SNATCH_STEAL);
+        RpgAiStrategy t6Strat = new RpgAiStrategy(t6, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt t6Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t6Prompt.ssetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.WIDESPREAD_RUIN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t6Prompt.canBattle = false;
+        t6Prompt.canEnd = true;
+        assertEquals("MUST NOT set a 2nd duplicate Widespread Ruin alongside an existing copy (End = 7)!",
+                7, t6Strat.chooseIdleCmd(t6Prompt) & 0xFFFF);
+
+        placeSetBackrow(t6, 0, 2, RpgAiCardKnowledge.KUNAI_WITH_CHAIN);
+        placeFaceUpSzone(t6, 0, 3, RpgAiCardKnowledge.SNATCH_STEAL); // freeSzone = 2, attackTraps = 2
+        RpgAiStrategy.IdleCmdPrompt t6Prompt2 = new RpgAiStrategy.IdleCmdPrompt();
+        t6Prompt2.ssetable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.MIRROR_FORCE, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t6Prompt2.canBattle = false;
+        t6Prompt2.canEnd = true;
+        assertEquals("MUST NOT clog 4th S/T zone with a 3rd attack-reactive trap against passive opponent (End = 7)!",
+                7, t6Strat.chooseIdleCmd(t6Prompt2) & 0xFFFF);
+
+        // 3) Exact T8 replay: Opponent has 2x Gravekeeper's Servant face-up + Needle Worm in GY; AI deck = 9,
+        //    holding playable hand (Axe Raider + Snatch Steal + Monster Reborn + Graceful Charity) ->
+        //    MUST hold Graceful Charity instead of self-milling 3 cards toward deck-out!
+        RpgAiDuelState t8 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t8.myProtocolPlayer = 0;
+        t8.turnPlayer = 0;
+        t8.turnCount = 8;
+        t8.phase = RpgAiDuelState.PHASE_MAIN1;
+        t8.deckCount[0] = 9;
+        placeFaceUpSzone(t8, 1, 0, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        placeFaceUpSzone(t8, 1, 3, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        addGraveCard(t8, 1, RpgAiCardKnowledge.NEEDLE_WORM);
+        addHandCard(t8, RpgAiCardKnowledge.GRACEFUL_CHARITY);
+        addHandCard(t8, AXE_RAIDER);
+        addHandCard(t8, RpgAiCardKnowledge.SNATCH_STEAL);
+        addHandCard(t8, RpgAiCardKnowledge.MONSTER_REBORN);
+        RpgAiStrategy t8Strat = new RpgAiStrategy(t8, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt t8Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t8Prompt.activatable.add(new RpgAiStrategy.CmdEntry(
+                RpgAiCardKnowledge.GRACEFUL_CHARITY, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t8Prompt.canBattle = false;
+        t8Prompt.canEnd = true;
+        assertEquals("Under Mill pressure with 9 cards in deck and playable hand, MUST hold Graceful Charity (End = 7)!",
+                7, t8Strat.chooseIdleCmd(t8Prompt) & 0xFFFF);
+
+        // 4) Exact T10 replay: Opponent has 2x Gravekeeper's Servant face-up + Needle Worm in GY + 1 face-down
+        //    monster, LP 6250; AI has Red-Eyes (2400 ATK) and ONLY 3 cards left in deck ->
+        //    MUST NOT suicide-attack the face-down monster (would mill 2 -> 1 card + Needle Worm flip = instant deck-out)!
+        RpgAiDuelState t10 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t10.myProtocolPlayer = 0;
+        t10.turnPlayer = 0;
+        t10.turnCount = 10;
+        t10.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        t10.lp[0] = 8000;
+        t10.lp[1] = 6250;
+        t10.deckCount[0] = 3;
+        placeMonster(t10, 0, 4, RED_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 2400, 2000);
+        placeMonster(t10, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 750, 600);
+        placeFaceUpSzone(t10, 1, 0, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        placeFaceUpSzone(t10, 1, 3, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        addGraveCard(t10, 1, RpgAiCardKnowledge.NEEDLE_WORM);
+        RpgAiStrategy t10Strat = new RpgAiStrategy(t10, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt t10Bp = new RpgAiStrategy.BattleCmdPrompt();
+        t10Bp.attackable.add(new RpgAiStrategy.CmdEntry(RED_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 4, 0, 0, 0));
+        t10Bp.canMain2 = false;
+        t10Bp.canEnd = true;
+        assertEquals("At 3 deck cards under 2x Gravekeeper's Servant vs non-lethal face-down monster, MUST NOT attack (End BP = 3)!",
+                3, t10Strat.chooseBattleCmd(t10Bp));
+
+        // Control: Direct lethal attack (opp empty board, LP 2000 <= Red-Eyes 2400) MUST still attack and win even at deck = 2!
+        t10.mzone[1][2] = null;
+        t10.lp[1] = 2000;
+        t10.deckCount[0] = 2;
+        assertEquals("Immediate direct lethal MUST still attack even when deck <= Gravekeeper's Servant count!",
+                1, t10Strat.chooseBattleCmd(t10Bp) & 0xFFFF);
+
+        // 5) MST chain response MUST immediately respond to opponent's Gravekeeper's Servant activation!
+        RpgAiDuelState mstState = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        mstState.myProtocolPlayer = 0;
+        mstState.turnPlayer = 1;
+        mstState.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeSetBackrow(mstState, 0, 0, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON);
+        placeFaceUpSzone(mstState, 1, 1, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        mstState.currentChain.add(new RpgAiDuelState.ChainLink(
+                RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT, 1, RpgAiDuelState.LOC_SZONE, 1, 0));
+        RpgAiStrategy mstStrat = new RpgAiStrategy(mstState, null, "GOOD_STUFF");
+        assertEquals("Set MST SHOULD chain immediately to opponent's Gravekeeper's Servant activation (0)!",
+                0, mstStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON)));
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

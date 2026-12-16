@@ -568,14 +568,72 @@ public class RpgAiStrategy {
         return best;
     }
 
-    private Integer tryDrawAndSearchSpells(IdleCmdPrompt p) {
-        CmdEntry pot = findActivatable(p, RpgAiCardKnowledge.POT_OF_GREED);
-        if (pot != null && state.deckCount[0] >= 2) return activateIdle(pot);
+    /** Counts opponent's face-up Gravekeeper's Servant copies (each mills 1 card per attack declaration). */
+    private int countOpponentGravekeepersServant() {
+        int count = 0;
+        for (RpgAiDuelState.CardSlot s : state.getSpellTraps(1)) {
+            if (s != null && s.isFaceUp() && s.code == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT) {
+                count++;
+            }
+        }
+        return count;
+    }
 
-        // Upstart Goblin: free 1-card deck thin (avoid if Burn deck and opponent is near lethal!)
+    /** Returns true when public information (face-up field or GY) shows opponent is running a Mill engine. */
+    private boolean hasOpponentPublicMillEngine() {
+        if (countOpponentGravekeepersServant() > 0) return true;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+            if (m != null && m.isFaceUp() && (m.code == RpgAiCardKnowledge.NEEDLE_WORM
+                    || m.code == RpgAiCardKnowledge.MORPHING_JAR
+                    || m.code == RpgAiCardKnowledge.SPEAR_CRETIN)) {
+                return true;
+            }
+        }
+        for (RpgAiDuelState.CardSlot g : state.grave[1]) {
+            if (g == null) continue;
+            if (g.code == RpgAiCardKnowledge.NEEDLE_WORM
+                    || g.code == RpgAiCardKnowledge.MORPHING_JAR
+                    || g.code == RpgAiCardKnowledge.SPEAR_CRETIN
+                    || g.code == RpgAiCardKnowledge.CARD_DESTRUCTION
+                    || g.code == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isUnderMillPressure() {
+        return hasOpponentPublicMillEngine();
+    }
+
+    private Integer tryDrawAndSearchSpells(IdleCmdPrompt p) {
+        boolean millPressure = isUnderMillPressure();
+        boolean hasPlayableResources = state.hand[0].size() >= 4
+                && (getBestPlayableSummonAtk(p) >= state.eraTypicalLowerAtk
+                || hasPowerSpellInHand()
+                || state.getStrongestAtk(0) >= state.eraTypicalLowerAtk);
+        boolean facingLethalNow = state.getMonsters(0).isEmpty()
+                && state.getTotalFaceUpAtk(1) >= state.lp[0]
+                && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                && !hasSetTrapInSzone(RpgAiCardKnowledge.WABOKU);
+        int uniqueExodia = state.getUniqueExodiaPiecesInHand().size();
+
+        CmdEntry pot = findActivatable(p, RpgAiCardKnowledge.POT_OF_GREED);
+        if (pot != null && state.deckCount[0] >= 2) {
+            boolean deckTooLowForPot = (state.deckCount[0] <= 3 && !facingLethalNow && uniqueExodia < 3)
+                    || (millPressure && state.deckCount[0] <= 6 && state.hand[0].size() >= 5
+                    && hasPlayableResources && !facingLethalNow && uniqueExodia < 3);
+            if (!deckTooLowForPot) {
+                return activateIdle(pot);
+            }
+        }
+
+        // Upstart Goblin: free 1-card deck thin (avoid if Burn near lethal, or under Mill / low deck!)
         CmdEntry upstart = findActivatable(p, RpgAiCardKnowledge.UPSTART_GOBLIN);
         if (upstart != null && state.deckCount[0] >= 2
-                && !(isBurnStyle() && state.lp[1] <= 1500)) {
+                && !(isBurnStyle() && state.lp[1] <= 1500)
+                && !(state.deckCount[0] <= 5 && uniqueExodia < 4)
+                && !(millPressure && state.deckCount[0] <= 12 && uniqueExodia < 4)) {
             return activateIdle(upstart);
         }
 
@@ -584,6 +642,7 @@ public class RpgAiStrategy {
         if (thunderDragon != null && thunderDragon.location == RpgAiDuelState.LOC_HAND) {
             int inHand = state.countInHand(RpgAiCardKnowledge.THUNDER_DRAGON);
             int minDeck = inHand >= 2 ? 6 : 4;
+            if (millPressure) minDeck = Math.max(minDeck, 12);
             if (state.deckCount[0] >= minDeck) {
                 return activateIdle(thunderDragon);
             }
@@ -592,16 +651,21 @@ public class RpgAiStrategy {
         CmdEntry grace = findActivatable(p, RpgAiCardKnowledge.GRACEFUL_CHARITY);
         if (grace != null && state.deckCount[0] >= 3) {
             boolean deferGrace = false;
-            int uniqueExodia = state.getUniqueExodiaPiecesInHand().size();
             if (uniqueExodia >= 1) {
-                boolean facingLethalNow = state.getMonsters(0).isEmpty()
-                        && state.getTotalFaceUpAtk(1) >= state.lp[0]
-                        && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
-                        && !hasSetTrapInSzone(RpgAiCardKnowledge.WABOKU);
                 // Exodia does not win mid-resolution of Graceful Charity: drawing 2-3 unique pieces while
                 // holding < 2 safe non-Exodia cards forces discarding a unique piece! Require >= 2 safe
                 // non-Exodia fodder whenever holding any unique piece (unless facing lethal right now).
                 if (!canSafelyDiscardExcluding(2, RpgAiCardKnowledge.GRACEFUL_CHARITY) && !facingLethalNow) {
+                    deferGrace = true;
+                }
+            }
+            // Graceful Charity is 0 net card advantage (-3 deck): NEVER self-mill into Needle Worm /
+            // Gravekeeper's Servant deck-out when our remaining deck is already low and hand is playable!
+            if (!deferGrace && !facingLethalNow && uniqueExodia < 3) {
+                if (state.deckCount[0] <= 5) {
+                    deferGrace = true;
+                } else if ((millPressure && state.deckCount[0] <= 12 && hasPlayableResources)
+                        || (state.deckCount[0] <= 8 && hasPlayableResources)) {
                     deferGrace = true;
                 }
             }
@@ -636,7 +700,8 @@ public class RpgAiStrategy {
 
         // Painful Choice (苦涩的选择, MR): massive 5-card deck thin + GY setup (Backup Soldier Exodia / Reborn / Serpent)
         CmdEntry painful = findActivatable(p, RpgAiCardKnowledge.PAINFUL_CHOICE);
-        if (painful != null && state.deckCount[0] >= 5) {
+        int painfulMinDeck = (millPressure && !isExodiaStyle()) ? 14 : 8;
+        if (painful != null && state.deckCount[0] >= painfulMinDeck) {
             return activateIdle(painful);
         }
 
@@ -849,6 +914,7 @@ public class RpgAiStrategy {
                         || c == RpgAiCardKnowledge.AXE_OF_DESPAIR
                         || c == RpgAiCardKnowledge.GRAVITY_BIND
                         || c == RpgAiCardKnowledge.MESSENGER_OF_PEACE
+                        || c == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT
                         || c == RpgAiCardKnowledge.ROYAL_DECREE
                         || c == RpgAiCardKnowledge.TOON_WORLD
                         || c == RpgAiCardKnowledge.MIRROR_WALL
@@ -1975,6 +2041,27 @@ public class RpgAiStrategy {
                         && (state.getTotalFaceUpAtk(1) >= state.lp[0]
                         || (p.msetable.isEmpty() && p.summonable.isEmpty()));
                 if (!canBeatOrWallOpp && !canAttackAnotherTarget && !hasTributePayoff && !survivalEmergency) {
+                    worthIt = false;
+                }
+            }
+            // Under active Messenger of Peace (blocks >= 1500 ATK attacks) or opponent's Swords of
+            // Revealing Light (blocks ALL attacks), don't waste Monster Reborn / Premature Burial to
+            // revive a paralyzed high-ATK beatstick (e.g. Red-Eyes 2400 into Needle Worm 750) when we
+            // have no immediate defensive emergency and no non-battle utility payoff (Jinzo / Stein /
+            // Exodia-Burn-Virus searcher / Cannon Soldier / Catapult Turtle). Hold it for after the lock!
+            boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                    || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+            boolean oppSwordsActive = state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT);
+            boolean revivedLockedOut = (oppSwordsActive)
+                    || (messengerActive && bestGraveAtk >= 1500);
+            boolean hasUtilityBurnInGrave = hasCodeInMyGrave(RpgAiCardKnowledge.CANNON_SOLDIER)
+                    || hasCodeInMyGrave(RpgAiCardKnowledge.CATAPULT_TURTLE);
+            if (worthIt && revivedLockedOut
+                    && !hasJinzoInGrave && !hasSteinInGrave && !styleSearcherNeed && !hasUtilityBurnInGrave) {
+                boolean urgentWallNeeded = state.getMonsters(0).isEmpty()
+                        && (oppStrongestFaceUpAtk >= 1500
+                        || state.getTotalFaceUpAtk(1) >= state.lp[0]);
+                if (!urgentWallNeeded) {
                     worthIt = false;
                 }
             }
@@ -3464,9 +3551,12 @@ public class RpgAiStrategy {
             if (e.code == RpgAiCardKnowledge.ROYAL_DECREE && isDarkVirusStyle()) {
                 continue;
             }
-            // Don't overcommit duplicate non-stackable battle/floodgate traps (e.g. 2nd Mirror Force)
-            // onto the field at once where a single Harpie's Feather Duster / Heavy Storm wipes both!
+            // Don't overcommit duplicate non-stackable battle/floodgate traps (e.g. 2nd Mirror Force,
+            // 2nd/3rd Widespread Ruin) onto the field at once where a single Duster / Heavy Storm wipes both!
             if (shouldAvoidDuplicateTrapSet(e.code)) {
+                continue;
+            }
+            if (shouldAvoidOvercommittingAttackTraps(e.code, freeSzone)) {
                 continue;
             }
             if (freeSzone == 1 && !isEmergencyLastSzoneTrapAllowed(e.code)) {
@@ -3606,6 +3696,9 @@ public class RpgAiStrategy {
             return false;
         }
         boolean nonStackable = code == RpgAiCardKnowledge.MIRROR_FORCE
+                || code == RpgAiCardKnowledge.WIDESPREAD_RUIN
+                || code == RpgAiCardKnowledge.MAGIC_CYLINDER
+                || code == RpgAiCardKnowledge.NEGATE_ATTACK
                 || code == RpgAiCardKnowledge.CRUSH_CARD_VIRUS
                 || code == RpgAiCardKnowledge.SOLEMN_JUDGMENT
                 || code == RpgAiCardKnowledge.KUNAI_WITH_CHAIN
@@ -3624,6 +3717,50 @@ public class RpgAiStrategy {
             return false;
         }
         return true;
+    }
+
+    private boolean isAttackReactiveTrap(int code) {
+        return code == RpgAiCardKnowledge.MIRROR_FORCE
+                || code == RpgAiCardKnowledge.WIDESPREAD_RUIN
+                || code == RpgAiCardKnowledge.MAGIC_CYLINDER
+                || code == RpgAiCardKnowledge.NEGATE_ATTACK
+                || code == RpgAiCardKnowledge.KUNAI_WITH_CHAIN
+                || code == RpgAiCardKnowledge.WABOKU
+                || code == RpgAiCardKnowledge.MIRROR_WALL
+                || code == RpgAiCardKnowledge.MAGICAL_ARM_SHIELD;
+    }
+
+    private int countAttackReactiveTrapsInMySzone() {
+        int count = 0;
+        for (RpgAiDuelState.CardSlot s : state.getSpellTraps(0)) {
+            if (s != null && isAttackReactiveTrap(s.code)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Prevents clogging 4/5 S/T zones with 3+ attack-reactive traps (e.g. 2x Widespread Ruin +
+     * Kunai with Chain + Mirror Force) against passive/stall decks, preserving >= 2 open S/T zones
+     * for Snatch Steal, Equip Spells, and normal Spells while reducing Duster / Heavy Storm exposure.
+     */
+    private boolean shouldAvoidOvercommittingAttackTraps(int code, int freeSzone) {
+        if (!isAttackReactiveTrap(code)) return false;
+        if (freeSzone > 2) return false;
+        if (countAttackReactiveTrapsInMySzone() < 2) return false;
+        boolean hasSixCardHandLimit = state.ruleSet != null && !state.ruleSet.deckOutCompareLp;
+        if (hasSixCardHandLimit && state.hand[0].size() > 6) {
+            return false;
+        }
+        // Only allow a 3rd attack-reactive trap in the 4th S/T zone if opponent actually fields >= 2 strong attackers
+        int oppStrongAttackers = 0;
+        for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
+            if (m != null && m.isFaceUp() && m.isAttackPos() && m.atk >= 1500) {
+                oppStrongAttackers++;
+            }
+        }
+        return oppStrongAttackers < 2;
     }
 
     private boolean hasRealTrapInSsetable(IdleCmdPrompt p) {
@@ -3795,12 +3932,18 @@ public class RpgAiStrategy {
                     // Direct attack! Attack with smallest FREE attacker first (classic Mirror Force / Waboku
                     // discipline AND avoids paying Dark Elf's 1000 LP when free monsters already secure lethal).
                     // NEVER declare a Dark Elf attack at LP <= 1000 (instant self-suicide before damage calc)!
-                    CmdEntry smallestFree = null;
-                    int minFreeAtk = Integer.MAX_VALUE;
-                    CmdEntry smallestDarkElf = null;
-                    int minDarkElfAtk = Integer.MAX_VALUE;
+                    int directMillCost = countOpponentGravekeepersServant();
+                    boolean preferBiggestForMillBudget = directMillCost > 0
+                            && state.deckCount[0] <= directMillCost * p.attackable.size() + 2;
+                    CmdEntry chosenFree = null;
+                    int bestFreeAtk = preferBiggestForMillBudget ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+                    CmdEntry chosenDarkElf = null;
+                    int bestDarkElfAtk = preferBiggestForMillBudget ? Integer.MIN_VALUE : Integer.MAX_VALUE;
                     for (CmdEntry a : p.attackable) {
                         int atk = getFieldMonsterAtk(0, a.sequence, a.code);
+                        if (isAttackBlockedByMillDeckOut(a.sequence, atk, null, p.attackable, true)) {
+                            continue;
+                        }
                         if (a.code == RpgAiCardKnowledge.PANTHER_WARRIOR
                                 && !canPantherWarriorAttackProfitably(a.sequence, atk, true)) {
                             continue;
@@ -3813,18 +3956,18 @@ public class RpgAiStrategy {
                             if (state.lp[0] <= 2000 && !isImmediateLethal) {
                                 continue;
                             }
-                            if (atk < minDarkElfAtk) {
-                                minDarkElfAtk = atk;
-                                smallestDarkElf = a;
+                            if (preferBiggestForMillBudget ? (atk > bestDarkElfAtk) : (atk < bestDarkElfAtk)) {
+                                bestDarkElfAtk = atk;
+                                chosenDarkElf = a;
                             }
                             continue;
                         }
-                        if (atk < minFreeAtk) {
-                            minFreeAtk = atk;
-                            smallestFree = a;
+                        if (preferBiggestForMillBudget ? (atk > bestFreeAtk) : (atk < bestFreeAtk)) {
+                            bestFreeAtk = atk;
+                            chosenFree = a;
                         }
                     }
-                    CmdEntry chosen = smallestFree != null ? smallestFree : smallestDarkElf;
+                    CmdEntry chosen = chosenFree != null ? chosenFree : chosenDarkElf;
                     if (chosen != null) {
                         pendingAttackerSeq = chosen.sequence;
                         pendingAttackTargetSeq = -1;
@@ -4012,6 +4155,76 @@ public class RpgAiStrategy {
         return false;
     }
 
+    private boolean canOtherAttackersFinishLethal(List<CmdEntry> allAttackable, int excludeSeq, int maxFollowUpAttacks) {
+        if (allAttackable == null || allAttackable.size() <= 1 || maxFollowUpAttacks <= 0) return false;
+        List<Integer> otherAtks = new ArrayList<>();
+        for (CmdEntry other : allAttackable) {
+            if (other.sequence == excludeSeq) continue;
+            int oAtk = getFieldMonsterAtk(0, other.sequence, other.code);
+            if (oAtk > 0) otherAtks.add(oAtk);
+        }
+        if (otherAtks.isEmpty()) return false;
+        Collections.sort(otherAtks, Collections.reverseOrder());
+        int sum = 0;
+        for (int i = 0; i < Math.min(maxFollowUpAttacks, otherAtks.size()); i++) {
+            sum += otherAtks.get(i);
+        }
+        return sum >= state.lp[1];
+    }
+
+    /**
+     * Guards against self-deck-out attacks caused by opponent's face-up Gravekeeper's Servant
+     * (1 milled card per copy per attack) or blindly poking an unknown face-down DEF monster
+     * (potential Needle Worm = 5 milled cards) when remaining deck is critically low.
+     * Immediate lethal attacks ALWAYS bypass this guard and win the game!
+     */
+    private boolean isAttackBlockedByMillDeckOut(int mySeq, int myAtk, RpgAiDuelState.CardSlot opp,
+                                                 List<CmdEntry> allAttackable, boolean isDirect) {
+        int millCost = countOpponentGravekeepersServant();
+        int deckLeft = state.deckCount[0];
+        boolean isImmediateLethal = false;
+        if (isDirect) {
+            isImmediateLethal = myAtk >= state.lp[1];
+        } else if (opp != null && opp.isFaceUp() && opp.isAttackPos() && myAtk > opp.atk) {
+            isImmediateLethal = (myAtk - opp.atk) >= state.lp[1];
+        }
+        if (isImmediateLethal) {
+            return false; // Immediate lethal wins before next Draw Phase!
+        }
+
+        // 1) Under Gravekeeper's Servant: NEVER mill our deck down to 0 on a non-lethal attack!
+        if (millCost > 0) {
+            int remainingAfter = deckLeft - millCost;
+            if (remainingAfter <= 0) {
+                return true;
+            }
+            // Attacking a 0-damage DEF monster (face-up or face-down) when our deck drops to critically
+            // low (<= 2 cards, or <= 6 cards against a known Mill deck) is suicidal unless clearing this
+            // sole blocker enables follow-up attackers to finish opponent's LP THIS turn within deck budget!
+            boolean zeroDamageTarget = !isDirect && (opp == null || opp.isFaceDown() || opp.isDefensePos());
+            if (zeroDamageTarget && (remainingAfter <= 2 || (isUnderMillPressure() && remainingAfter <= 6))) {
+                boolean canFinishLethalThisTurn = state.getMonsters(1).size() == 1
+                        && canOtherAttackersFinishLethal(allAttackable, mySeq, remainingAfter / millCost);
+                if (!canFinishLethalThisTurn) {
+                    return true;
+                }
+            }
+        }
+
+        // 2) Even without Gravekeeper's Servant: if opponent is publicly playing a Mill engine
+        //    (Needle Worm / Spear Cretin / Morphing Jar seen in GY or field) and our deck has <= 5 cards,
+        //    do NOT blindly flip an unknown face-down DEF monster for 0 damage into a lethal 5-card Needle Worm!
+        if (!isDirect && opp != null && opp.isFaceDown() && deckLeft <= 5 && hasOpponentPublicMillEngine()) {
+            boolean canFinishLethalThisTurn = state.getMonsters(1).size() == 1
+                    && canOtherAttackersFinishLethal(allAttackable, mySeq,
+                    allAttackable != null ? allAttackable.size() - 1 : 0);
+            if (!canFinishLethalThisTurn) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private int evaluateBestAttackForMonster(CmdEntry attacker, int myAtk, List<RpgAiDuelState.CardSlot> oppMons) {
         return evaluateBestAttackForMonster(attacker, myAtk, oppMons, Collections.singletonList(attacker), null);
     }
@@ -4047,6 +4260,9 @@ public class RpgAiStrategy {
             if (!oppToons.isEmpty()) {
                 legalTargets = oppToons;
             } else if (attacker.desc != 0) {
+                if (isAttackBlockedByMillDeckOut(attacker.sequence, myAtk, null, allAttackable, true)) {
+                    return -1;
+                }
                 // Direct attack over opponent's non-Toon board!
                 if (bestTargetSeqOut != null) bestTargetSeqOut[0] = -1;
                 return 1900 + myAtk;
@@ -4061,6 +4277,9 @@ public class RpgAiStrategy {
         boolean hasStrongerFollowUp = hasStrongerFollowUpAttacker(allAttackable, attacker.sequence, myAtk, oppMons);
 
         for (RpgAiDuelState.CardSlot opp : legalTargets) {
+            if (isAttackBlockedByMillDeckOut(attacker.sequence, myAtk, opp, allAttackable, false)) {
+                continue;
+            }
             int score = -1;
             if (opp.isFaceUp() && isBattleBanishRetaliation(opp.code)) {
                 // Mandatory battle-banish retaliation (e.g. D.D. Warrior):
@@ -4216,11 +4435,14 @@ public class RpgAiStrategy {
             return true;
         }
 
-        // Check if we have traps in hand that we would actually set (respecting 5th S/T zone reservation)
+        // Check if we have traps in hand that we would actually set (respecting 5th S/T zone reservation
+        // and duplicate / redundant attack-trap limits)
         int freeSzone = state.getFreeMainSzoneCount(0);
         if (freeSzone > 0) {
             for (RpgAiDuelState.CardSlot c : state.hand[0]) {
                 if (c != null && (c.isTrap() || isKnownTrap(c.code))
+                        && !shouldAvoidDuplicateTrapSet(c.code)
+                        && !shouldAvoidOvercommittingAttackTraps(c.code, freeSzone)
                         && (freeSzone >= 2 || isEmergencyLastSzoneTrapAllowed(c.code))) {
                     return true;
                 }
@@ -5050,6 +5272,7 @@ public class RpgAiStrategy {
                             || top.code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT
                             || top.code == RpgAiCardKnowledge.TOON_WORLD
                             || top.code == RpgAiCardKnowledge.MESSENGER_OF_PEACE
+                            || top.code == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT
                             || top.code == RpgAiCardKnowledge.GRAVITY_BIND
                             || top.code == RpgAiCardKnowledge.MIRROR_WALL
                             || top.code == RpgAiCardKnowledge.HARPIES_FEATHER_DUSTER
@@ -7066,6 +7289,9 @@ public class RpgAiStrategy {
                 if (sc == RpgAiCardKnowledge.GRAVITY_BIND
                         || sc == RpgAiCardKnowledge.MESSENGER_OF_PEACE
                         || sc == RpgAiCardKnowledge.ROYAL_DECREE) return 19500;
+                if (sc == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT) {
+                    return (state.deckCount[0] <= 15 || countOpponentGravekeepersServant() >= 2) ? 19500 : 16500;
+                }
                 if (sc == RpgAiCardKnowledge.MIRROR_WALL
                         || sc == RpgAiCardKnowledge.CALL_OF_THE_HAUNTED
                         || sc == RpgAiCardKnowledge.PREMATURE_BURIAL
@@ -8137,10 +8363,21 @@ public class RpgAiStrategy {
 
     private boolean canMonsterAttackProfitably(int myAtk, boolean isStolen) {
         if (myAtk <= 0) return false;
+        int millCost = countOpponentGravekeepersServant();
+        int deckLeft = state.deckCount[0];
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
-        if (oppMons.isEmpty()) return !hasOpponentActiveTornadoWall();
+        if (oppMons.isEmpty()) {
+            if (hasOpponentActiveTornadoWall()) return false;
+            if (millCost > 0 && deckLeft <= millCost && myAtk < state.lp[1]) return false;
+            return true;
+        }
         int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
         for (RpgAiDuelState.CardSlot opp : oppMons) {
+            boolean isImmediateLethal = opp.isFaceUp() && opp.isAttackPos()
+                    && myAtk > opp.atk && (myAtk - opp.atk) >= state.lp[1];
+            if (!isImmediateLethal && millCost > 0 && deckLeft <= millCost) {
+                continue;
+            }
             if (opp.isFaceUp() && opp.isAttackPos()) {
                 if (myAtk > opp.atk) return true;
                 // Stolen monsters crash-trade (==) for a free 2-for-1 or chip-suicide safely;
@@ -8148,8 +8385,23 @@ public class RpgAiStrategy {
                 if (isStolen && (myAtk == opp.atk || (opp.atk - myAtk) < state.lp[0] - 1500)) return true;
                 if (myAtk == opp.atk && state.getMonsters(0).size() > oppMons.size()) return true;
             }
-            if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) return true;
-            if (opp.isFaceDown() && (myAtk >= faceDownThreshold || isStolen)) return true;
+            if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) {
+                if (millCost > 0 && (deckLeft - millCost <= 2 || (isUnderMillPressure() && deckLeft - millCost <= 6))
+                        && state.getMonsters(0).size() < 2) {
+                    continue;
+                }
+                return true;
+            }
+            if (opp.isFaceDown() && (myAtk >= faceDownThreshold || isStolen)) {
+                if (millCost > 0 && (deckLeft - millCost <= 2 || (isUnderMillPressure() && deckLeft - millCost <= 6))
+                        && state.getMonsters(0).size() < 2) {
+                    continue;
+                }
+                if (deckLeft <= 5 && hasOpponentPublicMillEngine() && state.getMonsters(0).size() < 2) {
+                    continue;
+                }
+                return true;
+            }
         }
         return false;
     }

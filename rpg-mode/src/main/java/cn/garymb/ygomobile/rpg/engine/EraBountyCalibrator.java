@@ -1269,8 +1269,20 @@ public final class EraBountyCalibrator {
             }
         }
 
-        // 3. Solve global Bradley-Terry MLE across all AIs + participating player decks
-        int[] elos = RoundRobinLeagueEngine.computeBradleyTerryEloScores(rawWins, games);
+        // 3. Solve global Bradley-Terry MLE across all AIs + participating player decks:
+        //    - Established AIs keep light PRIOR_GAMES=2 (already backed by ~100+ round-robin games).
+        //    - Player decks use realistic PLAYER_PRIOR_GAMES=10 (5W-5L @ 1500, ~K=32) so 1-2 wins
+        //      climb steadily instead of vaulting straight to #1/#2, while fading naturally as games grow.
+        //    - Geometric mean is anchored to the m established AIs so newly joining player decks do not
+        //      pull bystander AIs' baseline Elos down/up.
+        double[] priorGames = new double[n];
+        for (int i = 0; i < m; i++) {
+            priorGames[i] = RoundRobinLeagueEngine.PRIOR_GAMES;
+        }
+        for (int r = 0; r < k; r++) {
+            priorGames[m + r] = RoundRobinLeagueEngine.PLAYER_PRIOR_GAMES;
+        }
+        int[] elos = RoundRobinLeagueEngine.computeBradleyTerryEloScores(rawWins, games, priorGames, m);
 
         List<Integer> order = new ArrayList<>(n);
         for (int i = 0; i < n; i++) order.add(i);

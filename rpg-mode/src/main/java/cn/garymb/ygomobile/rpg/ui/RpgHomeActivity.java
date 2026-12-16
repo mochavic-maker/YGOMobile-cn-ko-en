@@ -2201,7 +2201,7 @@ public class RpgHomeActivity extends AppCompatActivity {
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
             rlp.setMarginEnd(dp(6));
             recalcEloBtn.setLayoutParams(rlp);
-            recalcEloBtn.setOnClickListener(v -> runAiRoundRobinEloRecalibration(batchTargets, curDate, 8));
+            recalcEloBtn.setOnClickListener(v -> runAiRoundRobinEloRecalibration(batchTargets, curDate, 16));
             recalcEloBtn.setOnLongClickListener(v -> {
                 boolean hasCustom = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.hasCustomSnapshot(eloDate);
                 boolean hasPlayer = profile.hasPlayerEloHistoryForDate(eloDate)
@@ -3320,8 +3320,8 @@ public class RpgHomeActivity extends AppCompatActivity {
 
     /**
      * Runs a real in-process ocgcore full round-robin among all active AI opponents on
-     * {@code curDate} (fixed 8 games per pair) and updates Elo, tiers, sort order, bounties,
-     * and Elo trend chart directly without requiring extra mode-selection steps.
+     * {@code curDate} (fixed 16 games per pair: 8 first + 8 second) and updates Elo, tiers,
+     * sort order, bounties, and Elo trend chart directly without requiring extra mode-selection steps.
      */
     private void runAiRoundRobinEloRecalibration(final List<AiOpponent> opponents,
                                                  final String curDate,

@@ -3024,4 +3024,74 @@ public class RpgEnginesTest {
             EraBountyCalibrator.clearCustomSnapshots();
         }
     }
+
+    @Test
+    public void testPlayerDeckEloPriorClimbsSteadilyWithoutShiftingBystanderAis() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            final String day = "2000-07-13";
+            List<AiOpponent> opps = new ArrayList<>(
+                    TimelineEngine.getAvailableOpponents(AiDeckGenerator.getDemoOpponents(), day));
+            EraBountyCalibrator.sortOpponentsByEloDesc(opps, day);
+            assertTrue("Expected at least 8 AIs on 2000-07-13", opps.size() >= 8);
+
+            AiOpponent rank1Ai = opps.get(0);
+            AiOpponent rank2Ai = opps.get(1);
+            AiOpponent rank3Ai = opps.get(2);
+            AiOpponent rank6Ai = opps.get(5);
+            AiOpponent bystanderAi = opps.get(opps.size() - 1);
+
+            int rank1Base = EraBountyCalibrator.resolve(rank1Ai.id, day).benchmarkElo;
+            int bystanderBase = EraBountyCalibrator.resolve(bystanderAi.id, day).benchmarkElo;
+
+            RpgProfile profile = new RpgProfile();
+            profile.currentTimelineDate = day;
+            final String deckKey = "player_deck:prior_test";
+
+            // 1) Win 1st game vs #6 AI -> should climb modestly (~+30..45 Elo), NOT vault straight to #1/#2!
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", rank6Ai.id, true, false);
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            int elo1W = EraBountyCalibrator.resolve(deckKey, day).benchmarkElo;
+            int[] rank1W = EraBountyCalibrator.getUnifiedRank(deckKey, day);
+            int bystanderAfter1W = EraBountyCalibrator.resolve(bystanderAi.id, day).benchmarkElo;
+            assertTrue("1st win vs #6 should land in 1520..1555, got " + elo1W, elo1W >= 1520 && elo1W <= 1555);
+            assertTrue("1st win vs #6 must NOT vault to #1 or #2, got rank #" + rank1W[0], rank1W[0] >= 3);
+            assertTrue("Bystander AI Elo stays close to baseline on synthetic live matrix (was "
+                    + bystanderBase + ", now " + bystanderAfter1W + ")",
+                    Math.abs(bystanderAfter1W - bystanderBase) <= 10);
+
+            // 2) Win 2nd game vs #3 AI -> climbs further (~1555..1590), still not crushing #1 by 100 Elo!
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", rank3Ai.id, true, false);
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            int elo2W = EraBountyCalibrator.resolve(deckKey, day).benchmarkElo;
+            assertTrue("2nd win (+#3) should strictly increase Elo (" + elo1W + " -> " + elo2W + ")", elo2W > elo1W + 20);
+            assertTrue("2nd win should not overfit past 1605, got " + elo2W, elo2W <= 1605);
+
+            // 3) Win 3rd (#2) + 4th (#1) + 5th (#1) -> climbs solidly into upper contender range (~1650+),
+            //    and a sustained 10-0 streak against the dominant #1 AI (1743 Elo) legitimately claims #1!
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", rank2Ai.id, true, false);
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", rank1Ai.id, true, false);
+            profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", rank1Ai.id, true, false);
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            int elo5W = EraBountyCalibrator.resolve(deckKey, day).benchmarkElo;
+            assertTrue("5-0 streak against top AIs should reach 1640+, got " + elo5W, elo5W >= 1640);
+            assertTrue("5-0 streak should strictly beat 2-0 Elo (" + elo2W + " -> " + elo5W + ")", elo5W > elo2W + 60);
+
+            for (int extra = 0; extra < 5; extra++) {
+                profile.recordPlayerDeckEloMatch(day, deckKey, "测试卡组", rank1Ai.id, true, false);
+            }
+            assertTrue(EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(day, profile));
+            int elo10W = EraBountyCalibrator.resolve(deckKey, day).benchmarkElo;
+            int[] rank10W = EraBountyCalibrator.getUnifiedRank(deckKey, day);
+            int bystanderAfter10W = EraBountyCalibrator.resolve(bystanderAi.id, day).benchmarkElo;
+            assertTrue("10-0 streak including 7 wins over #1 should surpass old #1 (" + rank1Base + "), got " + elo10W,
+                    elo10W > rank1Base);
+            assertEquals("10-0 streak over top AIs should legitimately reach #1", 1, rank10W[0]);
+            assertTrue("Bystander AI Elo must NOT drift as player climbs from 1W to 10W (1W="
+                    + bystanderAfter1W + ", 10W=" + bystanderAfter10W + ")",
+                    Math.abs(bystanderAfter10W - bystanderAfter1W) <= 1);
+        } finally {
+            EraBountyCalibrator.clearCustomSnapshots();
+        }
+    }
 }

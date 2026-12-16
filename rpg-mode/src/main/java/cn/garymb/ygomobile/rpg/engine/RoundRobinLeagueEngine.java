@@ -47,9 +47,15 @@ public final class RoundRobinLeagueEngine {
 
     private static final double BASE_ELO = 1500.0;
     private static final double ELO_SCALE = 400.0;
-    /** Virtual Bayesian prior (1W-1L vs 1500 anchor) to stabilize early Swiss rounds and extreme records. */
-    private static final double PRIOR_GAMES = 2.0;
+    /** Virtual Bayesian prior (1W-1L vs 1500 anchor) to stabilize full round-robin AI extreme records. */
+    public static final double PRIOR_GAMES = 2.0;
     private static final double PRIOR_WINS = 1.0;
+    /**
+     * Realistic Bayesian prior for player decks entering live daily Elo (5W-5L vs 1500 anchor,
+     * equivalent to standard Elo K ≈ 32): prevents 1-2 lucky wins from vaulting a 0-game deck
+     * straight to #1/#2 over 100+-game AIs, while naturally fading out as real games accumulate.
+     */
+    public static final double PLAYER_PRIOR_GAMES = 10.0;
     private static final int BT_ITERATIONS = 80;
 
     private RoundRobinLeagueEngine() {}
@@ -609,9 +615,23 @@ public final class RoundRobinLeagueEngine {
      * Returns rounded Elo ratings centered at {@link #BASE_ELO} (geometric mean strength = 1.0).
      */
     public static int[] computeBradleyTerryEloScores(double[] winsWithoutPrior, double[][] games) {
+        return computeBradleyTerryEloScores(winsWithoutPrior, games, null,
+                winsWithoutPrior != null ? winsWithoutPrior.length : 0);
+    }
+
+    /**
+     * Bayesian Bradley-Terry MLE with optional per-participant anchor prior games (half wins / half
+     * losses vs a 1500-Elo virtual anchor) and optional {@code anchorCount} specifying how many
+     * leading participants (e.g. the established AI roster) define the 1500 geometric-mean center so
+     * newly joining low-sample player decks do not drag bystander AIs' Elos off baseline.
+     */
+    public static int[] computeBradleyTerryEloScores(double[] winsWithoutPrior,
+                                                     double[][] games,
+                                                     double[] priorGamesPerParticipant,
+                                                     int anchorCount) {
         if (winsWithoutPrior == null || winsWithoutPrior.length == 0) return new int[0];
         int n = winsWithoutPrior.length;
-        double[] s = solveBradleyTerryStrengths(winsWithoutPrior, games);
+        double[] s = solveBradleyTerryStrengths(winsWithoutPrior, games, priorGamesPerParticipant, anchorCount);
         int[] elos = new int[n];
         for (int i = 0; i < n; i++) {
             elos[i] = (int) Math.round(BASE_ELO + ELO_SCALE * Math.log10(s[i]));
@@ -620,10 +640,26 @@ public final class RoundRobinLeagueEngine {
     }
 
     private static double[] solveBradleyTerryStrengths(double[] winsWithoutPrior, double[][] games) {
+        return solveBradleyTerryStrengths(winsWithoutPrior, games, null,
+                winsWithoutPrior != null ? winsWithoutPrior.length : 0);
+    }
+
+    private static double[] solveBradleyTerryStrengths(double[] winsWithoutPrior,
+                                                       double[][] games,
+                                                       double[] priorGamesPerParticipant,
+                                                       int anchorCount) {
         int n = winsWithoutPrior.length;
+        int centerN = (anchorCount > 0 && anchorCount <= n) ? anchorCount : n;
+        double[] pg = new double[n];
         double[] w = new double[n];
         for (int i = 0; i < n; i++) {
-            w[i] = Math.max(0.0, winsWithoutPrior[i]) + PRIOR_WINS;
+            double pGames = (priorGamesPerParticipant != null
+                    && i < priorGamesPerParticipant.length
+                    && priorGamesPerParticipant[i] > 0.0)
+                    ? priorGamesPerParticipant[i]
+                    : PRIOR_GAMES;
+            pg[i] = pGames;
+            w[i] = Math.max(0.0, winsWithoutPrior[i]) + (pGames * 0.5);
         }
         double[] s = new double[n];
         for (int i = 0; i < n; i++) s[i] = 1.0;
@@ -631,7 +667,7 @@ public final class RoundRobinLeagueEngine {
         for (int iter = 0; iter < BT_ITERATIONS; iter++) {
             double[] next = new double[n];
             for (int i = 0; i < n; i++) {
-                double denom = PRIOR_GAMES / (s[i] + 1.0);
+                double denom = pg[i] / (s[i] + 1.0);
                 if (games != null && i < games.length && games[i] != null) {
                     int rowLen = Math.min(n, games[i].length);
                     for (int j = 0; j < rowLen; j++) {
@@ -642,12 +678,12 @@ public final class RoundRobinLeagueEngine {
                 }
                 next[i] = denom > 1e-12 ? (w[i] / denom) : 1.0;
             }
-            // Keep geometric mean centered at 1.0 (Elo 1500)
+            // Keep geometric mean of anchor subset (or all participants) centered at 1.0 (Elo 1500)
             double logSum = 0.0;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < centerN; i++) {
                 logSum += Math.log(Math.max(1e-9, next[i]));
             }
-            double scale = Math.exp(-logSum / n);
+            double scale = Math.exp(-logSum / centerN);
             for (int i = 0; i < n; i++) {
                 s[i] = Math.max(1e-6, next[i] * scale);
             }

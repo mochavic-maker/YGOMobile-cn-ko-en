@@ -48,6 +48,7 @@ public final class RpgAiCardKnowledge {
     public static final int LIMITER_REMOVAL = 23171610;        // 限制解除 (TB 2000-12-14)
     public static final int COLD_WAVE = 60682203;              // 大寒波 (TB)
     public static final int MESSENGER_OF_PEACE = 44656491;     // 和平使者 (PS 2000-07-13)
+    public static final int GRAVEKEEPERS_SERVANT = 16762927;   // 守墓的使魔 (MR-31)
     public static final int NIGHTMARES_STEELCAGE = 58775978;   // 噩梦之铁槛 (VB3 2000-12-21)
     public static final int INSECT_BARRIER = 23615409;         // 昆虫障壁 (TB)
     public static final int RAIGEKI = 12580477;                // 雷击
@@ -197,6 +198,7 @@ public final class RpgAiCardKnowledge {
     public static final int CYBER_JAR = 34124316;              // 电子壶 (PS)
     public static final int MORPHING_JAR_2 = 79106360;         // 混沌壶 (CA)
     public static final int NEEDLE_WORM = 81843628;            // 针虫
+    public static final int SPEAR_CRETIN = 58551308;           // 暗黑使魔 (PS-36)
     public static final int WALL_OF_ILLUSION = 13945283;       // 幻影壁
     public static final int DD_WARRIOR = 37043180;             // 异次元战士 (Booster 7)
     public static final int LORD_OF_D = 17985575;              // 龙之支配者 (EX)
