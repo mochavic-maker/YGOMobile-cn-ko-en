@@ -94,6 +94,8 @@ public class RpgAiDuelClient {
     private static final int MSG_CANCEL_TARGET       = 97;
     private static final int MSG_PAY_LPCOST          = 100;
     private static final int MSG_ATTACK              = 110;
+    private static final int MSG_ATTACK_DISABLED     = 112;
+    private static final int MSG_DAMAGE_STEP_END     = 114;
     private static final int MSG_ROCK_PAPER_SCISSORS = 132;
     private static final int MSG_ANNOUNCE_RACE       = 140;
     private static final int MSG_ANNOUNCE_ATTRIB     = 141;
@@ -494,6 +496,10 @@ public class RpgAiDuelClient {
                 break;
             case MSG_ATTACK:
                 state.onAttack(buf);
+                break;
+            case MSG_ATTACK_DISABLED:
+            case MSG_DAMAGE_STEP_END:
+                state.clearActiveAttack();
                 break;
             case MSG_CARD_TARGET:
                 state.onCardTarget(buf);

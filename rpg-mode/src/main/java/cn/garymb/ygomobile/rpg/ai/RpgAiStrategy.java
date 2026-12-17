@@ -165,7 +165,20 @@ public class RpgAiStrategy {
     private int pendingAttackerSeq = -1;
     private int pendingAttackTargetSeq = -1;
     private int pendingActivatingCode = 0;
+    private int pendingActivationChainGen = -1;
     private int deferredTributeToMain2Turn = -1;
+
+    private void setPendingActivatingCode(int code) {
+        this.pendingActivatingCode = code;
+        this.pendingActivationChainGen = (code != 0) ? state.chainGeneration : -1;
+    }
+
+    private int getPendingActivatingCode() {
+        if (pendingActivatingCode != 0 && pendingActivationChainGen == state.chainGeneration) {
+            return pendingActivatingCode;
+        }
+        return 0;
+    }
 
     public RpgAiStrategy(RpgAiDuelState state, AiOpponent opponent, String fillStyle) {
         this.state = state;
@@ -391,7 +404,7 @@ public class RpgAiStrategy {
         }
         pendingAttackerSeq = -1;
         pendingAttackTargetSeq = -1;
-        pendingActivatingCode = 0;
+        setPendingActivatingCode(0);
         state.lastCardHintCode = 0;
 
         if (idleActionsThisTurn++ >= 35) {
@@ -579,9 +592,9 @@ public class RpgAiStrategy {
         return count;
     }
 
-    /** Returns true when public information (face-up field or GY) shows opponent is running a Mill engine. */
+    /** Returns true when public information (face-up field, GY, or prior activations) shows opponent is running a Mill engine. */
     private boolean hasOpponentPublicMillEngine() {
-        if (countOpponentGravekeepersServant() > 0) return true;
+        if (state.oppRevealedMillEngine || countOpponentGravekeepersServant() > 0) return true;
         for (RpgAiDuelState.CardSlot m : state.getMonsters(1)) {
             if (m != null && m.isFaceUp() && (m.code == RpgAiCardKnowledge.NEEDLE_WORM
                     || m.code == RpgAiCardKnowledge.MORPHING_JAR
@@ -608,6 +621,7 @@ public class RpgAiStrategy {
 
     private Integer tryDrawAndSearchSpells(IdleCmdPrompt p) {
         boolean millPressure = isUnderMillPressure();
+        boolean millMirror = isMillStyle() && millPressure;
         boolean hasPlayableResources = state.hand[0].size() >= 4
                 && (getBestPlayableSummonAtk(p) >= state.eraTypicalLowerAtk
                 || hasPowerSpellInHand()
@@ -621,19 +635,23 @@ public class RpgAiStrategy {
         CmdEntry pot = findActivatable(p, RpgAiCardKnowledge.POT_OF_GREED);
         if (pot != null && state.deckCount[0] >= 2) {
             boolean deckTooLowForPot = (state.deckCount[0] <= 3 && !facingLethalNow && uniqueExodia < 3)
-                    || (millPressure && state.deckCount[0] <= 6 && state.hand[0].size() >= 5
-                    && hasPlayableResources && !facingLethalNow && uniqueExodia < 3);
+                    || (millPressure && state.deckCount[0] <= 12 && state.hand[0].size() >= 4
+                    && hasPlayableResources && !facingLethalNow && uniqueExodia < 3)
+                    // In a Mill Mirror, every self-draw speeds up our own deck-out! Hold Pot of Greed
+                    // whenever our hand is healthy (>=3 cards) or we aren't comfortably ahead in deck count.
+                    || (millMirror && (state.hand[0].size() >= 3 || state.deckCount[0] <= state.deckCount[1] + 4));
             if (!deckTooLowForPot) {
                 return activateIdle(pot);
             }
         }
 
-        // Upstart Goblin: free 1-card deck thin (avoid if Burn near lethal, or under Mill / low deck!)
+        // Upstart Goblin: free 1-card deck thin (avoid if Burn near lethal, Mill Mirror, or under Mill pressure!)
         CmdEntry upstart = findActivatable(p, RpgAiCardKnowledge.UPSTART_GOBLIN);
         if (upstart != null && state.deckCount[0] >= 2
                 && !(isBurnStyle() && state.lp[1] <= 1500)
                 && !(state.deckCount[0] <= 5 && uniqueExodia < 4)
-                && !(millPressure && state.deckCount[0] <= 12 && uniqueExodia < 4)) {
+                && !(millMirror && state.hand[0].size() >= 2)
+                && !(millPressure && state.deckCount[0] <= 22 && uniqueExodia < 4)) {
             return activateIdle(upstart);
         }
 
@@ -642,8 +660,8 @@ public class RpgAiStrategy {
         if (thunderDragon != null && thunderDragon.location == RpgAiDuelState.LOC_HAND) {
             int inHand = state.countInHand(RpgAiCardKnowledge.THUNDER_DRAGON);
             int minDeck = inHand >= 2 ? 6 : 4;
-            if (millPressure) minDeck = Math.max(minDeck, 12);
-            if (state.deckCount[0] >= minDeck) {
+            if (millPressure) minDeck = Math.max(minDeck, 18);
+            if (!millMirror && state.deckCount[0] >= minDeck) {
                 return activateIdle(thunderDragon);
             }
         }
@@ -659,12 +677,14 @@ public class RpgAiStrategy {
                     deferGrace = true;
                 }
             }
-            // Graceful Charity is 0 net card advantage (-3 deck): NEVER self-mill into Needle Worm /
-            // Gravekeeper's Servant deck-out when our remaining deck is already low and hand is playable!
+            // Graceful Charity is 0 net card advantage (-3 deck): NEVER self-mill in a Mill Mirror
+            // (unless nearly empty-handed) or when facing Mill with playable resources and deck <= 22!
             if (!deferGrace && !facingLethalNow && uniqueExodia < 3) {
                 if (state.deckCount[0] <= 5) {
                     deferGrace = true;
-                } else if ((millPressure && state.deckCount[0] <= 12 && hasPlayableResources)
+                } else if (millMirror && state.hand[0].size() >= 2) {
+                    deferGrace = true;
+                } else if ((millPressure && state.deckCount[0] <= 22 && hasPlayableResources)
                         || (state.deckCount[0] <= 8 && hasPlayableResources)) {
                     deferGrace = true;
                 }
@@ -700,8 +720,8 @@ public class RpgAiStrategy {
 
         // Painful Choice (苦涩的选择, MR): massive 5-card deck thin + GY setup (Backup Soldier Exodia / Reborn / Serpent)
         CmdEntry painful = findActivatable(p, RpgAiCardKnowledge.PAINFUL_CHOICE);
-        int painfulMinDeck = (millPressure && !isExodiaStyle()) ? 14 : 8;
-        if (painful != null && state.deckCount[0] >= painfulMinDeck) {
+        int painfulMinDeck = (millPressure && !isExodiaStyle()) ? 24 : 8;
+        if (painful != null && !millMirror && state.deckCount[0] >= painfulMinDeck) {
             return activateIdle(painful);
         }
 
@@ -781,6 +801,12 @@ public class RpgAiStrategy {
             return activateIdle(burningLand);
         }
 
+        // Against a known Mill deck, hold MST instead of blind-sniping a face-down Waboku when
+        // opponent has NO face-up continuous lock Spell/Trap (set MST or hold it to immediately snipe
+        // Messenger of Peace / Swords of Revealing Light / Gravekeeper's Servant!).
+        boolean holdMstForMillLocks = !isMillStyle() && isUnderMillPressure()
+                && !hasFaceUpSpellOnField(1) && !hasFaceUpTrapOnField(1);
+
         // Conserve Harpie's Feather Duster / Heavy Storm when opponent has ONLY 1 backrow card
         // and a cheaper single-target removal (De-Spell / Remove Trap / Nobleman of Extermination / MST) solves it!
         if (oppBackrow == 1) {
@@ -793,7 +819,7 @@ public class RpgAiStrategy {
             if (nobleExt != null && oppFaceDownBackrow >= 1) {
                 return activateIdle(nobleExt);
             }
-            if (mst != null) {
+            if (mst != null && !holdMstForMillLocks) {
                 return activateIdle(mst);
             }
         }
@@ -841,7 +867,7 @@ public class RpgAiStrategy {
             return activateIdle(nobleExt);
         }
         // Mystical Space Typhoon (旋风, MR): snipe opponent's backrow (NEVER target our own!)
-        if (mst != null && oppBackrow >= 1) {
+        if (mst != null && oppBackrow >= 1 && !holdMstForMillLocks) {
             return activateIdle(mst);
         }
         // De-Spell (Vol.2): snipe opponent's face-up Spell (e.g. Swords of Revealing Light / Equip)
@@ -1736,6 +1762,16 @@ public class RpgAiStrategy {
             if (code == RpgAiCardKnowledge.SKELENGEL || code == RpgAiCardKnowledge.NEEDLE_WORM) {
                 return reposIdle(e);
             }
+            if (code == RpgAiCardKnowledge.SPEAR_CRETIN) {
+                boolean hasMillReviveInGy = hasCodeInMyGrave(RpgAiCardKnowledge.NEEDLE_WORM)
+                        || hasCodeInMyGrave(RpgAiCardKnowledge.CYBER_JAR)
+                        || hasCodeInMyGrave(RpgAiCardKnowledge.MORPHING_JAR)
+                        || hasCodeInMyGrave(RpgAiCardKnowledge.MAGICIAN_OF_FAITH);
+                if (hasMillReviveInGy && (isMillStyle() || isFlipStyle()) && state.lp[0] > 2000) {
+                    return reposIdle(e);
+                }
+                continue;
+            }
             if (code == RpgAiCardKnowledge.TIME_WIZARD) {
                 if (shouldCommitTimeWizardForGamble(0)) return reposIdle(e);
                 continue;
@@ -1796,7 +1832,9 @@ public class RpgAiStrategy {
                         || (oppMons >= state.getMonsters(0).size() + 2);
                 boolean millAdvantageFlip = isMillStyle() && myDeck >= 10 && myDeck > oppDeck + 2
                         && state.getMonsters(0).size() <= 2;
-                if (losingBoard || millAdvantageFlip || (state.hand[0].size() <= 1 && myDeck >= 12)) {
+                boolean millBoardReset = isMillStyle() && myDeck >= 12 && myDeck >= oppDeck
+                        && hasFaceUpMonsterOnField(0, RpgAiCardKnowledge.SPEAR_CRETIN);
+                if (losingBoard || millAdvantageFlip || millBoardReset || (state.hand[0].size() <= 1 && myDeck >= 12)) {
                     return reposIdle(e);
                 }
                 continue;
@@ -1809,6 +1847,16 @@ public class RpgAiStrategy {
             boolean isStolen = slot.isStolenFromOpponent();
             if (canAttackNow && !oppTornadoWall && oppMons == 0 && !isExodiaStyle() && !isMillStyle()
                     && atk >= 700 && (state.lp[1] <= 1500 || atk * 2 >= state.lp[1])) {
+                return reposIdle(e);
+            }
+            // Under Messenger of Peace (blocks >= 1500 ATK), actively flip <1500 ATK beaters
+            // (Mystic Tomato 1400, Witch 1100, Sangan 1000, Giant Soldier 1300) to punch through the lock!
+            boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                    || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+            if (messengerActive && canAttackNow && !oppTornadoWall
+                    && !isExodiaStyle() && !isMillStyle() && !isBurnStyle()
+                    && atk >= 1000 && atk < 1500
+                    && canMonsterAttackProfitably(atk, isStolen)) {
                 return reposIdle(e);
             }
             // Flip-summon Sangan (1000) / Witch of the Black Forest (1100) to push free direct damage
@@ -1853,6 +1901,13 @@ public class RpgAiStrategy {
      */
     private boolean shouldFlipRemovalMonster(int code, IdleCmdPrompt p, boolean canAttackNow,
                                              boolean oppTornadoWall, boolean canDisposeFlipped) {
+        // In Mill decks, Penguin Soldier's killer combo is bouncing OUR OWN face-up spent Needle Worm
+        // back to hand to re-Set and mill 5 again (even if opponent has 0 threatening beaters)!
+        if (code == RpgAiCardKnowledge.PENGUIN_SOLDIER && isMillStyle()
+                && hasFaceUpMonsterOnField(0, RpgAiCardKnowledge.NEEDLE_WORM)
+                && state.lp[0] > 2000) {
+            return true;
+        }
         List<RpgAiDuelState.CardSlot> oppList = state.getMonsters(1);
         if (oppList.isEmpty()) {
             return false; // CRITICAL: NEVER flip Man-Eater Bug on an empty opponent board!
@@ -2631,7 +2686,18 @@ public class RpgAiStrategy {
         }
 
         // Check if tribute summon is actually profitable!
+        boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
         if (tributes > 0) {
+            // Under Messenger of Peace (blocks >= 1500 ATK attacks), NEVER sacrifice legal <1500 ATK
+            // attackers (e.g. 2x Mystic Tomato 1400) to Tribute Summon a paralyzed >=1500 ATK statue
+            // like Blue-Eyes White Dragon! Allow utility bosses (Jinzo, Barrel Dragon, Catapult Turtle).
+            boolean isUtilityBoss = code == RpgAiCardKnowledge.JINZO
+                    || code == RpgAiCardKnowledge.BARREL_DRAGON
+                    || code == RpgAiCardKnowledge.CATAPULT_TURTLE;
+            if (messengerActive && atk >= 1500 && !isUtilityBoss && oppStrongestFaceUpAtk < 1500) {
+                return -800;
+            }
             int tributeCost = estimateTributeFodderValue(tributes);
             int maxNonStolenTributeAtk = estimateMaxNonStolenTributeAtk(tributes);
             // Never sacrifice a permanent (non-temporarily-stolen) monster that is already stronger
@@ -2646,6 +2712,16 @@ public class RpgAiStrategy {
             if (atk + stolenBonus <= tributeCost + 100) {
                 return -800;
             }
+        }
+
+        // Under Messenger of Peace (blocks >= 1500 ATK), non-stall decks LOVE Normal Summoning
+        // <1500 ATK attackers (e.g. Mystic Tomato 1400, Witch 1100, Sangan 1000, D.D. Warrior 1200)
+        // in ATK position to punch straight through the lock instead of Setting them or summoning 1850 bricks!
+        if (messengerActive && tributes == 0 && atk >= 1000 && atk < 1500
+                && !isMillStyle() && !isExodiaStyle() && !isBurnStyle()
+                && !state.isMain2() && canBattle && !battleDmgBlocked
+                && (oppBoardEmpty || oppStrongestFaceUpAtk < atk)) {
+            return 2300 + atk;
         }
 
         // Calculate potential equip boost from hand
@@ -2792,8 +2868,22 @@ public class RpgAiStrategy {
         if (RpgAiCardKnowledge.isFlipMonster(code)) {
             int base = 1750;
             if (isFlipStyle() || isMillStyle() || isExodiaStyle() || isBurnStyle()) base += 450;
-            if (isMillStyle() && (code == RpgAiCardKnowledge.NEEDLE_WORM || code == RpgAiCardKnowledge.MORPHING_JAR)) {
-                base += 450;
+            if (isMillStyle()) {
+                if (code == RpgAiCardKnowledge.NEEDLE_WORM) {
+                    base += 550; // Pure asymmetric 5-card mill: #1 priority!
+                } else if (code == RpgAiCardKnowledge.CYBER_JAR) {
+                    base += (state.deckCount[0] >= 10) ? 480 : 150;
+                } else if (code == RpgAiCardKnowledge.MORPHING_JAR) {
+                    base += (state.deckCount[0] >= 10 || state.deckCount[0] > state.deckCount[1]) ? 450 : 100;
+                } else if (code == RpgAiCardKnowledge.SPEAR_CRETIN) {
+                    boolean hasGyMill = hasCodeInMyGrave(RpgAiCardKnowledge.NEEDLE_WORM)
+                            || hasCodeInMyGrave(RpgAiCardKnowledge.CYBER_JAR)
+                            || hasCodeInMyGrave(RpgAiCardKnowledge.MORPHING_JAR);
+                    base += hasGyMill ? 420 : 180;
+                } else if (code == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                        && hasFaceUpMonsterOnField(0, RpgAiCardKnowledge.NEEDLE_WORM)) {
+                    base += 420; // Set Penguin Soldier to bounce & re-use face-up Needle Worm next turn!
+                }
             }
             if (!oppBoardEmpty && oppStrongestFaceUpAtk >= 1200) {
                 if (code == RpgAiCardKnowledge.MAN_EATER_BUG) base += 600;
@@ -2817,6 +2907,9 @@ public class RpgAiStrategy {
                     }
                 } else if (state.hasGoodSpellInMyGrave()) {
                     base += 300;
+                } else {
+                    // 0 recoverable Spells in GY (e.g. T1 opening): prefer active engines like Cyber Jar / Needle Worm!
+                    base -= 350;
                 }
             }
             if (code == RpgAiCardKnowledge.MASK_OF_DARKNESS && isDarkVirusStyle()) base += 350;
@@ -3302,11 +3395,27 @@ public class RpgAiStrategy {
         return true;
     }
 
+    /**
+     * Minimum ATK to poke an unknown face-down DEF monster.
+     * Under Messenger of Peace (where >=1500 ATK cannot attack) or against a Mill Flip engine
+     * (MoF 400 / Spear Cretin 500 / Needle Worm 600 / Morphing Jar 600 / Cyber Jar 900),
+     * 1000+ ATK legal attackers (Witch 1100, Sangan 1000, Mystic Tomato 1400) MUST pressure Set monsters!
+     */
+    private int getFaceDownPokeThreshold() {
+        int base = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        boolean messengerActive = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        if (messengerActive || isUnderMillPressure()) {
+            return Math.min(base, 1000);
+        }
+        return base;
+    }
+
     private boolean canMonsterWinAttackCleanly(int myAtk) {
         if (myAtk <= 0) return false;
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         if (oppMons.isEmpty()) return true;
-        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        int faceDownThreshold = getFaceDownPokeThreshold();
         for (RpgAiDuelState.CardSlot opp : oppMons) {
             if (opp.isFaceUp() && opp.isAttackPos() && myAtk > opp.atk) return true;
             if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) return true;
@@ -3325,7 +3434,7 @@ public class RpgAiStrategy {
         if (candidateAtk <= 0) return false;
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         if (oppMons.isEmpty()) return false;
-        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        int faceDownThreshold = getFaceDownPokeThreshold();
         List<Integer> targetThresholds = new ArrayList<>();
         for (RpgAiDuelState.CardSlot opp : oppMons) {
             if (opp.isFaceUp() && opp.isAttackPos() && candidateAtk > opp.atk) {
@@ -3536,6 +3645,22 @@ public class RpgAiStrategy {
             boolean behind = oppHasBeater && state.getStrongestAtk(1) > state.getStrongestAtk(0);
             if (stallArchetype || behind) {
                 return activateIdle(messenger);
+            }
+        }
+
+        // Gravekeeper's Servant (守墓的使魔, MR-31): each copy forces opponent to mill 1 card per attack
+        // declaration! Core lock & deck-destruction engine for Mill decks (stackable up to 2-3 copies
+        // while keeping >= 2 open S/T zones for Spells/Traps!).
+        CmdEntry gkServant = findActivatable(p, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        if (gkServant != null && freeSzone >= 2) {
+            int myGkCount = 0;
+            for (RpgAiDuelState.CardSlot s : state.getSpellTraps(0)) {
+                if (s != null && s.isFaceUp() && s.code == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT) {
+                    myGkCount++;
+                }
+            }
+            if (isMillStyle() || myGkCount == 0) {
+                return activateIdle(gkServant);
             }
         }
 
@@ -3998,12 +4123,12 @@ public class RpgAiStrategy {
                         || e.code == RpgAiCardKnowledge.REINFORCEMENTS
                         || e.code == RpgAiCardKnowledge.RUSH_RECKLESSLY) {
                     if (!p.attackable.isEmpty() && shouldActivateBattleBuffTrap(e.code, true)) {
-                        pendingActivatingCode = e.code;
+                        setPendingActivatingCode(e.code);
                         return e.index << 16; // BATTLECMD activate opcode = 0
                     }
                 } else if (e.code == RpgAiCardKnowledge.LIMITER_REMOVAL) {
                     if (!p.attackable.isEmpty() && shouldActivateLimiterRemoval()) {
-                        pendingActivatingCode = e.code;
+                        setPendingActivatingCode(e.code);
                         return e.index << 16;
                     }
                 }
@@ -4278,10 +4403,14 @@ public class RpgAiStrategy {
             return false; // Immediate lethal wins before next Draw Phase!
         }
 
-        // 1) Under Gravekeeper's Servant: NEVER mill our deck down to 0 on a non-lethal attack!
+        // 1) Under Gravekeeper's Servant: NEVER mill our deck down to 0 on a non-lethal attack,
+        //    and in a Mill Mirror NEVER pay Gravekeeper's Servant mill cost for non-lethal chip damage!
         if (millCost > 0) {
             int remainingAfter = deckLeft - millCost;
             if (remainingAfter <= 0) {
+                return true;
+            }
+            if (isMillStyle() && isUnderMillPressure()) {
                 return true;
             }
             // Attacking a 0-damage DEF monster (face-up or face-down) when our deck drops to critically
@@ -4530,7 +4659,7 @@ public class RpgAiStrategy {
                 // Prefer temporarily stolen monsters first, then cheaper Lv4 beaters that still clear
                 // the threshold before risking Tribute/Fusion bosses (e.g. Blue-Eyes 3000) into
                 // Man-Eater Bug / Penguin Soldier / Wall of Illusion / D.D. Warrior / Widespread Ruin!
-                int threshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+                int threshold = getFaceDownPokeThreshold();
                 if (myAtk >= threshold || isStolen) {
                     int bossPenalty = (!isStolen && myLossVal >= 2400) ? 160 : 0;
                     score = 1150 + Math.min(myAtk, 2000) / 8 - bossPenalty + (isStolen ? 450 : 0);
@@ -4679,11 +4808,11 @@ public class RpgAiStrategy {
         if (anyForced) {
             for (ChainItem it : items) {
                 if (it.forced) {
-                    pendingActivatingCode = it.code;
+                    setPendingActivatingCode(it.code);
                     return it.index;
                 }
             }
-            pendingActivatingCode = items.get(0).code;
+            setPendingActivatingCode(items.get(0).code);
             return items.get(0).index;
         }
 
@@ -4698,7 +4827,7 @@ public class RpgAiStrategy {
             }
         }
         if (best != null) {
-            pendingActivatingCode = best.code;
+            setPendingActivatingCode(best.code);
             return best.index;
         }
         return -1; // Pass
@@ -4868,6 +4997,23 @@ public class RpgAiStrategy {
                 // a face-up >=1500 ATK monster on board (e.g. revived from GY / Special Summoned from Extra Deck).
                 if (state.myCrushCardVirusOppTurnsLeft > 0) {
                     return oppHasFaceUp1500 ? 900 : 0;
+                }
+                // Against a known Mill deck or Messenger of Peace stall deck that has shown ZERO >=1500 ATK
+                // monsters on field or in GY, Crush Card Virus is a complete blank: do NOT sacrifice monsters
+                // (not even Sangan/Witch, which are our only <1500 attackers and searching self-mills us vs Mill!).
+                boolean oppStallLock = isUnderMillPressure()
+                        || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+                if (!oppHasFaceUp1500 && oppStallLock) {
+                    boolean oppEverHad1500 = false;
+                    for (RpgAiDuelState.CardSlot g : state.grave[1]) {
+                        if (g != null && Math.max(g.atk, state.getCardBaseAtk(g.code)) >= 1500) {
+                            oppEverHad1500 = true;
+                            break;
+                        }
+                    }
+                    if (!oppEverHad1500) {
+                        return 0;
+                    }
                 }
                 // Even when no virus is active, on our own turn if opponent has no >=1500 face-up monster
                 // and 0 cards in hand, wait for opponent's Draw Phase so we catch their draw too.
@@ -5100,15 +5246,25 @@ public class RpgAiStrategy {
                 return 0;
 
             case RpgAiCardKnowledge.WABOKU:
-                // Never double-activate Waboku in the same turn or stack on top of our own Mirror Force
+                // Never double-activate Waboku in the same turn or stack on top of our own attack-stopping trap
                 if (state.wabokuActivatedThisTurn || hasActiveUnnegatedMyChain(
                         RpgAiCardKnowledge.WABOKU,
-                        RpgAiCardKnowledge.MIRROR_FORCE)) {
+                        RpgAiCardKnowledge.MIRROR_FORCE,
+                        RpgAiCardKnowledge.WIDESPREAD_RUIN,
+                        RpgAiCardKnowledge.MAGIC_CYLINDER,
+                        RpgAiCardKnowledge.NEGATE_ATTACK,
+                        RpgAiCardKnowledge.KUNAI_WITH_CHAIN,
+                        RpgAiCardKnowledge.RING_OF_DESTRUCTION)) {
                     return 0;
                 }
-                // ONLY activate Waboku during opponent's Battle Phase when an attack genuinely threatens us!
+                // ONLY activate Waboku during opponent's Battle Phase when a LIVE opponent attacker genuinely threatens us!
+                // Checking mzone[1][lastAttackerSeq] != null prevents firing Waboku AFTER Mirror Force / Widespread Ruin
+                // already resolved and destroyed the attacking monster!
                 if (!state.isMyTurn() && state.isBattlePhase()) {
-                    if (state.lastAttackerLocalCtrl == 1 && shouldInterruptOpponentAttack(false)) {
+                    boolean attackerStillAlive = state.lastAttackerLocalCtrl == 1
+                            && (state.lastAttackerSeq < 0
+                            || (state.lastAttackerSeq < 7 && state.mzone[1][state.lastAttackerSeq] != null));
+                    if (attackerStillAlive && shouldInterruptOpponentAttack(false)) {
                         return 800;
                     }
                 }
@@ -6271,6 +6427,16 @@ public class RpgAiStrategy {
             if (defAtk > attAtk && att.code != RpgAiCardKnowledge.DD_WARRIOR) {
                 return false; // We already win this combat cleanly!
             }
+            // Don't burn Waboku / attack-stoppers just to save an already-flipped spent Flip monster
+            // (e.g. face-up Magician of Faith 300 / Morphing Jar 700 / Needle Worm 750) from tiny chip damage!
+            if (!isKunai && defAtk <= 900 && RpgAiCardKnowledge.isFlipMonster(def.code)
+                    && def.code != RpgAiCardKnowledge.SPEAR_CRETIN) {
+                int dmg = Math.max(0, attAtk - defAtk);
+                int oppTotalAtk = state.getTotalFaceUpAtk(1);
+                if (dmg < 1000 && oppTotalAtk < 1800 && dmg < state.lp[0] / 3 && oppTotalAtk < state.lp[0]) {
+                    return false;
+                }
+            }
             return true;
         }
 
@@ -6514,7 +6680,7 @@ public class RpgAiStrategy {
         int code = data.getInt();
         // Sinister Serpent (pre-errata infinite GY return), Sanga/Suijin/Kazejin, Sangan/Witch/Last Will, etc.
         if (code == RpgAiCardKnowledge.SINISTER_SERPENT) {
-            pendingActivatingCode = code;
+            setPendingActivatingCode(code);
             return 1;
         }
         // Malevolent Nuzzler GY effect (pay 500 LP to top-deck a +700 equip): almost always worse than drawing a fresh card!
@@ -6532,13 +6698,23 @@ public class RpgAiStrategy {
         }
         if (code == RpgAiCardKnowledge.MAN_EATER_BUG || code == RpgAiCardKnowledge.HANE_HANE
                 || code == RpgAiCardKnowledge.PENGUIN_SOLDIER) {
-            return (!state.getMonsters(1).isEmpty() || state.hasStolenMonsterOnMyField()) ? 1 : 0;
+            if (code == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                    && isMillStyle()
+                    && hasFaceUpMonsterOnField(0, RpgAiCardKnowledge.NEEDLE_WORM)) {
+                setPendingActivatingCode(code);
+                return 1;
+            }
+            if (!state.getMonsters(1).isEmpty() || state.hasStolenMonsterOnMyField()) {
+                setPendingActivatingCode(code);
+                return 1;
+            }
+            return 0;
         }
         if (code == RpgAiCardKnowledge.MORPHING_JAR && isExodiaStyle()
                 && state.getUniqueExodiaPiecesInHand().size() >= 2) {
             return 0;
         }
-        pendingActivatingCode = code;
+        setPendingActivatingCode(code);
         return 1;
     }
 
@@ -6581,7 +6757,7 @@ public class RpgAiStrategy {
         // Last Will (85602018) immediate/delayed Special Summon prompt: tag pendingActivatingCode
         // so the following MSG_SELECT_CARD knows it is a Last Will Deck Special Summon, not Sangan/Witch!
         if (cardCode == RpgAiCardKnowledge.LAST_WILL) {
-            pendingActivatingCode = RpgAiCardKnowledge.LAST_WILL;
+            setPendingActivatingCode(RpgAiCardKnowledge.LAST_WILL);
             return 1;
         }
         return 1;
@@ -6622,9 +6798,10 @@ public class RpgAiStrategy {
         if (items.isEmpty()) return intBytes(cancelable ? -1 : 0);
 
         int hint = state.lastSelectHint;
+        int pendingCode = getPendingActivatingCode();
         int activeCode = state.lastCardHintCode != 0
                 ? state.lastCardHintCode
-                : (pendingActivatingCode != 0 ? pendingActivatingCode : state.lastActivatingCode);
+                : (pendingCode != 0 ? pendingCode : state.lastActivatingCode);
 
         List<Integer> chosenIndices = selectBestCards(items, min, max, hint, activeCode);
         state.lastSelectHint = 0;
@@ -6744,17 +6921,86 @@ public class RpgAiStrategy {
         // 7) Destroy / Bounce / Steal / Target on field (Man-Eater Bug, Penguin Soldier, Hane-Hane,
         //    Change of Heart, Snatch Steal, Tribute to the Doomed, Nobleman of Crossout/Extermination,
         //    MST, Dust Tornado, Armed Ninja, Stop Defense, Two-Pronged Attack)
+        boolean isBounceEffect = activeCode == RpgAiCardKnowledge.PENGUIN_SOLDIER
+                || activeCode == RpgAiCardKnowledge.HANE_HANE
+                || hint == 505;
+        if (activeCode == RpgAiCardKnowledge.PENGUIN_SOLDIER && isMillStyle() && hasMyField) {
+            // In Mill decks, Penguin Soldier (up to 2 bounces) can bounce our own face-up spent
+            // Needle Worm back to hand so we can re-Set and mill 5 again! Only skip when opponent
+            // has lethal unblocked Battle Phase damage requiring all bounces on enemy attackers.
+            List<SelectCardItem> myNeedleWorms = new ArrayList<>();
+            List<SelectCardItem> oppOnly = new ArrayList<>();
+            for (SelectCardItem it : items) {
+                if (it.localCtrl == 1) {
+                    oppOnly.add(it);
+                } else if (it.localCtrl == 0 && it.location == RpgAiDuelState.LOC_MZONE) {
+                    RpgAiDuelState.CardSlot slot = state.getCard(0, it.location, it.sequence);
+                    if (slot != null && slot.isFaceUp() && slot.code == RpgAiCardKnowledge.NEEDLE_WORM) {
+                        myNeedleWorms.add(it);
+                    }
+                }
+            }
+            if (!myNeedleWorms.isEmpty()) {
+                int cap = max > 0 ? max : min;
+                boolean oppBpLethal = !state.isMyTurn() && state.isBattlePhase()
+                        && oppOnly.size() >= 2
+                        && state.getTotalFaceUpAtk(1) >= state.lp[0];
+                if (!oppBpLethal) {
+                    List<Integer> chosen = new ArrayList<>();
+                    if (oppOnly.isEmpty()) {
+                        for (int i = 0; i < Math.min(cap, myNeedleWorms.size()); i++) {
+                            chosen.add(myNeedleWorms.get(i).index);
+                        }
+                        return chosen;
+                    }
+                    if (cap >= 2) {
+                        // Recycle 1 own face-up Needle Worm + bounce 1 worthwhile enemy monster (or 2nd own Needle Worm)
+                        chosen.add(myNeedleWorms.get(0).index);
+                        List<Integer> oppPicks = pickEnemyRemovalTargets(oppOnly, 1, activeCode, hint);
+                        if (!oppPicks.isEmpty()) {
+                            int oppIdx = oppPicks.get(0);
+                            SelectCardItem oppPicked = null;
+                            for (SelectCardItem o : oppOnly) {
+                                if (o.index == oppIdx) {
+                                    oppPicked = o;
+                                    break;
+                                }
+                            }
+                            if (oppPicked != null && scoreEnemyRemovalTarget(oppPicked, activeCode, hint) >= 2500) {
+                                chosen.add(oppIdx);
+                            } else if (myNeedleWorms.size() >= 2) {
+                                chosen.add(myNeedleWorms.get(1).index);
+                            }
+                        }
+                        return chosen;
+                    }
+                }
+            }
+        }
         if (hasOppField) {
             // For multi-target bounce like Penguin Soldier (min=1, max=2): ONLY select opponent's monsters,
-            // do NOT select our own monsters beyond min!
+            // do NOT select our own monsters beyond min, and do NOT optionally bounce opponent's spent Mill
+            // monsters (Needle Worm / Morphing Jar / Cyber Jar / Spear Cretin) back to their hand for free!
             List<SelectCardItem> oppOnly = new ArrayList<>();
             for (SelectCardItem it : items) {
                 if (it.localCtrl == 1) oppOnly.add(it);
             }
             if (!oppOnly.isEmpty()) {
-                int want = Math.min(max, Math.max(min, oppOnly.size()));
-                if (oppOnly.size() >= want) {
-                    return pickEnemyRemovalTargets(oppOnly, want, activeCode, hint);
+                List<SelectCardItem> targetPool = oppOnly;
+                if (isBounceEffect && max > min) {
+                    List<SelectCardItem> worthBouncing = new ArrayList<>();
+                    for (SelectCardItem it : oppOnly) {
+                        if (scoreEnemyRemovalTarget(it, activeCode, hint) >= 2500) {
+                            worthBouncing.add(it);
+                        }
+                    }
+                    if (worthBouncing.size() >= min) {
+                        targetPool = worthBouncing;
+                    }
+                }
+                int want = Math.min(max, Math.max(min, targetPool.size()));
+                if (targetPool.size() >= want) {
+                    return pickEnemyRemovalTargets(targetPool, want, activeCode, hint);
                 }
             }
             return pickTopN(items, min, (a, b) -> Integer.compare(
@@ -6962,9 +7208,39 @@ public class RpgAiStrategy {
                 && state.tributesNeededForLevel(state.getCardLevel(code)) >= 2) {
             return 2800;
         }
+        // In a Mill Mirror, self-draw spells accelerate our own deck-out!
+        // Allow discarding them ahead of Needle Worm / Morphing Jar / Spear Cretin / Messenger of Peace.
+        boolean millMirror = isMillStyle() && isUnderMillPressure();
+        if (isMillStyle()) {
+            if (code == RpgAiCardKnowledge.NEEDLE_WORM) {
+                return remainingCopiesInHand >= 2 ? -3200 : -7500;
+            }
+            if (code == RpgAiCardKnowledge.MORPHING_JAR || code == RpgAiCardKnowledge.CYBER_JAR) {
+                return remainingCopiesInHand >= 2 ? -3000 : -7200;
+            }
+            if (code == RpgAiCardKnowledge.MESSENGER_OF_PEACE) {
+                return remainingCopiesInHand >= 2 ? -2200 : -6200;
+            }
+            if (code == RpgAiCardKnowledge.SPEAR_CRETIN) {
+                return remainingCopiesInHand >= 2 ? -2500 : -6000;
+            }
+            if (code == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT) {
+                return remainingCopiesInHand >= 2 ? -2000 : -5500;
+            }
+            if (code == RpgAiCardKnowledge.THE_SHALLOW_GRAVE) {
+                return remainingCopiesInHand >= 2 ? -1800 : -5000;
+            }
+            if (millMirror && (code == RpgAiCardKnowledge.UPSTART_GOBLIN)) {
+                return 1200;
+            }
+        }
         // Never discard top-tier power spells & traps
-        if (code == RpgAiCardKnowledge.POT_OF_GREED) return -9000;
-        if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY) return -8500;
+        if (code == RpgAiCardKnowledge.POT_OF_GREED) {
+            return (millMirror && state.deckCount[0] <= state.deckCount[1] + 5) ? -500 : -9000;
+        }
+        if (code == RpgAiCardKnowledge.GRACEFUL_CHARITY) {
+            return (millMirror && state.deckCount[0] <= state.deckCount[1] + 5) ? -500 : -8500;
+        }
         if (code == RpgAiCardKnowledge.RAIGEKI) return -8000;
         if (code == RpgAiCardKnowledge.MONSTER_REBORN || code == RpgAiCardKnowledge.PREMATURE_BURIAL) return -7500;
         if (code == RpgAiCardKnowledge.CHANGE_OF_HEART || code == RpgAiCardKnowledge.SNATCH_STEAL) return -7000;
@@ -7254,11 +7530,16 @@ public class RpgAiStrategy {
             if (RpgAiCardKnowledge.isExodiaPiece(code)) return 100000;
             return 1000 + Math.max(state.getCardBaseAtk(code), state.getCardBaseDef(code));
         }
-        if (activeCode == RpgAiCardKnowledge.THE_SHALLOW_GRAVE) {
-            // Shallow Grave revives FACE-DOWN Defense -> Flip monsters (Needle Worm, Cyber Jar, Morphing Jar, MoF) shine!
+        if (activeCode == RpgAiCardKnowledge.THE_SHALLOW_GRAVE
+                || (activeCode == RpgAiCardKnowledge.SPEAR_CRETIN && isMillStyle())) {
+            // Shallow Grave & Mill-deck Spear Cretin revive FACE-DOWN Defense -> Flip monsters (Needle Worm, Jars, Spear Cretin, MoF) shine!
             if (code == RpgAiCardKnowledge.NEEDLE_WORM && isMillStyle()) return 100000;
             if (code == RpgAiCardKnowledge.MORPHING_JAR || code == RpgAiCardKnowledge.CYBER_JAR
-                    || code == RpgAiCardKnowledge.MORPHING_JAR_2) return 90000;
+                    || code == RpgAiCardKnowledge.MORPHING_JAR_2) {
+                if (!isMillStyle() && isUnderMillPressure()) return 200;
+                return 90000;
+            }
+            if (code == RpgAiCardKnowledge.SPEAR_CRETIN && isMillStyle()) return 87000;
             if (code == RpgAiCardKnowledge.MAGICIAN_OF_FAITH || code == RpgAiCardKnowledge.MASK_OF_DARKNESS) return 85000;
             if (code == RpgAiCardKnowledge.SANGAN || code == RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST) return 80000;
             if (RpgAiCardKnowledge.isFlipMonster(code)) return 75000;
@@ -7467,6 +7748,15 @@ public class RpgAiStrategy {
             int myBest = state.getStrongestAtk(0);
             RpgCard rc = state.lookupCard(slot.code);
             if (isBounce) {
+                // NEVER bounce opponent's already-flipped spent Mill monsters (Needle Worm / Morphing Jar /
+                // Cyber Jar / Spear Cretin) back to their hand for free re-Sets!
+                if (slot.code == RpgAiCardKnowledge.NEEDLE_WORM
+                        || slot.code == RpgAiCardKnowledge.MORPHING_JAR
+                        || slot.code == RpgAiCardKnowledge.CYBER_JAR
+                        || slot.code == RpgAiCardKnowledge.MORPHING_JAR_2
+                        || slot.code == RpgAiCardKnowledge.SPEAR_CRETIN) {
+                    return 500 + threat;
+                }
                 // Bouncing a Fusion monster sends it back to Extra Deck (permanent removal!)
                 if ((slot.type & 0x40) != 0 || (rc != null && rc.isExtraDeckCard())) {
                     threat += 4000;
@@ -7647,7 +7937,8 @@ public class RpgAiStrategy {
         }
         if (items.isEmpty()) return intBytes(cancelable ? -1 : 0);
 
-        int activeCode = pendingActivatingCode != 0 ? pendingActivatingCode : state.lastActivatingCode;
+        int pendingCode = getPendingActivatingCode();
+        int activeCode = pendingCode != 0 ? pendingCode : state.lastActivatingCode;
         List<SelectCardItem> sorted = new ArrayList<>(items);
         Collections.sort(sorted, (a, b) -> Integer.compare(
                 scoreTributeSacrificePriority(b, activeCode), scoreTributeSacrificePriority(a, activeCode)));
@@ -7904,7 +8195,7 @@ public class RpgAiStrategy {
     // =========================================================================
 
     public void clearPendingActivation() {
-        pendingActivatingCode = 0;
+        setPendingActivatingCode(0);
     }
 
     /**
@@ -7930,6 +8221,43 @@ public class RpgAiStrategy {
 
         int score = RpgAiCardKnowledge.getSpellRecoveryScore(code, style, state.lp[1]);
         int oppHand = state.hand[1].size();
+
+        // Mill Mirror & Anti-Mill Spell recovery restraint:
+        // In a Mill Mirror, recovering Pot of Greed / Graceful Charity / Upstart Goblin accelerates our own deck-out,
+        // and Swords of Revealing Light flips opponent's face-down Needle Worm / Jars for free!
+        // Instead prefer The Shallow Grave / Card Destruction / Raigeki / Dark Hole / MST / Feather Duster.
+        if (isMillStyle() && isUnderMillPressure()) {
+            if (code == RpgAiCardKnowledge.POT_OF_GREED
+                    || code == RpgAiCardKnowledge.GRACEFUL_CHARITY
+                    || code == RpgAiCardKnowledge.UPSTART_GOBLIN) {
+                return 5;
+            }
+            if (code == RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT) {
+                return 10;
+            }
+            if (code == RpgAiCardKnowledge.THE_SHALLOW_GRAVE) {
+                score = Math.max(score, 118);
+            }
+            if (code == RpgAiCardKnowledge.CARD_DESTRUCTION && state.hand[1].size() >= 3
+                    && state.deckCount[0] > state.hand[0].size() + 3) {
+                score = Math.max(score, 120);
+            }
+        } else if (!isMillStyle() && isUnderMillPressure()) {
+            // Non-Mill AI facing Mill: avoid recovering draw spells once deck is getting low,
+            // and heavily prioritize backrow wipes against Messenger of Peace / Swords / Gravekeeper's Servant!
+            if (state.deckCount[0] <= 22
+                    && (code == RpgAiCardKnowledge.POT_OF_GREED
+                    || code == RpgAiCardKnowledge.GRACEFUL_CHARITY
+                    || code == RpgAiCardKnowledge.UPSTART_GOBLIN)) {
+                return 10;
+            }
+            boolean oppHasMillLock = state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                    || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT)
+                    || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+            if (oppHasMillLock && isBackrowRemovalSpell(code)) {
+                score = Math.max(score, 125);
+            }
+        }
 
         // Hand-rip Spells: heavily penalize when opponent has 0 cards (dead!), 1 card (poor Duo value),
         // when we already hold a copy in hand, or when paying 1000 LP is unsafe.
@@ -8075,12 +8403,12 @@ public class RpgAiStrategy {
     }
 
     private int activateIdle(CmdEntry e) {
-        pendingActivatingCode = e.code;
+        setPendingActivatingCode(e.code);
         return (e.index << 16) + 5;
     }
 
     private int reposIdle(CmdEntry e) {
-        pendingActivatingCode = e.code;
+        setPendingActivatingCode(e.code);
         return (e.index << 16) + 2;
     }
 
@@ -8532,14 +8860,18 @@ public class RpgAiStrategy {
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         if (oppMons.isEmpty()) {
             if (hasOpponentActiveTornadoWall()) return false;
-            if (millCost > 0 && deckLeft <= millCost && myAtk < state.lp[1]) return false;
+            if (millCost > 0 && myAtk < state.lp[1]
+                    && (deckLeft <= millCost || (isMillStyle() && isUnderMillPressure()))) {
+                return false;
+            }
             return true;
         }
-        int faceDownThreshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
+        int faceDownThreshold = getFaceDownPokeThreshold();
         for (RpgAiDuelState.CardSlot opp : oppMons) {
             boolean isImmediateLethal = opp.isFaceUp() && opp.isAttackPos()
                     && myAtk > opp.atk && (myAtk - opp.atk) >= state.lp[1];
-            if (!isImmediateLethal && millCost > 0 && deckLeft <= millCost) {
+            if (!isImmediateLethal && millCost > 0
+                    && (deckLeft <= millCost || (isMillStyle() && isUnderMillPressure()))) {
                 continue;
             }
             if (shouldAvoidKillingFaceUpSpearCretin(opp, myAtk)) {

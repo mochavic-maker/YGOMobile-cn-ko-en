@@ -265,7 +265,7 @@ public final class RpgAiCardKnowledge {
     public static final Set<Integer> FLIP_MONSTERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             MAGICIAN_OF_FAITH, MASK_OF_DARKNESS, MAN_EATER_BUG, HANE_HANE, PENGUIN_SOLDIER,
             SKELENGEL, ARMED_NINJA, REAPER_OF_THE_CARDS, TRAP_MASTER, MORPHING_JAR,
-            CYBER_JAR, MORPHING_JAR_2, NEEDLE_WORM, PARASITE_PARACIDE
+            CYBER_JAR, MORPHING_JAR_2, NEEDLE_WORM, SPEAR_CRETIN, PARASITE_PARACIDE
     )));
 
     public static final Set<Integer> SEARCHER_MONSTERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(

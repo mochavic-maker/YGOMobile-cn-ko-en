@@ -300,6 +300,7 @@ public class RpgAiDuelState {
     public int lastEventHint = 0;
     public int lastCardHintCode = 0;
     public int lastActivatingCode = 0;
+    public int chainGeneration = 0;
     public int lastAttackerLocalCtrl = -1;
     public int lastAttackerSeq = -1;
     public int lastDefenderLocalCtrl = -1;
@@ -312,6 +313,8 @@ public class RpgAiDuelState {
     public boolean changeOfHeartUsedThisTurn = false;
     public boolean wabokuActivatedThisTurn = false;
     public boolean oppWabokuActivatedThisTurn = false;
+    /** Sticky flag set once opponent activates any Mill engine card (Needle Worm / Morphing Jar / Spear Cretin / Gravekeeper's Servant / Card Destruction). */
+    public boolean oppRevealedMillEngine = false;
     /** Remaining opponent End Phases for our resolved pre-errata Crush Card Virus (3 -> 2 -> 1 -> 0). */
     public int myCrushCardVirusOppTurnsLeft = 0;
     public int lastSummonedCodeThisTurn = 0;
@@ -1037,7 +1040,17 @@ public class RpgAiDuelState {
                 }
             }
         }
+        if (oldLoc == LOC_MZONE && oldCtrl == lastAttackerLocalCtrl && oldSeq == lastAttackerSeq
+                && (newLoc != LOC_MZONE || newCtrl != oldCtrl)) {
+            lastAttackerLocalCtrl = -1;
+            lastAttackerSeq = -1;
+        }
         placeCard(moved, newCtrl, newLoc, newSeq);
+    }
+
+    public void clearActiveAttack() {
+        lastAttackerLocalCtrl = -1;
+        lastAttackerSeq = -1;
     }
 
     public void onPosChange(ByteBuffer buf) {
@@ -1144,6 +1157,13 @@ public class RpgAiDuelState {
             if (code == RpgAiCardKnowledge.WABOKU) wabokuActivatedThisTurn = true;
         } else {
             if (code == RpgAiCardKnowledge.WABOKU) oppWabokuActivatedThisTurn = true;
+            if (code == RpgAiCardKnowledge.NEEDLE_WORM
+                    || code == RpgAiCardKnowledge.MORPHING_JAR
+                    || code == RpgAiCardKnowledge.SPEAR_CRETIN
+                    || code == RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT
+                    || code == RpgAiCardKnowledge.CARD_DESTRUCTION) {
+                oppRevealedMillEngine = true;
+            }
         }
         CardSlot src = getCard(pcc, pcl, pcs);
         if (src != null && code != 0) {
@@ -1169,6 +1189,7 @@ public class RpgAiDuelState {
         }
         currentChain.clear();
         lastConfirmedOppDeckOrder.clear();
+        chainGeneration++;
     }
 
     public void onAttack(ByteBuffer buf) {

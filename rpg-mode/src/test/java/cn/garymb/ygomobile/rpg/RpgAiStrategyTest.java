@@ -4820,6 +4820,261 @@ public class RpgAiStrategyTest {
                 7, t13Strat.chooseIdleCmd(t13Prompt) & 0xFFFF);
     }
 
+    @Test
+    public void millAiActivatesGravekeepersServantAndSpearCretinRevivesNeedleWormOverSangan() {
+        final int BLUE_EYES = 89631139;
+        final int MYSTIC_TOMATO = 83011277;
+
+        // 1) Mill AI must activate Gravekeeper's Servant in Main Phase 1 when S/T zones have space
+        RpgAiDuelState st = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        st.myProtocolPlayer = 0;
+        st.turnPlayer = 0;
+        st.turnCount = 1;
+        st.phase = RpgAiDuelState.PHASE_MAIN1;
+        addHandCard(st, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        RpgAiStrategy strat = new RpgAiStrategy(st, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt p = new RpgAiStrategy.IdleCmdPrompt();
+        p.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT,
+                0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p.canEnd = true;
+        int resp = strat.chooseIdleCmd(p);
+        assertEquals("Mill AI must activate Gravekeeper's Servant (opcode 5)!", 5, resp & 0xFFFF);
+
+        // 2) After Dark Hole's chain ends (onChainEnd increments chainGeneration), Spear Cretin triggers
+        //    in a new chain: stale pendingActivatingCode (DARK_HOLE) must NOT hijack Spear Cretin's GY selection,
+        //    so Mill AI must revive Needle Worm (idx 1) over Sangan (idx 0) and Mystic Tomato (idx 2)!
+        RpgAiDuelState sc = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        sc.myProtocolPlayer = 0;
+        sc.turnPlayer = 0;
+        sc.turnCount = 13;
+        sc.phase = RpgAiDuelState.PHASE_MAIN1;
+        addGraveCard(sc, 0, RpgAiCardKnowledge.SANGAN);
+        addGraveCard(sc, 0, RpgAiCardKnowledge.NEEDLE_WORM);
+        addGraveCard(sc, 0, MYSTIC_TOMATO);
+        RpgAiStrategy scStrat = new RpgAiStrategy(sc, null, "MILL_MORPHING");
+        // Simulate activating Dark Hole in chain gen 0, then Dark Hole chain ending (gen -> 1)
+        RpgAiStrategy.IdleCmdPrompt dhPrompt = new RpgAiStrategy.IdleCmdPrompt();
+        dhPrompt.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.DARK_HOLE,
+                0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        placeMonster(sc, 1, 2, BLUE_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 2500);
+        dhPrompt.canEnd = true;
+        scStrat.chooseIdleCmd(dhPrompt);
+        sc.onChainEnd(); // increments chainGeneration -> invalidates stale DARK_HOLE pending code!
+        sc.lastActivatingCode = RpgAiCardKnowledge.SPEAR_CRETIN;
+
+        ByteBuffer sel = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        sel.put((byte) 0); // player
+        sel.put((byte) 0); // cancelable
+        sel.put((byte) 1); // min
+        sel.put((byte) 1); // max
+        sel.put((byte) 3); // count
+        int[] codes = new int[] { RpgAiCardKnowledge.SANGAN, RpgAiCardKnowledge.NEEDLE_WORM, MYSTIC_TOMATO };
+        for (int i = 0; i < codes.length; i++) {
+            sel.putInt(codes[i]);
+            sel.put((byte) 0);
+            sel.put((byte) RpgAiDuelState.LOC_GRAVE);
+            sel.put((byte) i);
+            sel.put((byte) 0);
+        }
+        sel.flip();
+        byte[] chosen = scStrat.chooseSelectCard(sel);
+        assertEquals(1, chosen[0] & 0xFF);
+        assertEquals("Spear Cretin in Mill deck must revive Needle Worm (index 1) over Sangan/Tomato!",
+                1, chosen[1] & 0xFF);
+    }
+
+    @Test
+    public void millMirrorHoldsDrawSpellsRecoversNonDrawAndRecyclesOwnNeedleWormWithPenguinSoldier() {
+        RpgAiDuelState st = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        st.myProtocolPlayer = 0;
+        st.turnPlayer = 0;
+        st.turnCount = 7;
+        st.phase = RpgAiDuelState.PHASE_MAIN1;
+        st.deckCount[0] = 27;
+        st.deckCount[1] = 30;
+        st.oppRevealedMillEngine = true;
+        addHandCard(st, RpgAiCardKnowledge.POT_OF_GREED);
+        addHandCard(st, RpgAiCardKnowledge.GRACEFUL_CHARITY);
+        addHandCard(st, RpgAiCardKnowledge.NEEDLE_WORM);
+        addHandCard(st, RpgAiCardKnowledge.WABOKU);
+
+        RpgAiStrategy strat = new RpgAiStrategy(st, null, "MILL_MORPHING");
+        RpgAiStrategy.IdleCmdPrompt p = new RpgAiStrategy.IdleCmdPrompt();
+        p.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.POT_OF_GREED, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.GRACEFUL_CHARITY, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        p.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.NEEDLE_WORM, 0, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 0));
+        p.canEnd = true;
+        int resp = strat.chooseIdleCmd(p);
+        assertEquals("In a Mill Mirror behind on deck count, AI must NOT fire Pot/Graceful; should Set Needle Worm (opcode 3)!",
+                3, resp & 0xFFFF);
+
+        // Magician of Faith recovery in Mill Mirror: pick Dark Hole (idx 1) over Pot of Greed (idx 0) and Swords (idx 2)
+        st.lastActivatingCode = RpgAiCardKnowledge.MAGICIAN_OF_FAITH;
+        ByteBuffer mof = ByteBuffer.allocate(5 + 3 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        mof.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 3);
+        int[] spells = new int[] {
+                RpgAiCardKnowledge.POT_OF_GREED,
+                RpgAiCardKnowledge.DARK_HOLE,
+                RpgAiCardKnowledge.SWORDS_OF_REVEALING_LIGHT
+        };
+        for (int i = 0; i < spells.length; i++) {
+            mof.putInt(spells[i]).put((byte) 0).put((byte) RpgAiDuelState.LOC_GRAVE).put((byte) i).put((byte) 0);
+        }
+        mof.flip();
+        byte[] mofChosen = strat.chooseSelectCard(mof);
+        assertEquals("Magician of Faith in Mill Mirror must recover Dark Hole (index 1) over Pot of Greed/Swords!",
+                1, mofChosen[1] & 0xFF);
+
+        // Penguin Soldier in Mill deck: activates even with 0 opp monsters to bounce own face-up Needle Worm,
+        // and skips bouncing opponent's face-up spent Needle Worm!
+        placeMonster(st, 0, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 600);
+        ByteBuffer yn = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN);
+        yn.put((byte) 0).putInt(RpgAiCardKnowledge.PENGUIN_SOLDIER).putLong(0);
+        yn.flip();
+        assertEquals("Penguin Soldier must activate in Mill deck to recycle own face-up Needle Worm!",
+                1, strat.chooseEffectYn(yn));
+
+        placeMonster(st, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 600);
+        ByteBuffer bounce = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        bounce.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 2).put((byte) 2);
+        // idx 0: own face-up Needle Worm; idx 1: opp face-up spent Needle Worm
+        bounce.putInt(RpgAiCardKnowledge.NEEDLE_WORM).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        bounce.putInt(RpgAiCardKnowledge.NEEDLE_WORM).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        bounce.flip();
+        byte[] bounceChosen = strat.chooseSelectCard(bounce);
+        assertEquals("Should only bounce own Needle Worm (1 target), NOT recycle opponent's spent Needle Worm!",
+                1, bounceChosen[0] & 0xFF);
+        assertEquals("Chosen bounce target must be own face-up Needle Worm (index 0)!",
+                0, bounceChosen[1] & 0xFF);
+    }
+
+    @Test
+    public void antiMillAiPressuresUnderMessengerHoldsMstAndSkipsBlankCcv() {
+        final int BLUE_EYES = 89631139;
+        final int MYSTIC_TOMATO = 83011277;
+
+        // 1) Under opponent's face-up Messenger of Peace, Beatdown must NOT tribute 2x Mystic Tomato
+        //    for a paralyzed Blue-Eyes (3000), and Witch (1100) must attack Mill's face-down monster!
+        RpgAiDuelState st = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        st.myProtocolPlayer = 0;
+        st.turnPlayer = 0;
+        st.turnCount = 4;
+        st.phase = RpgAiDuelState.PHASE_MAIN1;
+        st.oppRevealedMillEngine = true;
+        placeFaceUpSzone(st, 1, 2, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        placeMonster(st, 0, 1, MYSTIC_TOMATO, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1100);
+        placeMonster(st, 0, 2, MYSTIC_TOMATO, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1100);
+        placeMonster(st, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 750, 600);
+        addHandCard(st, BLUE_EYES);
+        addHandCard(st, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST);
+
+        RpgAiStrategy strat = new RpgAiStrategy(st, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt p = new RpgAiStrategy.IdleCmdPrompt();
+        p.summonable.add(new RpgAiStrategy.CmdEntry(BLUE_EYES, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        p.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        p.canBattle = true;
+        p.canEnd = true;
+        int resp = strat.chooseIdleCmd(p);
+        assertEquals("Should Normal Summon (opcode 0)", 0, resp & 0xFFFF);
+        assertEquals("Under Messenger of Peace, MUST summon <1500 Witch (idx 1), NOT tribute for paralyzed Blue-Eyes (idx 0)!",
+                1, resp >>> 16);
+
+        // Witch (1100) in Battle Phase under Messenger of Peace must attack Mill's face-down monster!
+        RpgAiDuelState bpState = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        bpState.myProtocolPlayer = 0;
+        bpState.turnPlayer = 0;
+        bpState.turnCount = 4;
+        bpState.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeFaceUpSzone(bpState, 1, 2, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        placeMonster(bpState, 0, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        placeMonster(bpState, 1, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 300, 400);
+        RpgAiStrategy bpStrat = new RpgAiStrategy(bpState, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt bp = new RpgAiStrategy.BattleCmdPrompt();
+        bp.attackable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        bp.canMain2 = true;
+        bp.canEnd = true;
+        assertEquals("Under Messenger of Peace, Witch (1100) MUST attack opponent's face-down monster (opcode 1)!",
+                1, bpStrat.chooseBattleCmd(bp) & 0xFFFF);
+
+        // 2) Against known Mill with ONLY face-down backrow, hold MST instead of blind-sniping Waboku
+        RpgAiDuelState mstSt = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        mstSt.myProtocolPlayer = 0;
+        mstSt.turnPlayer = 0;
+        mstSt.turnCount = 5;
+        mstSt.phase = RpgAiDuelState.PHASE_MAIN1;
+        mstSt.oppRevealedMillEngine = true;
+        placeSetBackrow(mstSt, 1, 2, RpgAiCardKnowledge.WABOKU);
+        addHandCard(mstSt, RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON);
+        RpgAiStrategy mstStrat = new RpgAiStrategy(mstSt, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt mstP = new RpgAiStrategy.IdleCmdPrompt();
+        mstP.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MYSTICAL_SPACE_TYPHOON, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        mstP.canEnd = true;
+        assertEquals("Must hold MST in M1 against known Mill with only face-down backrow (End = 7)!",
+                7, mstStrat.chooseIdleCmd(mstP) & 0xFFFF);
+
+        // 3) Against known Mill with 0 seen >=1500 ATK monsters, skip blank Crush Card Virus!
+        RpgAiDuelState ccvSt = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        ccvSt.myProtocolPlayer = 0;
+        ccvSt.turnPlayer = 0;
+        ccvSt.turnCount = 6;
+        ccvSt.phase = RpgAiDuelState.PHASE_MAIN1;
+        ccvSt.oppRevealedMillEngine = true;
+        placeMonster(ccvSt, 0, 2, RpgAiCardKnowledge.SANGAN, RpgAiDuelState.POS_FACEUP_ATTACK, 1000, 600);
+        addGraveCard(ccvSt, 1, RpgAiCardKnowledge.NEEDLE_WORM);
+        RpgAiStrategy ccvStrat = new RpgAiStrategy(ccvSt, null, "DARK_VIRUS");
+        assertEquals("Must skip blank Crush Card Virus against 0-high-ATK Mill deck!",
+                -1, ccvStrat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.CRUSH_CARD_VIRUS)));
+    }
+
+    @Test
+    public void wabokuDoesNotStackOnWidespreadRuinOrFireOnGhostAttackerOrSpentFlip() {
+        final int LA_JINN = 97590747;
+        RpgAiDuelState st = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        st.myProtocolPlayer = 1;
+        st.turnPlayer = 1;
+        st.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        st.lp[0] = 7500;
+        placeMonster(st, 1, 2, LA_JINN, RpgAiDuelState.POS_FACEUP_ATTACK, 1800, 1000);
+        st.lastAttackerLocalCtrl = 1;
+        st.lastAttackerSeq = 2;
+
+        RpgAiStrategy strat = new RpgAiStrategy(st, null, "MILL_MORPHING");
+
+        // 1) Never stack Waboku on top of our own Widespread Ruin
+        st.currentChain.clear();
+        st.currentChain.add(new RpgAiDuelState.ChainLink(RpgAiCardKnowledge.WIDESPREAD_RUIN, 0, RpgAiDuelState.LOC_SZONE, 0, 0));
+        assertEquals("Waboku must NOT stack on top of Widespread Ruin!",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.WABOKU)));
+
+        // 2) After Mirror Force destroys the attacker (MSG_MOVE removes it from MZONE), Waboku must NOT fire!
+        st.currentChain.clear();
+        ByteBuffer mv = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        mv.putInt(LA_JINN);
+        mv.put((byte) 0); // proto 0 -> opponent (since myProtocolPlayer == 1)
+        mv.put((byte) RpgAiDuelState.LOC_MZONE);
+        mv.put((byte) 2);
+        mv.put((byte) RpgAiDuelState.POS_FACEUP_ATTACK);
+        mv.put((byte) 0);
+        mv.put((byte) RpgAiDuelState.LOC_GRAVE);
+        mv.put((byte) 0);
+        mv.put((byte) RpgAiDuelState.POS_FACEUP);
+        mv.putInt(0);
+        mv.flip();
+        st.onMove(mv);
+        assertEquals("After attacker is destroyed by Mirror Force, Waboku must NOT fire on ghost attacker!",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.WABOKU)));
+
+        // 3) Do not waste Waboku saving a face-up spent Magician of Faith (300 ATK) from a 750 ATK chip attack at 7500 LP
+        placeMonster(st, 1, 1, RpgAiCardKnowledge.PENGUIN_SOLDIER, RpgAiDuelState.POS_FACEUP_ATTACK, 750, 500);
+        placeMonster(st, 0, 2, RpgAiCardKnowledge.MAGICIAN_OF_FAITH, RpgAiDuelState.POS_FACEUP_ATTACK, 300, 400);
+        st.lastAttackerLocalCtrl = 1;
+        st.lastAttackerSeq = 1;
+        st.lastDefenderLocalCtrl = 0;
+        st.lastDefenderSeq = 2;
+        assertEquals("Must NOT waste Waboku to save a face-up spent 300 ATK Magician of Faith from 450 chip damage!",
+                -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.WABOKU)));
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
