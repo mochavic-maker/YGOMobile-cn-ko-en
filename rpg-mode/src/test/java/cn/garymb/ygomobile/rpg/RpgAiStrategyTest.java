@@ -4735,6 +4735,91 @@ public class RpgAiStrategyTest {
                 1, t9BpStrat.chooseBattleCmd(bpPrompt) & 0xFFFF);
     }
 
+    @Test
+    public void wabokuBattleStopBossFaceDownOrderingAndMultiBlockerMillTests() {
+        final int BLUE_EYES = 89631139;
+        final int MECHANICALCHASER = 7359741;
+        final int LA_JINN = 97590747;
+        final int MYSTIC_TOMATO = 83011277;
+
+        // 1) Exact T5 replay: Opponent chained Waboku (和睦的使者) to Blue-Eyes's first attack!
+        //    state.oppWabokuActivatedThisTurn == true, Mechanicalchaser & La Jinn can still attack
+        //    opponent's face-down Morphing Jar -> MUST exit Battle Phase immediately (Main 2 = 2)
+        //    and NEVER free-flip opponent's Morphing Jar for 0 damage & 0 destruction!
+        RpgAiDuelState t5 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t5.myProtocolPlayer = 0;
+        t5.turnPlayer = 0;
+        t5.turnCount = 5;
+        t5.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        t5.oppWabokuActivatedThisTurn = true;
+        t5.lp[0] = 7000;
+        t5.lp[1] = 8000;
+        placeMonster(t5, 0, 1, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+        placeMonster(t5, 0, 0, LA_JINN, RpgAiDuelState.POS_FACEUP_ATTACK, 1800, 1000);
+        placeMonster(t5, 1, 2, RpgAiCardKnowledge.MORPHING_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 700, 600);
+        RpgAiStrategy t5Strat = new RpgAiStrategy(t5, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt t5Bp = new RpgAiStrategy.BattleCmdPrompt();
+        t5Bp.attackable.add(new RpgAiStrategy.CmdEntry(MECHANICALCHASER, 0, 0, RpgAiDuelState.LOC_MZONE, 1, 0, 0, 0));
+        t5Bp.attackable.add(new RpgAiStrategy.CmdEntry(LA_JINN, 0, 0, RpgAiDuelState.LOC_MZONE, 0, 0, 0, 1));
+        t5Bp.canMain2 = true;
+        t5Bp.canEnd = true;
+        assertEquals("After opponent activates Waboku mid-BP, MUST stop attacking immediately and move to Main 2 (2)!",
+                2, t5Strat.chooseBattleCmd(t5Bp));
+
+        t5Bp.canMain2 = false;
+        assertEquals("After opponent activates Waboku mid-BP without Main 2, MUST end BP immediately (3)!",
+                3, t5Strat.chooseBattleCmd(t5Bp));
+
+        // 2) Exact T7 replay: AI controls BOTH Blue-Eyes (3000, Lv8 boss) AND La Jinn (1800, Lv4 beater)
+        //    vs 1 unknown face-down monster -> MUST probe the face-down with La Jinn (idx 1) FIRST
+        //    so Blue-Eyes stays safe for direct attack or avoids Man-Eater Bug / Wall of Illusion!
+        RpgAiDuelState t7 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t7.myProtocolPlayer = 0;
+        t7.turnPlayer = 0;
+        t7.turnCount = 7;
+        t7.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        t7.lp[0] = 6000;
+        t7.lp[1] = 8000;
+        placeMonster(t7, 0, 3, BLUE_EYES, RpgAiDuelState.POS_FACEUP_ATTACK, 3000, 2500);
+        placeMonster(t7, 0, 0, LA_JINN, RpgAiDuelState.POS_FACEUP_ATTACK, 1800, 1000);
+        placeMonster(t7, 1, 2, RpgAiCardKnowledge.CYBER_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 900, 900);
+        RpgAiStrategy t7Strat = new RpgAiStrategy(t7, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt t7Bp = new RpgAiStrategy.BattleCmdPrompt();
+        t7Bp.attackable.add(new RpgAiStrategy.CmdEntry(BLUE_EYES, 0, 0, RpgAiDuelState.LOC_MZONE, 3, 0, 0, 0));
+        t7Bp.attackable.add(new RpgAiStrategy.CmdEntry(LA_JINN, 0, 0, RpgAiDuelState.LOC_MZONE, 0, 0, 0, 1));
+        t7Bp.canMain2 = true;
+        t7Bp.canEnd = true;
+        int t7Resp = t7Strat.chooseBattleCmd(t7Bp);
+        assertEquals("Must declare an attack (opcode 1)", 1, t7Resp & 0xFFFF);
+        assertEquals("Must probe unknown face-down with Lv4 La Jinn (index 1), NOT Lv8 Blue-Eyes (index 0)!",
+                1, t7Resp >>> 16);
+
+        // 3) Exact T13 replay: Opponent has 2x Gravekeeper's Servant + 3 monsters (Needle Worm DEF + 2 FD),
+        //    AI has 4 cards left in deck + 2x La Jinn + FD Mystic Tomato -> MUST NOT flip Mystic Tomato to ATK!
+        RpgAiDuelState t13 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t13.myProtocolPlayer = 0;
+        t13.turnPlayer = 0;
+        t13.turnCount = 13;
+        t13.phase = RpgAiDuelState.PHASE_MAIN1;
+        t13.deckCount[0] = 4;
+        placeMonster(t13, 0, 0, LA_JINN, RpgAiDuelState.POS_FACEUP_ATTACK, 1800, 1000);
+        placeMonster(t13, 0, 1, LA_JINN, RpgAiDuelState.POS_FACEUP_ATTACK, 1800, 1000);
+        placeMonster(t13, 0, 4, MYSTIC_TOMATO, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 1400, 1100);
+        placeMonster(t13, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEUP_DEFENSE, 750, 600);
+        placeMonster(t13, 1, 1, RpgAiCardKnowledge.SPEAR_CRETIN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 500, 500);
+        placeMonster(t13, 1, 3, RpgAiCardKnowledge.CYBER_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 900, 900);
+        placeFaceUpSzone(t13, 1, 1, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        placeFaceUpSzone(t13, 1, 2, RpgAiCardKnowledge.GRAVEKEEPERS_SERVANT);
+        addGraveCard(t13, 1, RpgAiCardKnowledge.NEEDLE_WORM);
+        RpgAiStrategy t13Strat = new RpgAiStrategy(t13, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt t13Prompt = new RpgAiStrategy.IdleCmdPrompt();
+        t13Prompt.reposable.add(new RpgAiStrategy.CmdEntry(MYSTIC_TOMATO, 0, 0, RpgAiDuelState.LOC_MZONE, 4, 0, 0, 0));
+        t13Prompt.canBattle = true;
+        t13Prompt.canEnd = true;
+        assertEquals("With 4 deck cards, 2x Gravekeeper's Servant, and 3 opp blockers, MUST NOT flip Mystic Tomato or enter BP (End = 7)!",
+                7, t13Strat.chooseIdleCmd(t13Prompt) & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

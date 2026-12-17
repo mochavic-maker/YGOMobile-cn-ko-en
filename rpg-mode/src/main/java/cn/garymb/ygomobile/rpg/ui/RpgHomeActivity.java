@@ -170,6 +170,14 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         RpgDiagLog.init(this);
         RpgDiagLog.log("Home", "onCreate intentTab=" + (getIntent() != null ? getIntent().getIntExtra(EXTRA_INITIAL_TAB, -1) : -1));
+        if (RpgSessionManager.hasActiveRpgDuel()) {
+            boolean wasAbandonedRandom = RpgSessionManager.isActiveDuelRandomMatch();
+            RpgSessionManager.cancelActiveRpgDuel();
+            RpgDiagLog.log("RANDOM_DUEL", "abandoned active duel on Home onCreate wasRandom=" + wasAbandonedRandom);
+            if (wasAbandonedRandom) {
+                Toast.makeText(this, "上次随机决斗中途退出未完赛，已按战败计入 Elo 与战绩", Toast.LENGTH_LONG).show();
+            }
+        }
 
         scrollRpgBody = findViewById(R.id.scroll_rpg_body);
         tvTokens = findViewById(R.id.tv_rpg_tokens);
@@ -5261,20 +5269,39 @@ public class RpgHomeActivity extends AppCompatActivity {
 
         OcgRuleSet activeRule = TimelineEngine.getActiveRuleSet(catalog, curDate);
         AiDeckGenerator.GeneratedAiDeck aiDeck = AiDeckGenerator.generateDeck(catalog, matched, curDate, rng);
+        RpgSessionManager.PreScoredRandomMatch preScored = null;
         try {
             File playerYdk = DeckValidator.exportToYdk(
                     repository.getPlayerDeckYdkFile(), profile.activeDeckMain, profile.activeDeckExtra);
             File aiYdk = DeckValidator.exportToYdk(
                     repository.getAiDeckYdkFile("random_match"), aiDeck.main, aiDeck.extra);
 
-            RpgSessionManager.beginRpgRandomDuel(matched);
+            // Pre-score a provisional loss & persist immediately BEFORE entering the duel so
+            // quitting mid-duel / force-closing the app cannot dodge Elo loss. If the duel
+            // finishes with a Win or Draw, onDuelFinished converts this provisional loss into
+            // the actual result and recomputes Elo.
+            preScored = RpgSessionManager.beginRpgRandomDuelPreScored(profile, matched);
+            saveProfileSafe();
             bridge.startRpgAnonymousAiDuel(this, matched, "神秘决斗者",
                     playerYdk.getAbsolutePath(), aiYdk.getAbsolutePath(),
                     aiDeck.banlist, activeRule, curDate);
             finish();
         } catch (IOException e) {
-            RpgSessionManager.cancelActiveRpgDuel();
+            if (preScored != null) {
+                RpgSessionManager.rollbackPreScoredRandomDuel(profile, preScored);
+                saveProfileSafe();
+            } else {
+                RpgSessionManager.cancelActiveRpgDuel();
+            }
             Toast.makeText(this, "导出卡组失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        } catch (RuntimeException e) {
+            if (preScored != null) {
+                RpgSessionManager.rollbackPreScoredRandomDuel(profile, preScored);
+                saveProfileSafe();
+            } else {
+                RpgSessionManager.cancelActiveRpgDuel();
+            }
+            Toast.makeText(this, "启动随机决斗失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

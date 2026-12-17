@@ -3976,6 +3976,18 @@ public class RpgAiStrategy {
     }
 
     public int chooseBattleCmd(BattleCmdPrompt p) {
+        // Under opponent's active Waboku (和睦的使者), opponent takes 0 battle damage AND their
+        // monsters cannot be destroyed by battle: any further attack or battle-buff activation can
+        // ONLY free-flip opponent's Flip monsters (Morphing Jar, Needle Worm, Cyber Jar, etc.) or
+        // trigger Wall of Illusion / D.D. Warrior / Mirror Force for zero gain! Exit BP immediately!
+        if (state.oppWabokuActivatedThisTurn) {
+            pendingAttackerSeq = -1;
+            pendingAttackTargetSeq = -1;
+            if (p.canMain2 && shouldEnterMain2()) {
+                return 2;
+            }
+            return p.canEnd ? 3 : (p.canMain2 ? 2 : 3);
+        }
         boolean oppTornadoWall = hasOpponentActiveTornadoWall();
         List<RpgAiDuelState.CardSlot> oppMons = state.getMonsters(1);
         // Optional battle-phase trap / Quick-Play activations (Metalmorph / Reinforcements / Rush Recklessly / Limiter Removal)
@@ -4515,10 +4527,13 @@ public class RpgAiStrategy {
                 }
             } else {
                 // Face-down defense monster: poke if our ATK beats the era's typical Set DEF.
-                // Prefer using temporarily stolen monsters first to absorb Flip/recoil risk and save our beaters!
+                // Prefer temporarily stolen monsters first, then cheaper Lv4 beaters that still clear
+                // the threshold before risking Tribute/Fusion bosses (e.g. Blue-Eyes 3000) into
+                // Man-Eater Bug / Penguin Soldier / Wall of Illusion / D.D. Warrior / Widespread Ruin!
                 int threshold = Math.max(900, state.eraEstimatedFaceDownDef + 100);
                 if (myAtk >= threshold || isStolen) {
-                    score = 900 + Math.min(myAtk, 2500) / 4 + (isStolen ? 450 : 0);
+                    int bossPenalty = (!isStolen && myLossVal >= 2400) ? 160 : 0;
+                    score = 1150 + Math.min(myAtk, 2000) / 8 - bossPenalty + (isStolen ? 450 : 0);
                 }
             }
 
@@ -8539,17 +8554,18 @@ public class RpgAiStrategy {
             }
             if (opp.isFaceUp() && opp.isDefensePos() && myAtk > opp.def) {
                 if (millCost > 0 && (deckLeft - millCost <= 2 || (isUnderMillPressure() && deckLeft - millCost <= 6))
-                        && state.getMonsters(0).size() < 2) {
+                        && (oppMons.size() != 1 || state.getMonsters(0).size() < 2)) {
                     continue;
                 }
                 return true;
             }
             if (opp.isFaceDown() && (myAtk >= faceDownThreshold || isStolen)) {
                 if (millCost > 0 && (deckLeft - millCost <= 2 || (isUnderMillPressure() && deckLeft - millCost <= 6))
-                        && state.getMonsters(0).size() < 2) {
+                        && (oppMons.size() != 1 || state.getMonsters(0).size() < 2)) {
                     continue;
                 }
-                if (deckLeft <= 5 && hasOpponentPublicMillEngine() && state.getMonsters(0).size() < 2) {
+                if (deckLeft <= 5 && hasOpponentPublicMillEngine()
+                        && (oppMons.size() != 1 || state.getMonsters(0).size() < 2)) {
                     continue;
                 }
                 return true;

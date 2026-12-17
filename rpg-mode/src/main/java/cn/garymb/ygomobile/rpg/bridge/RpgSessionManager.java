@@ -26,6 +26,49 @@ public final class RpgSessionManager {
     private static volatile boolean sLastDuelPlayerWon;
     private static volatile DuelRewardEngine.RewardSettlement sLastSettlement;
     private static volatile TournamentEngine.TournamentBracket sActiveTournament;
+    private static volatile PreScoredRandomMatch sActivePreScoredRandomMatch;
+
+    /**
+     * Captures the true pre-duel rating snapshot taken right BEFORE a Random Duel pre-records a
+     * provisional loss to prevent mid-duel ragequit / app-kill Elo dodging.
+     */
+    public static final class PreScoredRandomMatch {
+        public final String timelineDate;
+        public final String eloDate;
+        public final String deckKey;
+        public final String deckDisplayName;
+        public final String opponentId;
+        public final cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal;
+        public final int[] beforeDeckRank;
+        public final cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeOppCal;
+        public final int[] beforeOppRank;
+        public final java.util.Map<String, RatingSnapshot> beforeRatings;
+
+        public PreScoredRandomMatch(
+                String timelineDate,
+                String eloDate,
+                String deckKey,
+                String deckDisplayName,
+                String opponentId,
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal,
+                int[] beforeDeckRank,
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeOppCal,
+                int[] beforeOppRank,
+                java.util.Map<String, RatingSnapshot> beforeRatings) {
+            this.timelineDate = timelineDate;
+            this.eloDate = eloDate;
+            this.deckKey = deckKey;
+            this.deckDisplayName = deckDisplayName;
+            this.opponentId = opponentId;
+            this.beforeDeckCal = beforeDeckCal;
+            this.beforeDeckRank = beforeDeckRank;
+            this.beforeOppCal = beforeOppCal;
+            this.beforeOppRank = beforeOppRank;
+            this.beforeRatings = beforeRatings != null
+                    ? java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(beforeRatings))
+                    : java.util.Collections.emptyMap();
+        }
+    }
 
     private RpgSessionManager() {}
 
@@ -65,6 +108,7 @@ public final class RpgSessionManager {
         sActiveOpponent = opponent;
         sActiveDuelIsTournament = isTournamentMatch;
         sActiveDuelIsRandomMatch = false;
+        sActivePreScoredRandomMatch = null;
         sActiveDuelReturnTab = returnTab;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -80,6 +124,7 @@ public final class RpgSessionManager {
         sActiveOpponent = opponent;
         sActiveDuelIsTournament = false;
         sActiveDuelIsRandomMatch = true;
+        sActivePreScoredRandomMatch = null;
         sActiveDuelReturnTab = 4;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -91,6 +136,196 @@ public final class RpgSessionManager {
         sLastRandomDuelReveal = null;
     }
 
+    /**
+     * Starts an anonymous Random Duel by immediately snapshotting pre-duel ratings, recording a
+     * provisional player LOSS into {@code profile}'s daily battle record & Elo history, and
+     * recomputing Elo BEFORE the duel launches. Caller MUST persist {@code profile} to disk
+     * immediately so mid-duel ragequits / app kills cannot dodge Elo loss. When the duel finishes
+     * with a Win or Draw, {@link #onDuelFinished} converts that provisional loss into the true
+     * outcome and recomputes Elo.
+     */
+    public static synchronized PreScoredRandomMatch beginRpgRandomDuelPreScored(
+            RpgProfile profile, AiOpponent opponent) {
+        beginRpgRandomDuel(opponent);
+        if (profile == null || opponent == null || !isStandardAiOpponent(opponent.id)) {
+            return null;
+        }
+        String curDate = profile.currentTimelineDate;
+        String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
+        RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
+
+        java.util.Map<String, RatingSnapshot> beforeRatings = captureLeaderboardSnapshot(eloDate);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+        int[] beforeDeckRank =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeOppCal =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opponent.id, eloDate);
+        int[] beforeOppRank =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opponent.id, eloDate);
+
+        // Immediately record provisional loss & recompute Elo before launching the duel
+        profile.recordDailyBattleOutcome(curDate, false, false);
+        profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, opponent.id, false, false);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
+
+        PreScoredRandomMatch pre = new PreScoredRandomMatch(
+                curDate, eloDate, deckId.key, deckId.displayName, opponent.id,
+                beforeDeckCal, beforeDeckRank, beforeOppCal, beforeOppRank, beforeRatings);
+        sActivePreScoredRandomMatch = pre;
+
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple provDeckCal =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+        cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("RANDOM_DUEL",
+                "preScoreLoss date=" + curDate + " eloDate=" + eloDate
+                        + " deck=" + deckId.key + " opp=" + opponent.id
+                        + " playerElo=" + (beforeDeckCal != null ? beforeDeckCal.benchmarkElo : -1)
+                        + "->" + (provDeckCal != null ? provDeckCal.benchmarkElo : -1));
+        return pre;
+    }
+
+    /**
+     * Rolls back a pre-scored provisional loss ONLY when launching the duel fails before the duel
+     * actually begins (e.g. IOException exporting .ydk). Do NOT call for mid-duel quits!
+     */
+    public static synchronized void rollbackPreScoredRandomDuel(RpgProfile profile, PreScoredRandomMatch pre) {
+        if (profile != null && pre != null) {
+            profile.rollbackDailyBattleLoss(pre.timelineDate);
+            profile.rollbackPlayerDeckEloLoss(pre.eloDate, pre.deckKey, pre.opponentId);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(pre.eloDate, profile);
+            cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("RANDOM_DUEL",
+                    "rollbackLaunchFailure date=" + pre.timelineDate + " eloDate=" + pre.eloDate
+                            + " deck=" + pre.deckKey + " opp=" + pre.opponentId);
+        }
+        cancelActiveRpgDuel();
+    }
+
+    private static java.util.Map<String, RatingSnapshot> captureLeaderboardSnapshot(String eloDate) {
+        java.util.Map<String, RatingSnapshot> snap = new java.util.LinkedHashMap<>();
+        for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating rr :
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getDailyLeaderboard(eloDate)) {
+            if (rr != null && rr.id != null && !rr.id.isEmpty() && rr.triple != null) {
+                snap.put(rr.id, new RatingSnapshot(
+                        rr.triple.benchmarkElo, rr.triple.getTierLabel(), rr.rank));
+            }
+        }
+        return snap;
+    }
+
+    /**
+     * Pure-Java settlement helper for a Random Duel outcome against {@code profile} (shared by
+     * {@link #onDuelFinished} and unit tests). When {@code preScored} is non-null:
+     * <ul>
+     *   <li>If actual outcome is Loss: keeps the already pre-recorded loss (zero double counting).</li>
+     *   <li>If actual outcome is Win or Draw: converts the 1 provisional loss into Win/Draw and
+     *       recomputes Bradley-Terry Elo.</li>
+     *   <li>Always builds {@link RandomDuelReveal} using the true pre-duel baseline from {@code preScored}.</li>
+     * </ul>
+     */
+    public static RandomDuelReveal settleRandomDuelOutcomeOnProfile(
+            RpgProfile profile,
+            AiOpponent opp,
+            PreScoredRandomMatch preScored,
+            boolean playerWon,
+            boolean isDraw) {
+        boolean matchesPreScored = preScored != null
+                && opp != null
+                && opp.id != null
+                && opp.id.equals(preScored.opponentId);
+
+        String curDate = matchesPreScored ? preScored.timelineDate : profile.currentTimelineDate;
+        String eloDate = matchesPreScored
+                ? preScored.eloDate
+                : cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
+        RpgProfile.PlayerDeckIdentity deckId = matchesPreScored
+                ? new RpgProfile.PlayerDeckIdentity(preScored.deckKey, preScored.deckDisplayName)
+                : profile.resolveActivePlayerDeckIdentity();
+
+        java.util.Map<String, RatingSnapshot> beforeRatings;
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal;
+        int[] beforeDeckRank;
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeOppCal;
+        int[] beforeOppRank;
+
+        if (matchesPreScored) {
+            beforeRatings = preScored.beforeRatings;
+            beforeDeckCal = preScored.beforeDeckCal;
+            beforeDeckRank = preScored.beforeDeckRank;
+            beforeOppCal = preScored.beforeOppCal;
+            beforeOppRank = preScored.beforeOppRank;
+
+            if (playerWon || isDraw) {
+                // Outcome was NOT a loss: convert the pre-recorded provisional loss into Win/Draw!
+                profile.adjustDailyBattleOutcomeFromLoss(curDate, playerWon, isDraw);
+                profile.adjustPlayerDeckEloMatchFromLoss(
+                        eloDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
+            } else {
+                // Outcome confirmed as Loss: already recorded pre-duel; just ensure live Elo snapshot is fresh
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
+            }
+        } else {
+            beforeRatings = captureLeaderboardSnapshot(eloDate);
+            beforeDeckCal = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+            beforeDeckRank = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
+            beforeOppCal = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, eloDate);
+            beforeOppRank = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opp.id, eloDate);
+
+            profile.recordDailyBattleOutcome(curDate, playerWon, isDraw);
+            profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
+            cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
+        }
+
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
+        int[] afterDeckRank =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
+        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterOppCal =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, eloDate);
+        int[] afterOppRank =
+                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opp.id, eloDate);
+
+        AiOpponent.EraDeckProfile oppDeckProfile = opp.getActiveDeckProfile(curDate);
+        String oppDeckName = oppDeckProfile != null && oppDeckProfile.deckName != null
+                ? oppDeckProfile.deckName : "";
+
+        int pAfterElo = afterDeckCal != null ? afterDeckCal.benchmarkElo : 1500;
+        String pAfterTier = afterDeckCal != null ? afterDeckCal.getTierLabel() : "B";
+        int oAfterElo = afterOppCal != null ? afterOppCal.benchmarkElo
+                : (beforeOppCal != null ? beforeOppCal.benchmarkElo : 1500);
+        String oAfterTier = afterOppCal != null ? afterOppCal.getTierLabel()
+                : (beforeOppCal != null ? beforeOppCal.getTierLabel() : "B");
+        int totalRanked = afterDeckRank != null ? afterDeckRank[1]
+                : (afterOppRank != null ? afterOppRank[1] : 0);
+
+        return new RandomDuelReveal(
+                curDate,
+                eloDate,
+                playerWon,
+                isDraw,
+                opp.id,
+                opp.name,
+                opp.title,
+                oppDeckName,
+                deckId.key,
+                deckId.displayName,
+                beforeDeckCal != null ? Integer.valueOf(beforeDeckCal.benchmarkElo) : null,
+                pAfterElo,
+                beforeDeckCal != null ? beforeDeckCal.getTierLabel() : null,
+                pAfterTier,
+                beforeDeckRank != null ? Integer.valueOf(beforeDeckRank[0]) : null,
+                afterDeckRank != null ? Integer.valueOf(afterDeckRank[0]) : null,
+                beforeOppCal != null ? Integer.valueOf(beforeOppCal.benchmarkElo) : null,
+                oAfterElo,
+                beforeOppCal != null ? beforeOppCal.getTierLabel() : null,
+                oAfterTier,
+                beforeOppRank != null ? Integer.valueOf(beforeOppRank[0]) : null,
+                afterOppRank != null ? Integer.valueOf(afterOppRank[0]) : null,
+                totalRanked,
+                beforeRatings
+        );
+    }
+
     public static synchronized void beginRpgCanonDuel(AiOpponent opponent,
                                                       String canonDuelId,
                                                       String canonMode,
@@ -98,6 +333,7 @@ public final class RpgSessionManager {
         sActiveOpponent = opponent;
         sActiveDuelIsTournament = false;
         sActiveDuelIsRandomMatch = false;
+        sActivePreScoredRandomMatch = null;
         sActiveDuelReturnTab = returnTab;
         sActiveCanonDuelId = canonDuelId;
         sActiveCanonDuelMode = canonMode;
@@ -121,6 +357,7 @@ public final class RpgSessionManager {
         sActiveOpponent = null;
         sActiveDuelIsTournament = false;
         sActiveDuelIsRandomMatch = false;
+        sActivePreScoredRandomMatch = null;
         sActiveDuelReturnTab = 4;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -140,12 +377,14 @@ public final class RpgSessionManager {
         AiOpponent opp = sActiveOpponent;
         boolean wasTournament = sActiveDuelIsTournament;
         boolean wasRandomMatch = sActiveDuelIsRandomMatch;
+        PreScoredRandomMatch preScored = sActivePreScoredRandomMatch;
         int returnTab = sActiveDuelReturnTab;
         String canonDuelId = sActiveCanonDuelId;
         String canonDuelMode = sActiveCanonDuelMode;
         sActiveOpponent = null;
         sActiveDuelIsTournament = false;
         sActiveDuelIsRandomMatch = false;
+        sActivePreScoredRandomMatch = null;
         sActiveDuelReturnTab = 4;
         sActiveCanonDuelId = null;
         sActiveCanonDuelMode = null;
@@ -162,99 +401,38 @@ public final class RpgSessionManager {
         String eloSummary = null;
         RandomDuelReveal randomReveal = null;
         if (!wasTournament && canonDuelId == null && opp != null && isStandardAiOpponent(opp.id)) {
-            String curDate = profile.currentTimelineDate;
-            profile.recordDailyBattleOutcome(curDate, playerWon, isDraw);
             if (wasRandomMatch) {
-                String eloDate = cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolveEloAnchorDate(curDate);
-                RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
-                java.util.Map<String, RatingSnapshot> beforeRatings = new java.util.LinkedHashMap<>();
-                for (cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RankedRating rr :
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getDailyLeaderboard(eloDate)) {
-                    if (rr != null && rr.id != null && !rr.id.isEmpty() && rr.triple != null) {
-                        beforeRatings.put(rr.id, new RatingSnapshot(
-                                rr.triple.benchmarkElo, rr.triple.getTierLabel(), rr.rank));
-                    }
+                randomReveal = settleRandomDuelOutcomeOnProfile(profile, opp, preScored, playerWon, isDraw);
+
+                String deltaStr = "";
+                if (randomReveal.playerBeforeElo != null) {
+                    int diff = randomReveal.playerAfterElo - randomReveal.playerBeforeElo;
+                    if (diff > 0) deltaStr = " (+" + diff + ")";
+                    else if (diff < 0) deltaStr = " (" + diff + ")";
                 }
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeDeckCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
-                int[] beforeDeckRank =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple beforeOppCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, eloDate);
-                int[] beforeOppRank =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opp.id, eloDate);
+                String rankStr = randomReveal.playerAfterRank != null
+                        ? (" · 排名 #" + randomReveal.playerAfterRank + "/" + randomReveal.totalRanked) : "";
+                String bindTag = !randomReveal.eloDate.equals(randomReveal.timelineDate)
+                        ? ("（同步绑定 " + randomReveal.eloDate + "）") : "";
+                eloSummary = "牌组「" + randomReveal.playerDeckName + "」Elo："
+                        + randomReveal.playerAfterElo + deltaStr + " [" + randomReveal.playerAfterTier + "级]" + rankStr + bindTag;
 
-                profile.recordPlayerDeckEloMatch(eloDate, deckId.key, deckId.displayName, opp.id, playerWon, isDraw);
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.recomputeDailyEloWithPlayerHistory(eloDate, profile);
-
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterDeckCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(deckId.key, eloDate);
-                int[] afterDeckRank =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(deckId.key, eloDate);
-                cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.RewardTriple afterOppCal =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.resolve(opp.id, eloDate);
-                int[] afterOppRank =
-                        cn.garymb.ygomobile.rpg.engine.EraBountyCalibrator.getUnifiedRank(opp.id, eloDate);
-
-                AiOpponent.EraDeckProfile oppDeckProfile = opp.getActiveDeckProfile(curDate);
-                String oppDeckName = oppDeckProfile != null && oppDeckProfile.deckName != null
-                        ? oppDeckProfile.deckName : "";
-
-                int pAfterElo = afterDeckCal != null ? afterDeckCal.benchmarkElo : 1500;
-                String pAfterTier = afterDeckCal != null ? afterDeckCal.getTierLabel() : "B";
-                int oAfterElo = afterOppCal != null ? afterOppCal.benchmarkElo
-                        : (beforeOppCal != null ? beforeOppCal.benchmarkElo : 1500);
-                String oAfterTier = afterOppCal != null ? afterOppCal.getTierLabel()
-                        : (beforeOppCal != null ? beforeOppCal.getTierLabel() : "B");
-                int totalRanked = afterDeckRank != null ? afterDeckRank[1]
-                        : (afterOppRank != null ? afterOppRank[1] : 0);
-
-                randomReveal = new RandomDuelReveal(
-                        curDate,
-                        eloDate,
-                        playerWon,
-                        isDraw,
-                        opp.id,
-                        opp.name,
-                        opp.title,
-                        oppDeckName,
-                        deckId.key,
-                        deckId.displayName,
-                        beforeDeckCal != null ? Integer.valueOf(beforeDeckCal.benchmarkElo) : null,
-                        pAfterElo,
-                        beforeDeckCal != null ? beforeDeckCal.getTierLabel() : null,
-                        pAfterTier,
-                        beforeDeckRank != null ? Integer.valueOf(beforeDeckRank[0]) : null,
-                        afterDeckRank != null ? Integer.valueOf(afterDeckRank[0]) : null,
-                        beforeOppCal != null ? Integer.valueOf(beforeOppCal.benchmarkElo) : null,
-                        oAfterElo,
-                        beforeOppCal != null ? beforeOppCal.getTierLabel() : null,
-                        oAfterTier,
-                        beforeOppRank != null ? Integer.valueOf(beforeOppRank[0]) : null,
-                        afterOppRank != null ? Integer.valueOf(afterOppRank[0]) : null,
-                        totalRanked,
-                        beforeRatings
-                );
-
-                if (afterDeckCal != null) {
-                    String deltaStr = "";
-                    if (beforeDeckCal != null) {
-                        int diff = afterDeckCal.benchmarkElo - beforeDeckCal.benchmarkElo;
-                        if (diff > 0) deltaStr = " (+" + diff + ")";
-                        else if (diff < 0) deltaStr = " (" + diff + ")";
-                    }
-                    String rankStr = afterDeckRank != null ? (" · 排名 #" + afterDeckRank[0] + "/" + afterDeckRank[1]) : "";
-                    String bindTag = !eloDate.equals(curDate) ? ("（同步绑定 " + eloDate + "）") : "";
-                    eloSummary = "牌组「" + deckId.displayName + "」Elo："
-                            + afterDeckCal.benchmarkElo + deltaStr + " [" + afterDeckCal.getTierLabel() + "级]" + rankStr + bindTag;
-                }
                 cn.garymb.ygomobile.rpg.util.RpgDiagLog.log("RANDOM_DUEL",
-                        "finish date=" + curDate + " eloDate=" + eloDate + " deck=" + deckId.key
+                        "finish date=" + randomReveal.timelineDate + " eloDate=" + randomReveal.eloDate
+                                + " deck=" + randomReveal.playerDeckKey
                                 + " opp=" + opp.id + " outcome=" + (isDraw ? "D" : (playerWon ? "W" : "L"))
-                                + " playerElo=" + (beforeDeckCal != null ? beforeDeckCal.benchmarkElo : -1) + "->" + pAfterElo
-                                + " playerTier=" + (beforeDeckCal != null ? beforeDeckCal.getTierLabel() : "NEW") + "->" + pAfterTier
-                                + " oppElo=" + (beforeOppCal != null ? beforeOppCal.benchmarkElo : -1) + "->" + oAfterElo
-                                + " oppTier=" + (beforeOppCal != null ? beforeOppCal.getTierLabel() : "?") + "->" + oAfterTier);
+                                + " preScored=" + (preScored != null)
+                                + " playerElo=" + (randomReveal.playerBeforeElo != null ? randomReveal.playerBeforeElo : -1)
+                                + "->" + randomReveal.playerAfterElo
+                                + " playerTier=" + (randomReveal.playerBeforeTier != null ? randomReveal.playerBeforeTier : "NEW")
+                                + "->" + randomReveal.playerAfterTier
+                                + " oppElo=" + (randomReveal.oppBeforeElo != null ? randomReveal.oppBeforeElo : -1)
+                                + "->" + randomReveal.oppAfterElo
+                                + " oppTier=" + (randomReveal.oppBeforeTier != null ? randomReveal.oppBeforeTier : "?")
+                                + "->" + randomReveal.oppAfterTier);
+            } else {
+                String curDate = profile.currentTimelineDate;
+                profile.recordDailyBattleOutcome(curDate, playerWon, isDraw);
             }
         }
 

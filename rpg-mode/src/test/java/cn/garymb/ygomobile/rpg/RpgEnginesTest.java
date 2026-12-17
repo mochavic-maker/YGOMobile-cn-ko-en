@@ -3094,4 +3094,101 @@ public class RpgEnginesTest {
             EraBountyCalibrator.clearCustomSnapshots();
         }
     }
+
+    @Test
+    public void testRandomDuelPreScoredLossPreventsQuitDodgingAndAdjustsOnWinOrDraw() {
+        EraBountyCalibrator.clearCustomSnapshots();
+        try {
+            final String day = "2000-07-13";
+            List<AiOpponent> opps = new ArrayList<>(
+                    TimelineEngine.getAvailableOpponents(AiDeckGenerator.getDemoOpponents(), day));
+            EraBountyCalibrator.sortOpponentsByEloDesc(opps, day);
+            AiOpponent midAi = opps.get(Math.min(5, opps.size() - 1));
+
+            RpgProfile profile = new RpgProfile();
+            profile.currentTimelineDate = day;
+            profile.activeDeckMain.clear();
+            for (int i = 0; i < 40; i++) profile.activeDeckMain.add(89631139);
+            RpgProfile.PlayerDeckIdentity deckId = profile.resolveActivePlayerDeckIdentity();
+
+            // 1) Start Random Duel -> provisional LOSS is immediately recorded & Elo drops BEFORE duel finishes!
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.PreScoredRandomMatch pre1 =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgRandomDuelPreScored(profile, midAi);
+            assertNotNull(pre1);
+            assertNull("Brand-new deck had no prior rating before 1st duel", pre1.beforeDeckCal);
+            assertEquals(1, profile.getDailyBattleRecord(day).losses);
+            assertEquals(0, profile.getDailyBattleRecord(day).wins);
+            int eloAfterPreLoss = EraBountyCalibrator.resolve(deckId.key, day).benchmarkElo;
+            assertTrue("Pre-scored loss must immediately drop player Elo below 1500, got " + eloAfterPreLoss,
+                    eloAfterPreLoss < 1490);
+
+            // Simulate ragequit / mid-duel exit: cancelActiveRpgDuel does NOT undo the loss, and persistence keeps it!
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.cancelActiveRpgDuel();
+            com.google.gson.Gson gson = new com.google.gson.Gson();
+            RpgProfile afterQuitReload = gson.fromJson(gson.toJson(profile), RpgProfile.class);
+            EraBountyCalibrator.clearCustomSnapshots();
+            EraBountyCalibrator.syncProfileSnapshots(afterQuitReload);
+            assertEquals("Abandoned random duel must permanently keep 1 loss in daily record",
+                    1, afterQuitReload.getDailyBattleRecord(day).losses);
+            assertEquals("Abandoned random duel must permanently keep dropped Elo after reload",
+                    eloAfterPreLoss, EraBountyCalibrator.resolve(deckId.key, day).benchmarkElo);
+
+            // 2) Start 2nd Random Duel & actually LOSE -> must NOT double-count the loss!
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.PreScoredRandomMatch pre2 =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgRandomDuelPreScored(afterQuitReload, midAi);
+            assertEquals("Pre-scoring 2nd duel sets losses to 2", 2, afterQuitReload.getDailyBattleRecord(day).losses);
+            int eloBefore2nd = pre2.beforeDeckCal.benchmarkElo;
+            assertEquals(eloAfterPreLoss, eloBefore2nd);
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.RandomDuelReveal lossReveal =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.settleRandomDuelOutcomeOnProfile(
+                            afterQuitReload, midAi, pre2, false, false);
+            assertEquals("Confirming loss must NOT double-count (still 2 losses, 0 wins)",
+                    2, afterQuitReload.getDailyBattleRecord(day).losses);
+            assertEquals(0, afterQuitReload.getDailyBattleRecord(day).wins);
+            assertEquals("Reveal must show true pre-duel before Elo",
+                    Integer.valueOf(eloBefore2nd), lossReveal.playerBeforeElo);
+            assertTrue("2nd loss must strictly drop Elo below before-2nd Elo",
+                    lossReveal.playerAfterElo < eloBefore2nd);
+
+            // 3) Start 3rd Random Duel & WIN -> converts the 1 provisional loss into 1 WIN and recomputes Elo upward!
+            int eloBefore3rd = lossReveal.playerAfterElo;
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.PreScoredRandomMatch pre3 =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgRandomDuelPreScored(afterQuitReload, midAi);
+            assertEquals("During 3rd duel, provisional losses = 3", 3, afterQuitReload.getDailyBattleRecord(day).losses);
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.RandomDuelReveal winReveal =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.settleRandomDuelOutcomeOnProfile(
+                            afterQuitReload, midAi, pre3, true, false);
+            assertEquals("Winning 3rd duel must revert provisional loss back to 2 losses",
+                    2, afterQuitReload.getDailyBattleRecord(day).losses);
+            assertEquals("Winning 3rd duel must record 1 win",
+                    1, afterQuitReload.getDailyBattleRecord(day).wins);
+            assertEquals("Win reveal must compare against true pre-3rd Elo",
+                    Integer.valueOf(eloBefore3rd), winReveal.playerBeforeElo);
+            assertTrue("Winning 3rd duel must raise Elo above pre-3rd Elo (" + eloBefore3rd + " -> " + winReveal.playerAfterElo + ")",
+                    winReveal.playerAfterElo > eloBefore3rd + 15);
+
+            // 4) Start 4th Random Duel & DRAW -> converts the 1 provisional loss into 1 DRAW!
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.PreScoredRandomMatch pre4 =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgRandomDuelPreScored(afterQuitReload, midAi);
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.settleRandomDuelOutcomeOnProfile(
+                    afterQuitReload, midAi, pre4, false, true);
+            assertEquals(2, afterQuitReload.getDailyBattleRecord(day).losses);
+            assertEquals(1, afterQuitReload.getDailyBattleRecord(day).wins);
+            assertEquals(1, afterQuitReload.getDailyBattleRecord(day).draws);
+
+            // 5) Launch failure rollback restores exact pre-launch losses & Elo!
+            int eloBefore5th = EraBountyCalibrator.resolve(deckId.key, day).benchmarkElo;
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.PreScoredRandomMatch pre5 =
+                    cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.beginRpgRandomDuelPreScored(afterQuitReload, midAi);
+            assertEquals(3, afterQuitReload.getDailyBattleRecord(day).losses);
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.rollbackPreScoredRandomDuel(afterQuitReload, pre5);
+            assertEquals("Launch failure rollback must restore losses back to 2",
+                    2, afterQuitReload.getDailyBattleRecord(day).losses);
+            assertEquals("Launch failure rollback must restore exact pre-launch Elo",
+                    eloBefore5th, EraBountyCalibrator.resolve(deckId.key, day).benchmarkElo);
+        } finally {
+            cn.garymb.ygomobile.rpg.bridge.RpgSessionManager.cancelActiveRpgDuel();
+            EraBountyCalibrator.clearCustomSnapshots();
+        }
+    }
 }

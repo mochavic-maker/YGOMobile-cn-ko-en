@@ -408,6 +408,47 @@ public class RpgProfile {
         }
     }
 
+    /**
+     * Converts 1 previously pre-scored provisional loss on {@code timelineDate} into a Win or Draw
+     * once a Random Duel completes with a non-loss outcome. No-op if the actual outcome was a loss.
+     */
+    public void adjustDailyBattleOutcomeFromLoss(String timelineDate, boolean playerWon, boolean isDraw) {
+        if (!playerWon && !isDraw) {
+            return;
+        }
+        String date = normalizeTimelineDate(timelineDate);
+        if (dailyBattleRecords == null) {
+            dailyBattleRecords = new LinkedHashMap<>();
+        }
+        DailyBattleRecord rec = dailyBattleRecords.get(date);
+        if (rec == null) {
+            rec = new DailyBattleRecord();
+            dailyBattleRecords.put(date, rec);
+        }
+        if (rec.losses > 0) {
+            rec.losses--;
+        }
+        if (isDraw) {
+            rec.draws++;
+        } else {
+            rec.wins++;
+        }
+    }
+
+    /** Rolls back 1 pre-scored provisional loss (used only if launching the duel fails before starting). */
+    public void rollbackDailyBattleLoss(String timelineDate) {
+        if (dailyBattleRecords == null) return;
+        String date = normalizeTimelineDate(timelineDate);
+        DailyBattleRecord rec = dailyBattleRecords.get(date);
+        if (rec == null) return;
+        if (rec.losses > 0) {
+            rec.losses--;
+        }
+        if (rec.wins <= 0 && rec.losses <= 0 && rec.draws <= 0) {
+            dailyBattleRecords.remove(date);
+        }
+    }
+
     public DailyBattleRecord getDailyBattleRecord(String timelineDate) {
         String date = normalizeTimelineDate(timelineDate);
         if (dailyBattleRecords == null) {
@@ -614,6 +655,89 @@ public class RpgProfile {
             rec[0]++;
         } else {
             rec[1]++;
+        }
+    }
+
+    /**
+     * Converts 1 previously pre-scored provisional loss for {@code deckKey} vs {@code opponentId}
+     * into a Win or Draw once a Random Duel completes with a non-loss outcome.
+     * No-op if the actual outcome was a loss (already pre-recorded before duel start).
+     */
+    public void adjustPlayerDeckEloMatchFromLoss(String timelineDate,
+                                                 String deckKey,
+                                                 String deckName,
+                                                 String opponentId,
+                                                 boolean playerWon,
+                                                 boolean isDraw) {
+        if (!playerWon && !isDraw) {
+            return;
+        }
+        if (deckKey == null || deckKey.trim().isEmpty()
+                || opponentId == null || opponentId.trim().isEmpty()) {
+            return;
+        }
+        String date = normalizeTimelineDate(timelineDate);
+        if (dailyPlayerEloHistory == null) {
+            dailyPlayerEloHistory = new LinkedHashMap<>();
+        }
+        Map<String, PlayerDeckDailyEloHistory> byDeck = dailyPlayerEloHistory.get(date);
+        if (byDeck == null) {
+            byDeck = new LinkedHashMap<>();
+            dailyPlayerEloHistory.put(date, byDeck);
+        }
+        PlayerDeckDailyEloHistory hist = byDeck.get(deckKey);
+        if (hist == null) {
+            hist = new PlayerDeckDailyEloHistory(deckKey, deckName != null ? deckName : deckKey);
+            byDeck.put(deckKey, hist);
+        } else if (deckName != null && !deckName.trim().isEmpty()) {
+            hist.deckName = deckName.trim();
+        }
+        if (hist.vsAi == null) {
+            hist.vsAi = new LinkedHashMap<>();
+        }
+        int[] rec = hist.vsAi.get(opponentId);
+        if (rec == null || rec.length < 3) {
+            rec = new int[3];
+            hist.vsAi.put(opponentId, rec);
+        }
+        if (rec[1] > 0) {
+            rec[1]--;
+        }
+        if (isDraw) {
+            rec[2]++;
+        } else {
+            rec[0]++;
+        }
+    }
+
+    /**
+     * Rolls back 1 pre-scored provisional loss for {@code deckKey} vs {@code opponentId}
+     * (used only if launching the duel fails before the duel starts) and prunes empty maps.
+     */
+    public void rollbackPlayerDeckEloLoss(String timelineDate, String deckKey, String opponentId) {
+        if (dailyPlayerEloHistory == null
+                || deckKey == null || deckKey.trim().isEmpty()
+                || opponentId == null || opponentId.trim().isEmpty()) {
+            return;
+        }
+        String date = normalizeTimelineDate(timelineDate);
+        Map<String, PlayerDeckDailyEloHistory> byDeck = dailyPlayerEloHistory.get(date);
+        if (byDeck == null) return;
+        PlayerDeckDailyEloHistory hist = byDeck.get(deckKey);
+        if (hist == null || hist.vsAi == null) return;
+        int[] rec = hist.vsAi.get(opponentId);
+        if (rec == null || rec.length < 3) return;
+        if (rec[1] > 0) {
+            rec[1]--;
+        }
+        if (rec[0] <= 0 && rec[1] <= 0 && rec[2] <= 0) {
+            hist.vsAi.remove(opponentId);
+        }
+        if (hist.vsAi.isEmpty()) {
+            byDeck.remove(deckKey);
+        }
+        if (byDeck.isEmpty()) {
+            dailyPlayerEloHistory.remove(date);
         }
     }
 
