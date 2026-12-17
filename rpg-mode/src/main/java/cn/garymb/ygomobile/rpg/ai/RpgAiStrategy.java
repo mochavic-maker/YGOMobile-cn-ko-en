@@ -1163,11 +1163,16 @@ public class RpgAiStrategy {
         //    NO real attack follow-up (e.g. only Set Sangan/Witch on board & in hand, or under Swords / M2),
         //    nor under active Tornado Wall when we already control strong beaters (0 face damage anyway)!
         boolean loneFaceDown = oppMons.size() == 1 && oppHasFaceDown && !oppHasFaceUp;
+        boolean liveRelinquishedRitual = findActivatable(p, RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL) != null
+                && state.getFreeMainMzoneCount(0) > 0;
         int myFollowUpAtk = state.getTotalFaceUpAtk(0) + myBestInHand;
         CmdEntry raigeki = findActivatable(p, RpgAiCardKnowledge.RAIGEKI);
         if (raigeki != null) {
             boolean worthIt;
-            if (loneFaceDown) {
+            if (oppMons.size() == 1 && liveRelinquishedRitual && !clearForLethal) {
+                // Prefer Ritual Summoning Relinquished to absorb the lone monster cleanly (no Flip/GY trigger + equip shield!)
+                worthIt = false;
+            } else if (loneFaceDown) {
                 if (oppTornadoWall && countMyStrongFaceUpMonsters() >= 2) {
                     worthIt = false;
                 } else {
@@ -1227,10 +1232,13 @@ public class RpgAiStrategy {
 
         // 3) Dark Hole: STRICT anti-self-sabotage + resource conservation check!
         //    - NEVER blow up our own advantage or impenetrable DEF walls!
-        //    - Don't waste Dark Hole on a single weak monster our hand can already beat over in battle!
+        //    - Don't waste Dark Hole on a single weak/face-down monster when we have no follow-up or
+        //      when Relinquished can cleanly absorb that lone monster instead!
         CmdEntry darkHole = findActivatable(p, RpgAiCardKnowledge.DARK_HOLE);
-        if (darkHole != null && shouldActivateDarkHole(myMons, oppMons, myBestOnField, myBestInHand,
-                oppStrongestThreat, flipMonstersExist, clearForLethal)) {
+        if (darkHole != null
+                && !(oppMons.size() == 1 && liveRelinquishedRitual && !clearForLethal)
+                && shouldActivateDarkHole(myMons, oppMons, myBestOnField, myBestInHand,
+                oppStrongestThreat, flipMonstersExist, clearForLethal, canAttackThisTurn)) {
             return activateIdle(darkHole);
         }
 
@@ -1425,7 +1433,8 @@ public class RpgAiStrategy {
                                    int myBestInHand,
                                    int oppStrongestThreat,
                                    boolean flipMonstersExist,
-                                   boolean clearForLethal) {
+                                   boolean clearForLethal,
+                                   boolean canAttackThisTurn) {
         if (oppMons.isEmpty()) return false;
 
         // If we already have monsters on field, NEVER blow up our own advantage or impenetrable DEF walls!
@@ -1489,15 +1498,18 @@ public class RpgAiStrategy {
         }
 
         // Our monster zone is EMPTY -> Dark Hole is effectively a one-sided wipe.
-        // Still conserve it unless it hits 2+ monsters, answers a monster our hand can't beat,
+        // Still conserve it unless it hits 2+ monsters, answers a face-up monster our hand can't beat,
         // clears a post-Vol.3 Flip threat before our Boss attacks, or secures immediate lethal!
         if (oppMons.size() >= 2) return true;
-        if (oppStrongestThreat >= myBestInHand) return true;
         if (clearForLethal) return true;
-        if (flipMonstersExist && hasFaceDownMonster(1) && !hasOpponentActiveTornadoWall()
-                && myBestInHand >= state.eraBossAtk) {
-            return true;
+        boolean loneFaceDown = oppMons.size() == 1 && oppMons.get(0).isFaceDown();
+        if (loneFaceDown) {
+            // NEVER burn Limited Dark Hole 1-for-1 on a lone face-down monster when we cannot even
+            // follow up with a Boss/high-ATK attack (e.g. empty hand attackers or locked by Swords/Messenger)!
+            return canAttackThisTurn && !hasOpponentActiveTornadoWall()
+                    && ((flipMonstersExist && myBestInHand >= state.eraBossAtk) || myBestInHand >= 2500);
         }
+        if (oppStrongestThreat >= myBestInHand) return true;
         if ((isExodiaStyle() || isBurnStyle()) && oppStrongestThreat >= state.eraTypicalLowerAtk) return true;
         return false;
     }
@@ -2058,10 +2070,17 @@ public class RpgAiStrategy {
             return activateIdle(poly);
         }
 
+        boolean messengerActiveSp = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.MESSENGER_OF_PEACE)
+                || state.hasFaceUpCardOnField(1, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+
         // 3.5) Ritual Spells (Fortress Whale's Oath, Black Luster Ritual, Black Magic Ritual, Black Illusion Ritual)
-        //      — must run here instead of tryMonsterRemoval so Ritual bosses summon even on Turn 1 / empty opp board!
+        //      — must run here instead of tryMonsterRemoval so beatstick Rituals summon even on empty opp board,
+        //      EXCEPT Black Illusion Ritual (Relinquished, 0/0) MUST NEVER summon onto an empty opponent board!
         for (CmdEntry e : p.activatable) {
             if (RpgAiCardKnowledge.RITUAL_SPELLS.contains(e.code)) {
+                if (e.code == RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL && state.getMonsters(1).isEmpty()) {
+                    continue;
+                }
                 return activateIdle(e);
             }
         }
@@ -2072,11 +2091,28 @@ public class RpgAiStrategy {
             return activateIdle(egotist);
         }
 
-        // 3.7) Toon World (卡通世界): enable Toon monsters when LP is healthy and not already active
+        // 3.7) Toon World (卡通世界): only pay 1000 LP when we actually hold a playable Toon monster in hand!
+        //      Under Messenger of Peace, only pay 1000 LP if we hold Toon Mermaid (1400 < 1500) to attack under the lock.
         CmdEntry toonWorld = findActivatable(p, RpgAiCardKnowledge.TOON_WORLD);
         if (toonWorld != null && state.lp[0] > 2000
                 && !state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.TOON_WORLD)) {
-            return activateIdle(toonWorld);
+            boolean hasUsableToonInHand = false;
+            int myMonCount = state.getMonsters(0).size();
+            for (RpgAiDuelState.CardSlot hc : state.hand[0]) {
+                if (hc == null || !RpgAiCardKnowledge.isToonMonster(hc.code)) continue;
+                int toonAtk = state.getCardBaseAtk(hc.code);
+                if (messengerActiveSp && toonAtk >= 1500 && state.getStrongestAtk(1) < 1500) {
+                    continue; // >=1500 Toon would be paralyzed under Messenger of Peace!
+                }
+                int tributesNeeded = state.tributesNeededForLevel(state.getCardLevel(hc.code));
+                if (myMonCount >= tributesNeeded) {
+                    hasUsableToonInHand = true;
+                    break;
+                }
+            }
+            if (hasUsableToonInHand) {
+                return activateIdle(toonWorld);
+            }
         }
 
         // 3.8) Magical Labyrinth (迷宫变化): equip onto face-up Labyrinth Wall, then trigger its S/T Ignition to summon Wall Shadow (1600/3000)!
@@ -2086,8 +2122,19 @@ public class RpgAiStrategy {
         }
 
         // 4) Any intrinsic Special Summon (spSummonable)
+        //    Under Messenger of Peace, skip sacrificing monsters to Special Summon paralyzed >=1500 Toons!
         if (!p.spSummonable.isEmpty()) {
-            CmdEntry bestSp = pickHighestAtkEntry(p.spSummonable);
+            List<CmdEntry> eligibleSp = new ArrayList<>();
+            for (CmdEntry e : p.spSummonable) {
+                int spAtk = state.getCardBaseAtk(e.code);
+                int spTributes = state.tributesNeededForLevel(state.getCardLevel(e.code));
+                if (messengerActiveSp && RpgAiCardKnowledge.isToonMonster(e.code)
+                        && spAtk >= 1500 && spTributes > 0 && state.getStrongestAtk(1) < 1500) {
+                    continue;
+                }
+                eligibleSp.add(e);
+            }
+            CmdEntry bestSp = pickHighestAtkEntry(eligibleSp);
             if (bestSp != null) return (bestSp.index << 16) + 1;
         }
 
@@ -2722,6 +2769,15 @@ public class RpgAiStrategy {
                 && !state.isMain2() && canBattle && !battleDmgBlocked
                 && (oppBoardEmpty || oppStrongestFaceUpAtk < atk)) {
             return 2300 + atk;
+        }
+        // Against a known Mill deck with no face-up threat (even without Messenger of Peace),
+        // actively Normal Summon 1000-1499 ATK monsters (e.g. Sangan 1000 / Witch 1100) to pressure
+        // opponent's Set Flip monsters instead of passively Setting them (while still preferring 1800+ beaters!).
+        if (!messengerActive && isUnderMillPressure() && tributes == 0 && atk >= 1000 && atk < 1500
+                && !isMillStyle() && !isExodiaStyle() && !isBurnStyle()
+                && !state.isMain2() && canBattle && !battleDmgBlocked
+                && (oppBoardEmpty || oppStrongestFaceUpAtk < atk)) {
+            return 1680 + atk / 10;
         }
 
         // Calculate potential equip boost from hand
@@ -7293,6 +7349,17 @@ public class RpgAiStrategy {
         if (code == RpgAiCardKnowledge.KUNAI_WITH_CHAIN) return -3000;
         if (code == RpgAiCardKnowledge.WABOKU) return -2500;
 
+        // Unplayable Toon monsters (Toon Mermaid / Toon Summoned Skull / Blue-Eyes Toon Dragon)
+        // CANNOT be Normal Summoned or Set without Toon World! When Toon World is neither face-up
+        // on field nor in hand, discard dead Toon bricks BEFORE throwing away playable Level 4 beaters!
+        if (RpgAiCardKnowledge.isToonMonster(code)) {
+            boolean hasToonWorldAccess = state.hasFaceUpCardOnField(0, RpgAiCardKnowledge.TOON_WORLD)
+                    || state.hasCardInHand(RpgAiCardKnowledge.TOON_WORLD);
+            if (!hasToonWorldAccess) {
+                return remainingCopiesInHand >= 2 ? 1800 : 1200;
+            }
+        }
+
         // Unplayable high-tribute monster with no tributes on field
         int tributes = state.tributesNeededForLevel(state.getCardLevel(code));
         if (tributes > 0 && state.getMonsters(0).size() < tributes) {
@@ -7300,16 +7367,18 @@ public class RpgAiStrategy {
         }
 
         // Protect Level 4 beaters (e.g. Gemini Elf 1900, Mechanicalchaser 1850, La Jinn 1800) from being
-        // discarded ahead of dead Spells or empty-board Dark Hole when we have no free attacker on board!
+        // discarded ahead of dead Spells or weaker 1400 utility monsters — scale by ATK/5 so 1900 beaters
+        // (-3780) beat 1400 monsters (-2480) and empty-board Dark Hole (-3400) while keeping Exodia/Burn/Fusion
+        // Sangan (-4500) strictly protected!
         int atk = state.getCardBaseAtk(code);
         if (tributes == 0 && atk >= state.eraTypicalLowerAtk) {
             if (!hasUsableFreeAttackerOnMyField() && remainingCopiesInHand == 1) {
-                return -3800;
+                return (atk >= state.eraTopLowerAtk ? -3400 : -2200) - atk / 5;
             }
             if (atk >= state.eraTopLowerAtk) {
-                return remainingCopiesInHand >= 2 ? -800 : -2200;
+                return (remainingCopiesInHand >= 2 ? -800 : -2200) - atk / 5;
             }
-            return remainingCopiesInHand >= 2 ? -400 : -1800;
+            return (remainingCopiesInHand >= 2 ? -400 : -1800) - atk / 5;
         }
 
         // Duplicate cards are easier to discard

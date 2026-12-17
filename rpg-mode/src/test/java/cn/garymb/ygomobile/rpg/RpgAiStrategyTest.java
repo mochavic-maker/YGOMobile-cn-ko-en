@@ -5075,6 +5075,134 @@ public class RpgAiStrategyTest {
                 -1, strat.chooseChain(buildSingleChainPrompt(RpgAiCardKnowledge.WABOKU)));
     }
 
+    @Test
+    public void pegasusRelinquishedToonAndDarkHoleMillLogFixes() {
+        final int GEMINI_ELF = 69140098;
+
+        // 1) T8 replay: Opponent has 1 lone Set Needle Worm; AI holds BOTH Dark Hole AND live Black Illusion Ritual.
+        //    AI must hold Dark Hole and activate Black Illusion Ritual (idx 1) to absorb Needle Worm cleanly!
+        RpgAiDuelState t8 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t8.myProtocolPlayer = 1;
+        t8.turnPlayer = 0;
+        t8.turnCount = 8;
+        t8.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t8, 1, 2, RpgAiCardKnowledge.NEEDLE_WORM, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 750, 600);
+        addHandCard(t8, RpgAiCardKnowledge.DARK_HOLE);
+        addHandCard(t8, RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL);
+        addHandCard(t8, RpgAiCardKnowledge.RELINQUISHED);
+        addHandCard(t8, RpgAiCardKnowledge.TOON_MERMAID);
+        RpgAiStrategy t8Strat = new RpgAiStrategy(t8, null, "PEGASUS_TOON_ILLUSION");
+        RpgAiStrategy.IdleCmdPrompt t8P = new RpgAiStrategy.IdleCmdPrompt();
+        t8P.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.DARK_HOLE, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t8P.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL, 1, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        t8P.canEnd = true;
+        int t8Resp = t8Strat.chooseIdleCmd(t8P);
+        assertEquals("Should activate a Spell (opcode 5)", 5, t8Resp & 0xFFFF);
+        assertEquals("Must activate Black Illusion Ritual (idx 1) instead of wasting Dark Hole (idx 0) on lone Set monster!",
+                1, t8Resp >>> 16);
+
+        // 2) Empty opponent board: NEVER Ritual Summon a naked 0/0 Relinquished!
+        RpgAiDuelState emptyOpp = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        emptyOpp.myProtocolPlayer = 1;
+        emptyOpp.turnPlayer = 0;
+        emptyOpp.turnCount = 8;
+        emptyOpp.phase = RpgAiDuelState.PHASE_MAIN1;
+        addHandCard(emptyOpp, RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL);
+        addHandCard(emptyOpp, RpgAiCardKnowledge.RELINQUISHED);
+        addHandCard(emptyOpp, RpgAiCardKnowledge.TOON_MERMAID);
+        RpgAiStrategy emptyStrat = new RpgAiStrategy(emptyOpp, null, "PEGASUS_TOON_ILLUSION");
+        RpgAiStrategy.IdleCmdPrompt emptyP = new RpgAiStrategy.IdleCmdPrompt();
+        emptyP.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.BLACK_ILLUSION_RITUAL, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        emptyP.canEnd = true;
+        assertEquals("Must NOT Ritual Summon naked 0/0 Relinquished onto an empty opponent board (End = 7)!",
+                7, emptyStrat.chooseIdleCmd(emptyP) & 0xFFFF);
+
+        // 3) T2 replay: Opponent has 1 lone Set monster + Messenger of Peace; AI has NO attackers in hand -> hold Dark Hole!
+        RpgAiDuelState t2 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t2.myProtocolPlayer = 1;
+        t2.turnPlayer = 0;
+        t2.turnCount = 2;
+        t2.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t2, 1, 2, RpgAiCardKnowledge.CYBER_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 900, 900);
+        placeFaceUpSzone(t2, 1, 2, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        addHandCard(t2, RpgAiCardKnowledge.DARK_HOLE);
+        RpgAiStrategy t2Strat = new RpgAiStrategy(t2, null, "PEGASUS_TOON_ILLUSION");
+        RpgAiStrategy.IdleCmdPrompt t2P = new RpgAiStrategy.IdleCmdPrompt();
+        t2P.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.DARK_HOLE, 1, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t2P.canEnd = true;
+        assertEquals("Must NOT waste Limited Dark Hole on 1 lone Set monster with 0 attack follow-up (End = 7)!",
+                7, t2Strat.chooseIdleCmd(t2P) & 0xFFFF);
+
+        // 4) T10 replay: Graceful Charity discard with [Toon Mermaid, Toon Mermaid, Monster Reborn, Gemini Elf, Sonic Bird]
+        //    and NO Toon World -> MUST discard BOTH unplayable Toon Mermaids (idx 0 & 1), NEVER Gemini Elf (1900)!
+        RpgAiDuelState t10 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t10.myProtocolPlayer = 0;
+        t10.turnPlayer = 0;
+        t10.turnCount = 10;
+        t10.phase = RpgAiDuelState.PHASE_MAIN1;
+        t10.lastActivatingCode = RpgAiCardKnowledge.GRACEFUL_CHARITY;
+        int[] handCodes = new int[] {
+                RpgAiCardKnowledge.TOON_MERMAID,
+                RpgAiCardKnowledge.TOON_MERMAID,
+                RpgAiCardKnowledge.MONSTER_REBORN,
+                GEMINI_ELF,
+                RpgAiCardKnowledge.SONIC_BIRD
+        };
+        for (int c : handCodes) addHandCard(t10, c);
+        RpgAiStrategy t10Strat = new RpgAiStrategy(t10, null, "PEGASUS_TOON_ILLUSION");
+        ByteBuffer disc = ByteBuffer.allocate(5 + handCodes.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+        disc.put((byte) 0).put((byte) 0).put((byte) 2).put((byte) 2).put((byte) handCodes.length);
+        for (int i = 0; i < handCodes.length; i++) {
+            disc.putInt(handCodes[i]).put((byte) 0).put((byte) RpgAiDuelState.LOC_HAND).put((byte) i).put((byte) 0);
+        }
+        disc.flip();
+        byte[] discRes = t10Strat.chooseSelectCard(disc);
+        assertEquals(2, discRes[0] & 0xFF);
+        int p1 = discRes[1] & 0xFF;
+        int p2 = discRes[2] & 0xFF;
+        assertTrue("Graceful Charity must discard BOTH unplayable Toon Mermaids (0 & 1), NOT Gemini Elf! Got: " + p1 + "," + p2,
+                (p1 == 0 && p2 == 1) || (p1 == 1 && p2 == 0));
+
+        // 5) T18 replay: Under opponent's Messenger of Peace, do NOT pay 1000 LP for Toon World or tribute
+        //    Gemini Elf to Special Summon paralyzed Toon Summoned Skull (2500 >= 1500)!
+        RpgAiDuelState t18 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t18.myProtocolPlayer = 0;
+        t18.turnPlayer = 0;
+        t18.turnCount = 18;
+        t18.phase = RpgAiDuelState.PHASE_MAIN1;
+        t18.lp[0] = 6900;
+        placeFaceUpSzone(t18, 1, 2, RpgAiCardKnowledge.MESSENGER_OF_PEACE);
+        placeMonster(t18, 0, 1, GEMINI_ELF, RpgAiDuelState.POS_FACEUP_ATTACK, 1900, 900);
+        addHandCard(t18, RpgAiCardKnowledge.TOON_WORLD);
+        addHandCard(t18, RpgAiCardKnowledge.TOON_SUMMONED_SKULL);
+        RpgAiStrategy t18Strat = new RpgAiStrategy(t18, null, "PEGASUS_TOON_ILLUSION");
+        RpgAiStrategy.IdleCmdPrompt t18P = new RpgAiStrategy.IdleCmdPrompt();
+        t18P.activatable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.TOON_WORLD, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t18P.spSummonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.TOON_SUMMONED_SKULL, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 0));
+        t18P.canEnd = true;
+        assertEquals("Under Messenger of Peace, must NOT pay 1000 LP for Toon World or tribute for paralyzed Toon Summoned Skull (End = 7)!",
+                7, t18Strat.chooseIdleCmd(t18P) & 0xFFFF);
+
+        // 6) T16 replay: Against known Mill with only 2 Set monsters (no Messenger/Swords), Normal Summon Sangan (1000) in ATK!
+        RpgAiDuelState t16 = new RpgAiDuelState(catalog, tributeRule, "2000-07-13");
+        t16.myProtocolPlayer = 0;
+        t16.turnPlayer = 0;
+        t16.turnCount = 16;
+        t16.phase = RpgAiDuelState.PHASE_MAIN1;
+        t16.oppRevealedMillEngine = true;
+        placeMonster(t16, 1, 2, RpgAiCardKnowledge.CYBER_JAR, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 900, 900);
+        placeMonster(t16, 1, 1, RpgAiCardKnowledge.SPEAR_CRETIN, RpgAiDuelState.POS_FACEDOWN_DEFENSE, 500, 500);
+        addHandCard(t16, RpgAiCardKnowledge.SANGAN);
+        RpgAiStrategy t16Strat = new RpgAiStrategy(t16, null, "PEGASUS_TOON_ILLUSION");
+        RpgAiStrategy.IdleCmdPrompt t16P = new RpgAiStrategy.IdleCmdPrompt();
+        t16P.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t16P.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t16P.canBattle = true;
+        t16P.canEnd = true;
+        assertEquals("Against known Mill with only Set monsters, must Normal Summon Sangan (opcode 0) to pressure instead of Setting!",
+                0, t16Strat.chooseIdleCmd(t16P) & 0xFFFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);
