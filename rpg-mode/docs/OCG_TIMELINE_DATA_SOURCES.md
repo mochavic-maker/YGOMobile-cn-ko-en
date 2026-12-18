@@ -94,11 +94,11 @@
 5. **【强制】参考环境史创建新流派 AI 对手与卡组进化线**：对照 `yugioh-history.com` 对应世代环境年表与环境史文章：
    - 为既有 AI 追加新时代 `EraDeckProfile` 进化形态；
    - 每当新时期环境史出现新的代表性主流/特色流派（如卡组破坏/变形壶、削手三神器、混沌、墓地特召、仪式、同调、超量、灵摆、连接等），**必须新建对应的独立 AI 对手**（而非只塞进通用卡组），并运行 `:rpg-mode:testDebugUnitTest` 校验全时间节点的 40 张合法构筑。
-6. **【强制】为每位新 AI 对手生成游戏王风格头像并展示**：根据对手名与卡组流派为其生成一张游戏王画风头像（流派吻合时可直接使用原版游戏王角色，否则生成契合流派气质的游戏王动画风原创决斗者），保存为 `256×256` WebP 至 `rpg-mode/src/main/assets/rpg/avatars/<opponent_id>.webp`（由 `RpgAiStrategyTest#everyAiOpponentHasBundledAvatarAsset` 守卫测试强制校验），自动在 AI 对战、AI 对决与当期动态中展示。
+6. **【强制】为每位新 AI 对手生成游戏王风格头像并展示（原著角色强制走参考图流水线）**：根据对手名与卡组流派为其生成一张游戏王画风头像——**凡原著角色必须先检索官方动画/Duel Links 参考图并按第 14 节参考图驱动流水线生成与拼图质检**，非原著流派则生成契合气质的同画风原创决斗者；保存为 `256×256` RGB `.webp` 至 `rpg-mode/src/main/assets/rpg/avatars/<opponent_id>.webp`（由 `RpgAiStrategyTest#everyAiOpponentHasBundledAvatarAsset` 守卫测试强制校验），自动在 AI 对战、AI 对决与当期动态中展示。
 7. **【强制】参考环境史优化 AI 博弈细节，并为新卡池诞生的新流派提供专属 AI 系统**：每当延长时间线引入新卡包/新规则/新限表时，**必须参考对应时期的游戏王环境史**（如 `yugioh-history.com` 环境编年史与卡组年表）：
    - 对照该时期环境史中的经典打法、关键单卡交互与心理博弈（例如第 1 期的落穴留牌/踩坑试探、地割/黑洞/雷击克制留牌、装备防 1 换 2、虚张声势盖魔、锁链飞镖/圣防/死毒/反转怪兽交互等；第 2 期后的削手顺序、旋风盖伏时机、墓地资源管理、大岚/激流葬防踩坑等），同步迭代 AI 的全局战术与单卡逻辑；
    - 若新卡池诞生了新的主流/特色卡组流派，**必须为其补齐一整套对应的纯 Java 专属 AI 系统**——包括单卡知识登记、专属流派战术大脑、新规则/新盘面状态评估、玩家自选卡组自动流派识别（`inferStyleFromDeck`）以及战术单元测试，严禁复用通用强攻或盲出 AI（详见第 8 节）。
-8. **【强制】补齐对应时间段的原著漫画/动画/电影「🎬 对决还原」**：检索新扩展时间段内的全部游戏王原著漫画（周刊少年 Jump 连载发售日）、TV 动画（如 2000-04-18 起播出的《遊☆戯☆王 デュエルモンスターズ》DM 动画日本首播日）与剧场版电影中的经典对决，整理双方用卡、构建 40 张还原卡组、为新角色绘制游戏王画风头像并登记为日期事项（详见第 9 节）。
+8. **【强制】补齐对应时间段的原著漫画/动画/电影「🎬 对决还原」**：检索新扩展时间段内的全部游戏王原著漫画（周刊少年 Jump 连载发售日）、TV 动画（如 2000-04-18 起播出的《遊☆戯☆王 デュエルモンスターズ》DM 动画日本首播日）与剧场版电影中的经典对决，整理双方用卡、构建 40 张还原卡组、按第 14 节参考图流程为新角色绘制高还原游戏王画风头像并登记为日期事项（详见第 9 节）。
 
 ---
 
@@ -111,8 +111,8 @@
 1. **考据环境史：补齐新流派 AI 对手 + 提炼核心打法与博弈（`yugioh-history.com` / 遊戯王環境史）**
    - 核对该时间段环境年表中的全部主流/特色流派，若存在尚未建档的新流派，立即在 `AiDeckGenerator.java` 中创建对应新 AI 对手及多阶段进化线；
    - 提炼该时代特有的战术共识、核心单卡克制关系、资源交换纪律与防踩坑博弈（如防清场、防反击、踩坑试探、虚张声势盖牌、先战破小怪再解大怪、墓地防苏生等），转化为规则化启发式逻辑。
-2. **生成游戏王风格 AI 对手头像（`assets/rpg/avatars/<opponent_id>.webp`）**
-   - 为每位新增 AI 对手根据名字与流派生成 1:1 游戏王动画风格头像（流派吻合时可用原版游戏王角色，否则绘制契合流派的游戏王画风原创决斗者），压缩为 `256×256` WebP 放入 `rpg-mode/src/main/assets/rpg/avatars/<opponent_id>.webp`，自动由 `RpgCardArtLoader.loadOpponentAvatarInto` 在 AI 对战、AI 对决与当期动态中展示。
+2. **生成游戏王风格 AI 对手头像（`assets/rpg/avatars/<opponent_id>.webp`，原著角色强制走第 14 节参考图流程）**
+   - 为每位新增 AI 对手根据名字与流派生成 1:1 游戏王动画风格头像（**原著角色必须先检索官方动画/Duel Links 参考图，经 `generate_image` 的 `ImagePaths` 参考绘制并拼图肉眼质检，详见第 14 节**；非原著流派则绘制同画风原创决斗者），压缩为 `256×256` RGB WebP 放入 `rpg-mode/src/main/assets/rpg/avatars/<opponent_id>.webp`（并同步共享别名文件），自动由 `RpgCardArtLoader.loadOpponentAvatarInto` 在 AI 对战、AI 对决与当期动态中展示。
 3. **登记新卡知识（`RpgAiCardKnowledge.java`）**
    - 将新卡组/新流派及该时代泛用强卡的关键魔法、陷阱、反转/诱发/检索/斩杀/终端怪兽、装备适用条件、直伤数值、高威胁反击对象、安全虚张声势盖牌列表与墓地回收优先级登记到 `RpgAiCardKnowledge`。
 4. **构建新流派专属策略与规则/卡池基准评估（`RpgAiStrategy.java` + `RpgAiDuelState.java`）**
@@ -167,9 +167,9 @@
    - 「🎬 对决还原」页**仅显示当前选定日期当日的对决还原**（`TimelineEngine.getCanonDuelsOnDate`，当日多场按原著日期 `originalDate` 升序排列），既避免后期列表冗长难查，也强制保证玩家自组挑战时**只能使用当时环境的卡池与规则/禁限表，无法携带未来卡**；当日无对决还原时提供一键打开日历与全对决日期快捷跳转按钮；
    - 每场新对决的 `timelineDate` 自动进入 `TimelineEngine.getTimelineEventDates`、`TimelineEngine.getCanonDuelDates` 与 `TimelineDigest.newCanonDuels`：**时间轴日历弹窗中含对决还原的日期采用专属粉框 + `🎬` 图标背景高亮**（月份下拉菜单同样附带 `🎬` 标识），与普通浅绿圆点 OCG 事件一眼区分；
    - 每场对决提供 4 种挑战模式（`ROLE_A` 扮演 A、`ROLE_B` 扮演 B、`OWN_VS_A` 自组挑战 A、`OWN_VS_B` 自组挑战 B）及与 AI 对战一致的分屏可视化查看卡组弹窗（带 `原著` 筛选徽章与决斗者遗产蓝本标注）；玩家在任意模式下获胜后，通过 `RpgProfile.clearedCanonDuelModes` 持久化记录，并在对应挑战按钮右上角显示绿色 **`✔ 成功`** 标签。
-5. **角色头像复用与新角色补绘**：
+5. **角色头像复用与新角色参考图补绘**：
    - 同一角色在不同集数的对决中复用同一头像 ID（如 `ai_vol1_yugi`、`ai_starter_kaiba`、`ai_weekend_challenger`、`char_pegasus` 等）；
-   - 凡新登场的原著角色，必须为其绘制 1:1 游戏王动画风格头像并压缩为 `256×256` WebP 放入 `rpg-mode/src/main/assets/rpg/avatars/char_<id>.webp`（由 `RpgEnginesTest#canonDuels1999LoadReconstruct40CardsHaveAvatarsAndRegisterTimelineDates` 自动守卫校验）。
+   - 凡新登场的原著角色，必须按**第 14 节官方参考图驱动流程**先检索官方动画/Duel Links 设定图、传入 `generate_image`（`ImagePaths`）绘制 1:1 游戏王动画赛璐珞半身像、拼图肉眼质检后压缩为 `256×256` RGB WebP 放入 `rpg-mode/src/main/assets/rpg/avatars/char_<id>.webp`（若与 AI 对手共享角色需同步 `ai_<id>.webp`，由 `RpgEnginesTest#canonDuels1999LoadReconstruct40CardsHaveAvatarsAndRegisterTimelineDates` 自动守卫校验）。
 6. **专属战术 AI 补充**：
    - 为原著卡组中引入的新标志性单卡（如仪式、卡通、纳祭之魔、银幕镜壁、左轮手枪龙、神之卡等）在 `RpgAiCardKnowledge.java` 和 `RpgAiStrategy.java` 中补充单卡知识与战术逻辑，确保 AI 能流畅发挥还原卡组的特色打法。
 
@@ -219,7 +219,7 @@
 2. **步骤 2 · 制定核心卡组配方、角色还原登记与头像生成**
    - 在 `AiDeckGenerator.java` 中编写各阶段的 `coreMain` / `coreExtra` 与 `fillStyle`，确保每张卡满足 `发售日 <= effectiveDate`、严守当期 OCG 禁限表、核心配方中不含融合怪误写进 `coreMain`，且配齐核心联动件（例如带 `死毒` 必配 ≥6 张暗属性 ≤1000 祭品、带装备必配充足合规目标怪、带融合必配额外怪与融合手段）。
    - **若该 AI 为漫画/动画原著人物**：必须在 [`CanonCharacterCardRegistry.java`](../src/main/java/cn/garymb/ygomobile/rpg/engine/CanonCharacterCardRegistry.java) 中映射其 `characterId`、维护其当期原著卡池与专属王牌表，核心配方与自动补位**均优先挑选当期环境内原著用过的卡牌或与主题高度联动的卡牌，严禁混入其他角色的专属王牌**（如游戏用青眼白龙、海马用黑魔导）。
-   - 为新增 AI 对手生成 1:1 游戏王动画风格头像并保存至 `rpg-mode/src/main/assets/rpg/avatars/<opponent_id>.webp`（`256×256` WebP）。
+   - 为新增 AI 对手生成 1:1 游戏王动画风格头像并保存至 `rpg-mode/src/main/assets/rpg/avatars/<opponent_id>.webp`（`256×256` RGB WebP；**原著角色必须按第 14 节官方参考图驱动流水线先搜官方动画/Duel Links 图再参考生成并拼图质检，且同步共享别名副本**）。
 3. **步骤 3 · 登记单卡知识与制定专属 AI 策略**
    - 在 `RpgAiCardKnowledge.java` 中补齐新卡角色、装备兼容表、检索/苏生/回收/康牌优先级；
    - 在 `RpgAiStrategy.java` 中注册新 `fillStyle`（`SUPPORTED_STYLES`、`getStyleDisplayName`、`inferStyleFromDeck`），实现先后手偏好、主阶出牌序、资源保留（如单表侧怪优先地割保雷击、单后场优先魔除/陷除保羽毛扫、不炸自己优势盘面）、盖牌/献祭/连锁/弃牌逻辑，并在 `RpgAiStrategyTest.java` 补充战术单测。
@@ -289,4 +289,31 @@
    - **通过 `lotdEraPaddingIds` 精调弱方**：检查双方完整 40 张实装卡组，在不破坏角色招牌主题的前提下，为低胜率方补强当期合法的本家主题打手、联动支援、合理抽滤/解场或针对组件（如城之内对抗稀罕猎人老艾时配置当期合法的《变形壶》《三眼怪》《鹰身女妖的羽毛扫》《神之宣告》），去除多余的高星卡手补位；
    - **严守事件日期合法性与禁串场**：每张 `lotdEraPaddingIds` 必须满足 `首次 OCG 发售日 <= duel.timelineDate`、符合当期禁限卡表，且通过 `CanonCharacterCardRegistry.isForbiddenRivalAce` 校验。
 3. **迭代与重算**：每次调整后重新执行 `canon100 100` 验证胜率，若出现过冲（反超 `> 66.7%`）或未达标则继续迭代微调直至全部落入 `[33.3%, 66.7%]`；最后执行 `benchmark 100 6` → `inject_benchmark` 重算全部对决还原的胜率、Bradley-Terry Elo 得分与 Fisher-Jenks S~D 分段并回写 `ocg_canon_duels.json`。
+
+---
+
+## 14. 游戏王原著角色头像「官方参考图驱动」生成与质检标准流程（强制规范）
+
+纯文字 Prompt 生成游戏王原著角色头像极易出现高还原度事故（例如：贝卡斯千年眼画到反侧、恐龙龙崎帽子多字母、稀罕卡猎人误画墨镜、死之腹语师漏画防毒面具与海马木偶、暗黑玩家杀手缺「闇」字帽等）。因此，**凡新增或重绘任何漫画/动画原著角色头像（含 AI 对手与「🎬 对决还原」角色），必须严格按以下 6 步参考图驱动流水线执行**：
+
+1. **步骤 1 · 先检索并下载官方动画 / Duel Links 参考图（严禁盲抽纯文生图）**
+   - 优先使用 `google_search` 检索 **Yu-Gi-Oh! Wiki (Fandom)**（注意：搜索引擎上 `site:yugipedia.com` 经常返回 0 结果，直接检索 `<Character English Name> yugioh fandom wiki` 可稳定命中 `static.wikia.nocookie.net` 的高清官方图）。
+   - 优先选用 **《游戏王：决斗链接（Duel Links）》官方立绘渲染图**或 **DM 原版动画高清截帧**；下载 URL 时务必保留完整的 `?path-prefix=...` 查询参数（去掉会导致 Fandom CDN 返回 404）。
+   - 将所有参考图临时保存至 `/tmp/char_refs/<char>.png`（位于仓库目录外，严禁提交进 git）。
+2. **步骤 2 · 生成前先肉眼核验参考图并列出「防画错特征清单」**
+   - 通过 `view_file`（单图或拼图网格 `/tmp/refs_grid.png`）确认每张参考图确为目标角色本人，并逐项记录最易画错的标志性细节，例如：
+     - **左右方位不可镜像反转**：如贝卡斯的千年眼与长刘海遮挡的是其**左眼（画面右侧）**，露出的锐利眼神是其**右眼（画面左侧）**；
+     - **文字与徽记**：如暗黑玩家杀手日版动画帽上的金色 `闇`、迷宫兄弟左橙 `迷` / 右绿 `宮`、梶木渔太衣领的 `大漁`；
+     - **有无配饰**：如恐龙龙崎红顶蓝边帽**无任何字母/徽标**、古鲁斯稀罕卡猎人**不戴墨镜**且有金色球形耳坠、死之腹语师必带**防毒面具与海马木偶**、暗貘良千年智慧轮有**5 根垂坠金柱**。
+3. **步骤 3 · 参考图驱动生成 1:1 动画赛璐珞半身像（`generate_image` + `ImagePaths`）**
+   - 调用 `generate_image` 时设置 `AspectRatio: "1:1"`，并通过 `ImagePaths` 传入 **1~2 张已核验的该角色官方参考图**。
+   - **严禁混入其他角色的头像作为画风参考**（避免其他角色的发型、发色或五官特征污染目标角色）；画风统一靠 Prompt 约束为：`High-definition Yu-Gi-Oh! Duel Monsters anime style close-up bust-up character portrait`、早期 2000 年代赛璐珞硬朗线条与戏剧光影、居中胸像构图适配方形/圆形头像裁切、贴合角色的主题氛围背景、严禁出现多余文字/水印/UI 边框。
+4. **步骤 4 · 统一转码为 `256×256` RGB `.webp` 并同步多 ID 复用副本**
+   - 使用 Pillow `Image.Resampling.LANCZOS` 缩放到 `256×256` RGB，以 `WEBP`（`quality=90, method=6`，单张约 `16~28 KB`）写入 `rpg-mode/src/main/assets/rpg/avatars/<id>.webp`。
+   - **务必同步同一角色在「AI 对战」与「对决还原」中共享的多文件名别名**（如 `char_keith.webp` ↔ `ai_bandit_keith.webp`、`char_pegasus.webp` ↔ `ai_pegasus.webp`），保证两处展示完全一致。
+5. **步骤 5 · 强制拼图肉眼质检（Contact-Sheet QC）**
+   - 将所有新生成/重绘头像与既有高还原标杆头像（`ai_vol1_yugi`、`ai_starter_kaiba`、`ai_weekend_challenger`、`char_mai`、`char_tea`）拼接成全览对照图 `/tmp/updated_avatars_grid.png`，通过 `view_file` 在实际 `256×256` 分辨率下逐一核验**脸部还原度、左右解剖/配饰准确性、构图居中度及整体画风统一性**；任何不达标的单张必须立即针对性调整 Prompt 重新生成，严禁带瑕提交。
+6. **步骤 6 · 原创流派 AI 头像与自动化守卫**
+   - 对于非原著角色的原创环境流派 AI（如 `ai_burn_mage`、`ai_virus_control`、`ai_mill_morphing` 等），无需抓取原著人物参考图，但同样遵循早期游戏王 DM 动画赛璐珞居中胸像画风、`256×256` RGB `.webp` 规格与拼图风格统一性校验；最终确保 `RpgAiStrategyTest#everyAiOpponentHasBundledAvatarAsset` 与 `RpgEnginesTest#canonDuels1999LoadReconstruct40CardsHaveAvatarsAndRegisterTimelineDates` 全绿通过。
+
 
