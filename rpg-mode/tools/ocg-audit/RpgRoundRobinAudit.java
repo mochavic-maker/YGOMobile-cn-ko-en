@@ -1148,8 +1148,15 @@ public class RpgRoundRobinAudit {
                 case MSG_SPSUMMONING:
                 case MSG_FLIPSUMMONING: states[p].onSummoning(b, false); break;
                 case MSG_CHAINING: states[p].onChaining(b); break;
+                case 75:
+                case 76: states[p].onChainNegatedOrDisabled(b); break;
                 case MSG_CHAIN_END: states[p].onChainEnd(); break;
+                case MSG_EQUIP: states[p].onEquip(b); break;
+                case 96: states[p].onCardTarget(b); break;
+                case 97: states[p].onCancelTarget(b); break;
                 case MSG_ATTACK: states[p].onAttack(b); break;
+                case 112:
+                case 114: states[p].clearActiveAttack(); break;
                 default: break;
             }
         }

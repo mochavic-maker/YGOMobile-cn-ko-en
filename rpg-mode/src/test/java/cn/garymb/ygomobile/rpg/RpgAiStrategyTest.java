@@ -5203,6 +5203,190 @@ public class RpgAiStrategyTest {
                 0, t16Strat.chooseIdleCmd(t16P) & 0xFFFF);
     }
 
+    @Test
+    public void megamorphOrderCcvSelfAttackAndCombatLethalOverWeakMonsterAreFixed() {
+        final int MECHANICALCHASER = 7359741; // 1850/800 DARK
+        final int BEUD = 23995346;            // 4500/3800
+
+        // 1) T7 replay (LP 100:200): Opponent controls Blue-Eyes Ultimate Dragon (4500), Mechanicalchaser (1850),
+        //    and face-up Attack-Position Cyber-Stein (700 ATK). AI holds Sangan (1000/600).
+        //    AI MUST Normal Summon Sangan in ATK (opcode 0) to attack Cyber-Stein for 300 >= 200 LETHAL,
+        //    instead of Setting Sangan face-down (opcode 3)!
+        RpgAiDuelState t7 = new RpgAiDuelState(catalog, tributeRule, "2000-08-10");
+        t7.myProtocolPlayer = 0;
+        t7.turnPlayer = 0;
+        t7.turnCount = 7;
+        t7.lp[0] = 100;
+        t7.lp[1] = 200;
+        t7.phase = RpgAiDuelState.PHASE_MAIN1;
+        placeMonster(t7, 1, 2, BEUD, RpgAiDuelState.POS_FACEUP_ATTACK, 4500, 3800);
+        placeMonster(t7, 1, 4, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+        placeMonster(t7, 1, 3, RpgAiCardKnowledge.CYBER_STEIN, RpgAiDuelState.POS_FACEUP_ATTACK, 700, 500);
+        addHandCard(t7, RpgAiCardKnowledge.SANGAN);
+        addHandCard(t7, RpgAiCardKnowledge.SINISTER_SERPENT);
+
+        RpgAiStrategy t7Strat = new RpgAiStrategy(t7, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt t7P = new RpgAiStrategy.IdleCmdPrompt();
+        t7P.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t7P.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SANGAN, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t7P.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SINISTER_SERPENT, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        t7P.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.SINISTER_SERPENT, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        t7P.canBattle = true;
+        t7P.canEnd = true;
+        assertEquals("T7: Must Normal Summon Sangan (idx 0, opcode 0) for immediate combat lethal over 700 ATK Cyber-Stein!",
+                0, t7Strat.chooseIdleCmd(t7P));
+
+        // 1b) Battle target priority: Opponent has Witch (1100 ATK, non-lethal) AND Cyber-Stein (700 ATK, LETHAL!)
+        //     at 600 LP. AI has Mystic Tomato (1400 ATK) -> MUST pick Cyber-Stein (seq 3) over Witch (seq 2)!
+        RpgAiDuelState t7b = new RpgAiDuelState(catalog, tributeRule, "2000-08-10");
+        t7b.myProtocolPlayer = 0;
+        t7b.turnPlayer = 0;
+        t7b.turnCount = 7;
+        t7b.lp[0] = 1000;
+        t7b.lp[1] = 600;
+        t7b.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(t7b, 0, 2, RpgAiCardKnowledge.MYSTIC_TOMATO, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1100);
+        placeMonster(t7b, 1, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        placeMonster(t7b, 1, 3, RpgAiCardKnowledge.CYBER_STEIN, RpgAiDuelState.POS_FACEUP_ATTACK, 700, 500);
+        RpgAiStrategy t7bStrat = new RpgAiStrategy(t7b, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt bpLethal = new RpgAiStrategy.BattleCmdPrompt();
+        bpLethal.attackable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MYSTIC_TOMATO, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 0, 0, 0));
+        bpLethal.canEnd = true;
+        assertEquals("Must declare attack with Mystic Tomato", 1, t7bStrat.chooseBattleCmd(bpLethal));
+        ByteBuffer selTarget = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        selTarget.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        selTarget.putInt(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        selTarget.putInt(RpgAiCardKnowledge.CYBER_STEIN).put((byte) 1).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 3).put((byte) 0);
+        selTarget.flip();
+        byte[] targetResp = t7bStrat.chooseSelectCard(selTarget);
+        assertEquals("Must target lethal 700 ATK Cyber-Stein (idx 1) over non-lethal 1100 ATK Witch!",
+                1, targetResp[1] & 0xFF);
+
+        // 2) T3 replay (LP 7150:8000): Megamorph-doubled Mechanicalchaser (3700 ATK, seq 3) + Mystic Tomato (1400 ATK, seq 2)
+        //    on open board. AI MUST attack with Mechanicalchaser (idx 1) FIRST while lp[0] < lp[1],
+        //    instead of swinging with Mystic Tomato first (which would halve Mechanicalchaser to 925)!
+        RpgAiDuelState t3bp = new RpgAiDuelState(catalog, tributeRule, "2000-08-10");
+        t3bp.myProtocolPlayer = 0;
+        t3bp.turnPlayer = 0;
+        t3bp.turnCount = 3;
+        t3bp.lp[0] = 7150;
+        t3bp.lp[1] = 8000;
+        t3bp.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        placeMonster(t3bp, 0, 2, RpgAiCardKnowledge.MYSTIC_TOMATO, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1100);
+        placeMonster(t3bp, 0, 3, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 3700, 800);
+        placeFaceUpSzone(t3bp, 0, 2, RpgAiCardKnowledge.MEGAMORPH);
+        ByteBuffer eqBuf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        eqBuf.put((byte) 0).put((byte) RpgAiDuelState.LOC_SZONE).put((byte) 2).put((byte) 0);
+        eqBuf.put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 3).put((byte) 0);
+        eqBuf.flip();
+        t3bp.onEquip(eqBuf);
+
+        RpgAiStrategy t3bpStrat = new RpgAiStrategy(t3bp, null, "GOOD_STUFF");
+        RpgAiStrategy.BattleCmdPrompt bpMega = new RpgAiStrategy.BattleCmdPrompt();
+        bpMega.attackable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MYSTIC_TOMATO, 0, 0, RpgAiDuelState.LOC_MZONE, 2, 1, 0, 0));
+        bpMega.attackable.add(new RpgAiStrategy.CmdEntry(MECHANICALCHASER, 0, 0, RpgAiDuelState.LOC_MZONE, 3, 1, 0, 1));
+        bpMega.canEnd = true;
+        assertEquals("T3: Must attack FIRST with Megamorph-doubled Mechanicalchaser (idx 1 -> (1<<16)+1) before Mystic Tomato!",
+                (1 << 16) + 1, t3bpStrat.chooseBattleCmd(bpMega));
+
+        // 3) T3 replay: Crush Card Virus MUST NOT fire unprovoked during AI's own attack declaration
+        //    (cancelling AI's own declaring attacker for 0 damage!), but MUST fire once attack ends or opp chains!
+        RpgAiDuelState t3ccv = new RpgAiDuelState(catalog, tributeRule, "2000-08-10");
+        t3ccv.myProtocolPlayer = 0;
+        t3ccv.turnPlayer = 0;
+        t3ccv.turnCount = 3;
+        t3ccv.phase = RpgAiDuelState.PHASE_BATTLE_STEP;
+        t3ccv.lastAttackerLocalCtrl = 0;
+        t3ccv.lastAttackerSeq = 3;
+        for (int i = 0; i < 4; i++) t3ccv.hand[1].add(new RpgAiDuelState.CardSlot());
+        placeMonster(t3ccv, 0, 3, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 925, 800);
+        RpgAiDuelState.CardSlot setCcv = new RpgAiDuelState.CardSlot();
+        setCcv.code = RpgAiCardKnowledge.CRUSH_CARD_VIRUS;
+        setCcv.controller = 0;
+        setCcv.location = RpgAiDuelState.LOC_SZONE;
+        setCcv.sequence = 3;
+        setCcv.position = RpgAiDuelState.POS_FACEDOWN_ATTACK;
+        setCcv.type = RpgAiDuelState.TYPE_TRAP;
+        t3ccv.szone[0][3] = setCcv;
+
+        RpgAiStrategy t3ccvStrat = new RpgAiStrategy(t3ccv, null, "GOOD_STUFF");
+        ByteBuffer ccvChain = buildSingleChainPrompt(RpgAiCardKnowledge.CRUSH_CARD_VIRUS);
+        assertEquals("T3: Must NOT fire CCV unprovoked on AI's own declaring attacker!",
+                -1, t3ccvStrat.chooseChain(ccvChain));
+        // After Damage Step ends (clearActiveAttack), CCV fires cleanly!
+        t3ccv.clearActiveAttack();
+        ccvChain.rewind();
+        assertEquals("After own attack connects (clearActiveAttack), CCV should activate cleanly (idx 0)!",
+                0, t3ccvStrat.chooseChain(ccvChain));
+
+        // 4) T3 replay: Permanent Equip Spell (Megamorph) prefers permanent Mystic Tomato (1400)
+        //    over Change of Heart temporarily-stolen Mechanicalchaser (1850) when not lethal!
+        RpgAiDuelState t3eq = new RpgAiDuelState(catalog, tributeRule, "2000-08-10");
+        t3eq.myProtocolPlayer = 0;
+        t3eq.turnPlayer = 0;
+        t3eq.turnCount = 3;
+        t3eq.lp[0] = 7150;
+        t3eq.lp[1] = 8000;
+        t3eq.phase = RpgAiDuelState.PHASE_MAIN1;
+        t3eq.lastActivatingCode = RpgAiCardKnowledge.MEGAMORPH;
+        placeMonster(t3eq, 0, 2, RpgAiCardKnowledge.MYSTIC_TOMATO, RpgAiDuelState.POS_FACEUP_ATTACK, 1400, 1100);
+        placeMonster(t3eq, 0, 3, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+        t3eq.mzone[0][3].temporaryControl = true;
+
+        RpgAiStrategy t3eqStrat = new RpgAiStrategy(t3eq, null, "GOOD_STUFF");
+        ByteBuffer selEquip = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        selEquip.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        selEquip.putInt(RpgAiCardKnowledge.MYSTIC_TOMATO).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        selEquip.putInt(MECHANICALCHASER).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 3).put((byte) 0);
+        selEquip.flip();
+        byte[] eqPicked = t3eqStrat.chooseSelectCard(selEquip);
+        assertEquals("T3: Non-lethal Megamorph must target permanent Mystic Tomato (idx 0) over temporarily-stolen Mechanicalchaser!",
+                0, eqPicked[1] & 0xFF);
+
+        // 5) T1 replay: Going first in GOOD_STUFF with Mechanicalchaser (1850), Mask of Darkness (900 DARK),
+        //    and Crush Card Virus in hand -> MUST Set Mask of Darkness (idx 1 -> (1<<16)+3) to turn on live T2 CCV!
+        RpgAiDuelState t1 = new RpgAiDuelState(catalog, tributeRule, "2000-08-10");
+        t1.myProtocolPlayer = 0;
+        t1.turnPlayer = 0;
+        t1.turnCount = 1;
+        t1.phase = RpgAiDuelState.PHASE_MAIN1;
+        addHandCard(t1, MECHANICALCHASER);
+        addHandCard(t1, RpgAiCardKnowledge.MASK_OF_DARKNESS);
+        addHandCard(t1, RpgAiCardKnowledge.CRUSH_CARD_VIRUS);
+
+        RpgAiStrategy t1Strat = new RpgAiStrategy(t1, null, "GOOD_STUFF");
+        RpgAiStrategy.IdleCmdPrompt t1P = new RpgAiStrategy.IdleCmdPrompt();
+        t1P.summonable.add(new RpgAiStrategy.CmdEntry(MECHANICALCHASER, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t1P.msetable.add(new RpgAiStrategy.CmdEntry(MECHANICALCHASER, 0, 0, RpgAiDuelState.LOC_HAND, 0, 0, 0, 0));
+        t1P.summonable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MASK_OF_DARKNESS, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        t1P.msetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.MASK_OF_DARKNESS, 0, 0, RpgAiDuelState.LOC_HAND, 1, 0, 0, 1));
+        t1P.ssetable.add(new RpgAiStrategy.CmdEntry(RpgAiCardKnowledge.CRUSH_CARD_VIRUS, 0, 0, RpgAiDuelState.LOC_HAND, 2, 0, 0, 0));
+        t1P.canEnd = true;
+        assertEquals("T1: Opening with CCV + Mask of Darkness + Mechanicalchaser must Set Mask of Darkness ((1<<16)+3) for live T2 CCV!",
+                (1 << 16) + 3, t1Strat.chooseIdleCmd(t1P));
+
+        // 6) Bonus audit catch: Equip Spell must target unlocked Witch (1100) over Spellbinding-Circle-locked Mechanicalchaser (1850)!
+        RpgAiDuelState lockEq = new RpgAiDuelState(catalog, tributeRule, "2000-05-15");
+        lockEq.myProtocolPlayer = 0;
+        lockEq.turnPlayer = 0;
+        lockEq.turnCount = 3;
+        lockEq.phase = RpgAiDuelState.PHASE_MAIN1;
+        lockEq.lastActivatingCode = RpgAiCardKnowledge.MALEVOLENT_NUZZLER;
+        placeMonster(lockEq, 0, 2, RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST, RpgAiDuelState.POS_FACEUP_ATTACK, 1100, 1200);
+        placeMonster(lockEq, 0, 3, MECHANICALCHASER, RpgAiDuelState.POS_FACEUP_ATTACK, 1850, 800);
+        placeFaceUpSzone(lockEq, 1, 2, RpgAiCardKnowledge.SPELLBINDING_CIRCLE);
+        lockEq.mzone[0][3].lockedByOppTrapSeq = 2;
+        RpgAiStrategy lockStrat = new RpgAiStrategy(lockEq, null, "EQUIP_LIGHT_EARTH");
+        ByteBuffer lockSel = ByteBuffer.allocate(5 + 2 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        lockSel.put((byte) 0).put((byte) 0).put((byte) 1).put((byte) 1).put((byte) 2);
+        lockSel.putInt(RpgAiCardKnowledge.WITCH_OF_BLACK_FOREST).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 2).put((byte) 0);
+        lockSel.putInt(MECHANICALCHASER).put((byte) 0).put((byte) RpgAiDuelState.LOC_MZONE).put((byte) 3).put((byte) 0);
+        lockSel.flip();
+        byte[] lockPicked = lockStrat.chooseSelectCard(lockSel);
+        assertEquals("Equip Spell must target unlocked Witch (idx 0) over attack-locked Mechanicalchaser!",
+                0, lockPicked[1] & 0xFF);
+    }
+
     private static void sendPacket(OutputStream out, int proto, byte[] body) throws Exception {
         int len = 1 + body.length;
         ByteBuffer b = ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN);

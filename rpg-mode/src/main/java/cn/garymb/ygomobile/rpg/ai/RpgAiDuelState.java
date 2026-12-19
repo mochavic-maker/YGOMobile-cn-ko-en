@@ -112,6 +112,8 @@ public class RpgAiDuelState {
         public boolean statsQueried;
         public boolean attackedThisTurn;
         public int lockedByOppTrapSeq = -1;
+        public int equipTargetCtrl = -1;
+        public int equipTargetSeq = -1;
 
         public boolean isFaceUp() {
             return (position & POS_FACEUP) != 0;
@@ -215,7 +217,14 @@ public class RpgAiDuelState {
                 buf.getInt();
             }
             if ((flag & QUERY_EQUIP_CARD) != 0 && buf.remaining() >= 4) {
-                buf.getInt();
+                int rawEq = buf.getInt();
+                if (rawEq != 0) {
+                    int eqLoc = (rawEq >> 8) & 0xFF;
+                    if (eqLoc == LOC_MZONE) {
+                        equipTargetCtrl = state.localPlayer(rawEq & 0xFF);
+                        equipTargetSeq = (rawEq >> 16) & 0xFF;
+                    }
+                }
             }
             if ((flag & QUERY_TARGET_CARD) != 0 && buf.remaining() >= 4) {
                 int cnt = buf.getInt();
@@ -1027,6 +1036,25 @@ public class RpgAiDuelState {
         } else if (oldLoc != LOC_MZONE) {
             moved.attackedThisTurn = false;
         }
+        if (newLoc != LOC_SZONE) {
+            moved.equipTargetCtrl = -1;
+            moved.equipTargetSeq = -1;
+        }
+        if (oldLoc == LOC_MZONE) {
+            for (int p = 0; p < 2; p++) {
+                for (CardSlot s : szone[p]) {
+                    if (s != null && s.equipTargetCtrl == oldCtrl && s.equipTargetSeq == oldSeq) {
+                        if (newLoc == LOC_MZONE) {
+                            s.equipTargetCtrl = newCtrl;
+                            s.equipTargetSeq = newSeq;
+                        } else {
+                            s.equipTargetCtrl = -1;
+                            s.equipTargetSeq = -1;
+                        }
+                    }
+                }
+            }
+        }
         if (oldLoc == LOC_DECK) deckCount[oldCtrl] = Math.max(0, deckCount[oldCtrl] - 1);
         if (newLoc == LOC_DECK) deckCount[newCtrl]++;
         enrichFromCatalog(moved);
@@ -1046,6 +1074,44 @@ public class RpgAiDuelState {
             lastAttackerSeq = -1;
         }
         placeCard(moved, newCtrl, newLoc, newSeq);
+    }
+
+    public void onEquip(ByteBuffer buf) {
+        if (buf.remaining() < 8) return;
+        int eCtrl = localPlayer(buf.get() & 0xFF);
+        int eLoc = buf.get() & 0xFF;
+        int eSeq = buf.get() & 0xFF;
+        buf.get(); // eSub
+        int tCtrl = localPlayer(buf.get() & 0xFF);
+        int tLoc = buf.get() & 0xFF;
+        int tSeq = buf.get() & 0xFF;
+        buf.get(); // tSub
+        CardSlot eq = getCard(eCtrl, eLoc, eSeq);
+        if (eq != null && tLoc == LOC_MZONE) {
+            eq.equipTargetCtrl = tCtrl;
+            eq.equipTargetSeq = tSeq;
+        }
+    }
+
+    public boolean isMonsterEquippedWith(int monLocalCtrl, int monSeq, int equipOwnerCtrl, int equipCode) {
+        if (equipOwnerCtrl < 0 || equipOwnerCtrl > 1 || monSeq < 0) return false;
+        for (CardSlot s : szone[equipOwnerCtrl]) {
+            if (s != null && s.isFaceUp() && s.code == equipCode
+                    && s.equipTargetCtrl == monLocalCtrl && s.equipTargetSeq == monSeq) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean hasExplicitEquipTargetForCode(int equipOwnerCtrl, int equipCode) {
+        if (equipOwnerCtrl < 0 || equipOwnerCtrl > 1) return false;
+        for (CardSlot s : szone[equipOwnerCtrl]) {
+            if (s != null && s.isFaceUp() && s.code == equipCode && s.equipTargetSeq >= 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void clearActiveAttack() {

@@ -77,12 +77,19 @@ public final class RpgOcgHeadlessDuelRunner {
     private static final int MSG_FLIPSUMMONING        = 64;
     private static final int MSG_CHAINING             = 70;
     private static final int MSG_CHAIN_END            = 74;
+    private static final int MSG_CHAIN_NEGATED        = 75;
+    private static final int MSG_CHAIN_DISABLED       = 76;
     private static final int MSG_DRAW                 = 90;
     private static final int MSG_DAMAGE               = 91;
     private static final int MSG_RECOVER              = 92;
+    private static final int MSG_EQUIP                = 93;
     private static final int MSG_LPUPDATE             = 94;
+    private static final int MSG_CARD_TARGET          = 96;
+    private static final int MSG_CANCEL_TARGET        = 97;
     private static final int MSG_PAY_LPCOST           = 100;
     private static final int MSG_ATTACK               = 110;
+    private static final int MSG_ATTACK_DISABLED      = 112;
+    private static final int MSG_DAMAGE_STEP_END      = 114;
     private static final int MSG_ROCK_PAPER_SCISSORS  = 132;
     private static final int MSG_ANNOUNCE_RACE        = 140;
     private static final int MSG_ANNOUNCE_ATTRIB      = 141;
@@ -770,11 +777,28 @@ public final class RpgOcgHeadlessDuelRunner {
                 case MSG_CHAINING:
                     states[p].onChaining(b);
                     break;
+                case MSG_CHAIN_NEGATED:
+                case MSG_CHAIN_DISABLED:
+                    states[p].onChainNegatedOrDisabled(b);
+                    break;
                 case MSG_CHAIN_END:
                     states[p].onChainEnd();
                     break;
+                case MSG_EQUIP:
+                    states[p].onEquip(b);
+                    break;
+                case MSG_CARD_TARGET:
+                    states[p].onCardTarget(b);
+                    break;
+                case MSG_CANCEL_TARGET:
+                    states[p].onCancelTarget(b);
+                    break;
                 case MSG_ATTACK:
                     states[p].onAttack(b);
+                    break;
+                case MSG_ATTACK_DISABLED:
+                case MSG_DAMAGE_STEP_END:
+                    states[p].clearActiveAttack();
                     break;
                 default:
                     break;

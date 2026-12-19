@@ -527,8 +527,13 @@ public class RpgCanonBenchmark {
                 case MSG_SPSUMMONING:
                 case MSG_FLIPSUMMONING: states[p].onSummoning(b, false); break;
                 case MSG_CHAINING: states[p].onChaining(b); break;
+                case 75:
+                case 76: states[p].onChainNegatedOrDisabled(b); break;
                 case MSG_CHAIN_END: states[p].onChainEnd(); break;
+                case 93: states[p].onEquip(b); break;
                 case MSG_ATTACK: states[p].onAttack(b); break;
+                case 112:
+                case 114: states[p].clearActiveAttack(); break;
                 case MSG_CARD_TARGET: states[p].onCardTarget(b); break;
                 case MSG_CANCEL_TARGET: states[p].onCancelTarget(b); break;
                 default: break;
